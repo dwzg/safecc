@@ -250,39 +250,19 @@ def tempVar (t : CType) : E Ident := do
   | [] => err "an expression that needs a temporary object outside a function"
   return c
 
-/-- The name of the elaborator's own object `.scratch`, an `unsigned long
-long` with static storage duration: no identifier of the source has it
-(§6.4.2.1), and no other object of the core program. -/
-def scratchName : String := ".scratch"
-
 /-- The elaborator's own object for a value that it computes and uses at
 once, between two points of the evaluation where no expression of the
 source is evaluated and no function is called: the new value of a
 bit-field that an assignment stores (`bitAssign`), converted to the
-object's type. One object serves the
-whole program, with static storage duration: no two such values are kept
-at the same time, and no call that the program makes can happen while one is
-(§5.1.2.3p6: what it holds is not observable). The handler of an interrupt or of
-a signal could run in between and assign to a bit-field, and the assignment that it
-interrupts would then store a wrong value, against §5.2.3. No program that safecc
-builds has a handler; one that has needs an object of the function here
-(docs/planning/08-open-work.md; so do `placeName`, `unitName` and `wideName`). Each translation unit declares it first
-(`elabUnits`), with external linkage, so the program has one; the
-identifier `.scratch` names it in file scope. -/
+object's type. One object serves the function: no two such values are kept
+at the same time (§5.1.2.3p6: what it holds is not observable). It is an automatic object
+(§6.2.4p5), so a function that is called, or a handler that interrupts this one (§5.2.3), has one of its own.
+`Ast.valueDecls` declares it in the functions that may need it; in another this is a temporary object
+(`tempVar`). Outside the functions no expression that needs it is evaluated (§6.6p3, §6.5.3.4p2). -/
 def scratchVar : E Ident := do
   match ← lookupId scratchName with
   | some (.var c _ _) => return c
-  | _ =>
-    let s ← get
-    let objs := if s.objs.any (·.name == scratchName) then s.objs else
-      s.objs.push { name := scratchName, ty := { ty := .int .ullong }, tentative := true,
-                    unit := s.unit }
-    let b : Binding := .var scratchName { ty := .int .ullong } true
-    let ids := match s.ids.reverse with
-      | f :: fs => (((scratchName, b) :: f) :: fs).reverse
-      | [] => [[(scratchName, b)]]
-    set { s with objs := objs, ids := ids, links := (scratchName, scratchName, false) :: s.links }
-    return scratchName
+  | _ => if (← get).blocks.isEmpty then return scratchName else tempVar (.int .ullong)
 
 /-- Whether evaluating a core lvalue twice is the same as evaluating it
 once: it names an object, or a member of one. -/

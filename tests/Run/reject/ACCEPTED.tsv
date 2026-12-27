@@ -7,3 +7,8 @@ pp_header_name	gcc clang
 pp_pragma_operator	gcc
 pp_pragma_stdc	gcc
 pp_vertical_tab	clang
+reserved_enum	gcc clang
+reserved_member	gcc clang
+reserved_object	gcc clang
+reserved_param	gcc clang
+reserved_tag	gcc clang

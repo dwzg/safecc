@@ -198,8 +198,8 @@ theorem loopAt_rel (H : Setup loose G ctx F) {env : C.Env} {s : Stmt} {n : Nat} 
   | block h _ ih =>
     intro Γ s' hr hg
     cases hr with
-    | block ho h1 =>
-      rcases ih h1 (hg.push H ho (act_ok.1 h)) with h4 | ⟨e, he, hl, h4⟩
+    | block h1 =>
+      rcases ih h1 (hg.push H (act_ok.1 h)) with h4 | ⟨e, he, hl, h4⟩
       · exact .inl (.block h h4)
       · exact .inr ⟨e, he, hl, by stmt_step; exact Goes.bind (Goes.const h) (Goes.bindErr h4)⟩
 
@@ -209,7 +209,7 @@ theorem loopCall_rel (H : Setup loose G ctx F) {p : Pointer} {m m' : Mem} {n : N
       ∃ e, Halts e ∧ (Arith e = true → loose = true) ∧ Goes (fun f => callFun (withFuncs ctx F) f mainType (.ptr p) []) m (.error e) := by
   obtain ⟨fd, env, ids, m1, h1, h2⟩ := h
   obtain ⟨f, h3, h4, h5⟩ := enterFun_rel H hg (act_ok.1 h1)
-  rcases loopAt_rel H h2 h4.2.2.2.2.2 h5 with h6 | ⟨e, he, hl, h6⟩
+  rcases loopAt_rel H h2 h4.2.2.2.2 h5 with h6 | ⟨e, he, hl, h6⟩
   · exact .inl ⟨f, env, ids, m1, act_ok.2 h3, h6⟩
   · refine .inr ⟨e, he, hl, ?_⟩
     apply Goes.succ

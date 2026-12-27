@@ -724,6 +724,30 @@ edit safecc/Front/Sem/VolBit.lean
 -  ([IntKind.ullong, .uint, .ushort, .uchar].filter fun uk => dm.sizeOf uk ≤ dm.sizeOf b.kind).findSome?
 +  ([IntKind.ullong, .uint, .ushort, .uchar].filter fun uk => dm.sizeOf uk < dm.sizeOf b.kind).findSome?
 
+mutant spec-value-missed
+kind spec
+what a function with an assignment to a bit-field declares no object for the value (Ast.valueDecls)
+follow the elaborator takes a temporary object for a function that has none (scratchVar), so the code is right, but the function is outside the fragment: the elaborator and the semantics read the same rewritten unit
+edit safecc/Front/NameLits.lean
+-  (if u.bit && (has u.setsBit || listB body || has fun | .compound .. => true | _ => false) || has u.updFlt || has u.updVol
++  (if u.bit && (listB body || has fun | .compound .. => true | _ => false) || has u.updFlt || has u.updVol
+
+mutant spec-reserved-name
+kind spec
+what a program may declare names that begin with __safecc_ (§7.1.3p2)
+follow no theorem of the elaborator speaks of the names, but the check for unsequenced accesses takes objects of such names for the implementation's (Safe.ownName), and is itself no theorem's subject: --safe accepts a program with undefined behaviour
+edit safecc/Front/NameLits.lean
+-def reservedName (x : String) : Bool := x.startsWith "__safecc_"
++def reservedName (x : String) : Bool := x == "__safecc_"
+
+mutant spec-own-name
+kind spec
+what the check for unsequenced accesses leaves out every object whose name begins with two underscores (§6.5p2)
+follow only the implementation may declare such names (§7.1.3p1), but the elaborator rejects none but those that begin with __safecc_
+edit safecc/Safe/Seq.lean
+-  x.startsWith "__safecc_" || x.startsWith ".wide."
++  x.startsWith "__" || x.startsWith ".wide."
+
 mutant spec-device-size
 kind spec
 what a store in a register of a device is seen with another number of bytes (§5.1.2.3p6)

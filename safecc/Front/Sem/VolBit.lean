@@ -123,7 +123,7 @@ def unitUpd (uk : IntKind) (o sh : Nat) (b : BitF) (ps pu : Pointer) (post : Boo
   pure (w, m4, f)
 
 /-- The implementation's object for the unit of a volatile bit-field that a compound assignment, `++` or `--` has
-read and stores again (`Ast.unitObjs`), an `unsigned long long`, if it is in scope. No program can write its name
+read and stores again (`Ast.valueDecls`), an `unsigned long long`, if it is in scope. No program can write its name
 (§6.4.2.1), so none designates it. -/
 def unitPtr : Option Pointer :=
   match σ.ids ".unit" with

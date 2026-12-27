@@ -176,14 +176,9 @@ def stepOf (dm : DataModel) : Expr → Option (Ident × CType × Int × Bool × 
   | _ => none
 
 /-- The elaborator's objects for an address and for a value (`Elab.placeName`,
-`Elab.scratchName`): no parameter and no object of a block has their names
-(`ownFree`, §6.4.2.1p1). -/
-def placeVar : Ident := ".place"
-@[inherit_doc placeVar] def valueVar : Ident := ".scratch"
-
-/-- Whether none of the objects that a block or the parameters of a function
-declare is one of the elaborator's (`placeVar`). -/
-def ownFree (ds : List (Ident × CType)) : Bool := ds.all fun d => d.1 != placeVar && d.1 != valueVar
+`Elab.scratchName`), by their names in the core program (`Elab.autoName`). -/
+def placeVar : Ident := "__safecc_place"
+@[inherit_doc placeVar] def valueVar : Ident := "__safecc_value"
 
 /-- Whether the lvalue designates what the elaborator's object for an address
 points to, or an element of it at a constant index that is not negative. -/
@@ -1269,7 +1264,7 @@ inductive RelS : Scope → Stmt → Stmt → Prop where
   | for {Γ : Scope} {e f g h : Option Expr} {a b : Stmt} : RelO loose dm T Γ .tr e f → RelO loose dm T Γ .rv g h →
       RelS Γ a b → RelS Γ (.for e g a) (.for f h b)
   | return {Γ : Scope} {e f : Option Expr} : RelO loose dm T Γ .rv e f → RelS Γ (.return e) (.return f)
-  | block {Γ : Scope} {ds : List (Ident × CType)} {a b : Stmt} : ownFree ds = true → RelS (Γ.push ds) a b →
+  | block {Γ : Scope} {ds : List (Ident × CType)} {a b : Stmt} : RelS (Γ.push ds) a b →
       RelS Γ (.block ds a) (.block ds b)
   | labeled {Γ : Scope} {l : Label} {a b : Stmt} : RelS Γ a b → RelS Γ (.labeled l a) (.labeled l b)
   | switch {Γ : Scope} {k : IntKind} {e f : Expr} {a b : Stmt} : Rel loose dm T Γ .rv e f → RelS Γ a b →
@@ -1293,7 +1288,7 @@ def relS (Γ : Scope) : Stmt → Stmt → Bool
   | .doWhile a e, .doWhile b f => (relE loose dm T Γ e f).tr && relS Γ a b
   | .for e g a, .for f h b => relO loose dm T Γ (·.tr) e f && relO loose dm T Γ (·.rv) g h && relS Γ a b
   | .return e, .return f => relO loose dm T Γ (·.rv) e f
-  | .block ds a, .block ds' b => decide (ds = ds') && ownFree ds && relS (Γ.push ds) a b
+  | .block ds a, .block ds' b => decide (ds = ds') && relS (Γ.push ds) a b
   | .labeled l a, .labeled l' b => decide (l = l') && relS Γ a b
   | .switch k e a, .switch k' f b => decide (k = k') && (relE loose dm T Γ e f).rv && relS Γ a b
   | .goto l, .goto l' => decide (l = l')
@@ -1327,7 +1322,7 @@ theorem relS_sound (Γ : Scope) (a b : Stmt) (h : relS loose dm T Γ a b = true)
   · rename_i ih; exact .doWhile ((relE_sound _ _).tr h.1) (ih h.2)
   · rename_i ih; exact .for (relO_tr h.1.1) (relO_rv h.1.2) (ih h.2)
   · exact .return (relO_rv h)
-  · rename_i ih; obtain ⟨⟨rfl, ho⟩, h⟩ := h; exact .block ho (ih h)
+  · rename_i ih; obtain ⟨rfl, h⟩ := h; exact .block (ih h)
   · rename_i ih; obtain ⟨rfl, h⟩ := h; exact .labeled (ih h)
   · rename_i ih; obtain ⟨⟨rfl, h1⟩, h⟩ := h; exact .switch ((relE_sound _ _).rv h1) (ih h)
   · subst h; exact .goto
@@ -1340,12 +1335,12 @@ type, and the same names of the parameters. A function called `main`
 returns an `int` (§5.1.2.2.1). -/
 def RelF (main : Ident) (Γ : Scope) (f g : FunDef) : Prop :=
   f.name = g.name ∧ f.ret = g.ret ∧ f.params = g.params ∧ (g.name = main → g.ret = .int .int) ∧
-    ownFree g.params = true ∧ RelS loose dm T (Γ.push g.params) f.body g.body
+    RelS loose dm T (Γ.push g.params) f.body g.body
 
 /-- Decides `RelF`. -/
 def relF (main : Ident) (Γ : Scope) (f g : FunDef) : Bool :=
   decide (f.name = g.name ∧ f.ret = g.ret ∧ f.params = g.params ∧ (g.name = main → g.ret = .int .int)) &&
-    ownFree g.params && relS loose dm T (Γ.push g.params) f.body g.body
+    relS loose dm T (Γ.push g.params) f.body g.body
 
 end
 

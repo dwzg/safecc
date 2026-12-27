@@ -331,8 +331,6 @@ def elabUnits (dm : DataModel) (tus : List (String × Ast.TransUnit)) (guard : B
   let run : E Unit := do
     for (file, tu) in tus do
       let unit : E Unit := do
-        -- the elaborator's own object, in scope in the whole unit
-        let _ ← scratchVar
         -- each declaration with one declarator (§6.7p1, `Ast.splitUnit`),
         -- after the arrays of the string literals (§6.4.5p6,
         -- `Ast.strDecls`): `Ast.unitDecls`
@@ -383,19 +381,29 @@ end safecc.Front.Elab
 
 namespace safecc.Front
 
+/-- The error for a translation unit that declares a name of the implementation (§7.1.3p2, `Ast.reservedDecl`), with
+the file's name if there are several. -/
+def reservedError (tus : List (String × Ast.TransUnit)) : Option String :=
+  tus.findSome? fun (path, tu) => (Ast.reservedDecl tu).map fun x =>
+    (if tus.length > 1 then path ++ ": " else "") ++
+      s!"{x} is declared, and the names that begin with __safecc_ are reserved for the implementation (C17 7.1.3p1, p2)"
+
 /-- The core program of the files `files`, each a path with its text and
 a translation unit of the program, for target `t`: translation phases 1
 to 7 for each (`parseFile`), then elaboration. An error in a file of
 several names the file. With `guard`, the indices of arrays are checked
-(`Elab.guardIndex`), as the safe profile takes them. -/
+(`Elab.guardIndex`), as the safe profile takes them. With `own` the texts are the implementation's, which declare its
+names. -/
 def elabFiles {m : Type → Type} [Monad m] (t : Target) (read : String → m (Option String))
-    (files : List (String × String)) (guard : Bool := false) :
+    (files : List (String × String)) (guard : Bool := false) (own : Bool := false) :
     m (Except String safecc.C.Program) := do
   let mut tus : List (String × Ast.TransUnit) := []
   for (path, src) in files do
     match ← parseFile t read path src with
     | .error e => return .error (if files.length > 1 then s!"{path}: {e}" else e)
     | .ok tu => tus := tus ++ [(path, tu)]
+  if !own then
+    if let some e := reservedError tus then return .error e
   if tus.length > 1 then
     if let some x := Ast.threadMixed (tus.map fun (_, tu) => Ast.splitUnit tu) then
       return .error s!"'{x}' is declared with _Thread_local and without it (C17 6.7.1p3)"
@@ -404,8 +412,8 @@ def elabFiles {m : Type → Type} [Monad m] (t : Target) (read : String → m (O
 /-- The core program of the file `path` with text `src`, the one
 translation unit of a program. -/
 def elabFile {m : Type → Type} [Monad m] (t : Target) (read : String → m (Option String))
-    (path src : String) (guard : Bool := false) :
+    (path src : String) (guard : Bool := false) (own : Bool := false) :
     m (Except String safecc.C.Program) :=
-  elabFiles t read [(path, src)] guard
+  elabFiles t read [(path, src)] guard own
 
 end safecc.Front

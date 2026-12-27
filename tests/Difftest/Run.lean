@@ -24,6 +24,11 @@ with the assembler's, and the ELF executables (`Compiler.Emit.elfFile`) as
 `qemu-riscv64` and `qemu-riscv32` where they are installed.
 
 `scripts/difftest-run.sh` then compiles and runs the C files.
+
+`lake exe difftest-run --objects FILE...` elaborates C files and fails if a program has an object with static storage
+duration that is the implementation's: one that keeps a value while an assignment is done would not do for a
+function that is interrupted (C17 5.2.3, docs/planning/16-implementation-objects.md). Such are not the object that `argv`
+points to, which nothing writes, and those for the literals of the program.
 -/
 
 open safecc safecc.C Difftest
@@ -108,7 +113,39 @@ def describe : Except Stop Int → String
   | .error .outOfMemory => "out of memory"
   | .error (.stuck msg) => s!"stuck: {msg}"
 
+/-- The objects with static storage duration of the program that are the implementation's, but for `.argv`: one of
+the program has its identifier in front (`Elab.statName`), a string literal a name with `.lit`, `.static` or
+`.str`, and a compound literal outside of functions one with `.compound`. -/
+def ownObjects (p : Program) : List String :=
+  (p.globals.map (·.name)).filter fun x =>
+    (x.startsWith "." || x.startsWith "__safecc_") &&
+      !(x == ".argv" || x.startsWith ".lit" || x.startsWith ".static." || x.startsWith ".compound." || x.startsWith ".str.")
+
+/-- `difftest-run --objects`. -/
+def checkObjects (files : List String) : IO UInt32 := do
+  let read (p : String) : IO (Option String) := do
+    if ← System.FilePath.pathExists p then return some (← IO.FS.readFile p) else return none
+  let mut n := 0
+  for f in files do
+    let src ← IO.FS.readFile f
+    for t in Target.all do
+      for guard in [false, true] do
+        match ← Front.elabFiles t read [(f, src)] guard with
+        -- not all are for the safe profile, or for this target
+        | .error _ => pure ()
+        | .ok p =>
+          n := n + 1
+          unless (ownObjects p).isEmpty do
+            IO.println s!"objects FAIL {f}: static objects of the implementation: {ownObjects p}"
+            return 1
+  if n < 2 * files.length then
+    IO.println s!"objects FAIL only {n} programs of {files.length} files"
+    return 1
+  IO.println s!"objects ok   {files.length} files: no static object of the implementation but .argv"
+  return 0
+
 def main (args : List String) : IO UInt32 := do
+  if let "--objects" :: files := args then return ← checkObjects files
   let some dir := args.head? | IO.eprintln "usage: difftest-run DIR"; return 2
   IO.FS.createDirAll dir
   let mut failures := 0

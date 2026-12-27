@@ -154,14 +154,14 @@ or write through `.place` first (`usesPl`): otherwise the program without
 checks goes on. -/
 
 /-- The modes of `(.place = &p->a, e)` with and without the check of `p`. -/
-def kept (e : Expr) (Γ : Guard.Scope := [(".place", .pointer {} .void), ("p", .pointer {} (.int .int))]) :
+def kept (e : Expr) (Γ : Guard.Scope := [("__safecc_place", .pointer {} .void), ("p", .pointer {} (.int .int))]) :
     Bool :=
   let pt : CType := .pointer {} (.int .int)
-  let set (p : Expr) : Expr := .comma (.assign pt (.var ".place") (.addrOf (.deref p))) e
+  let set (p : Expr) : Expr := .comma (.assign pt (.var "__safecc_place") (.addrOf (.deref p))) e
   (Guard.relE false DataModel.lp64 [] Γ (set (Guard.checkedPtr pt (.load pt (.var "p")))) (set (.load pt (.var "p")))).rv
 
-def star : Expr := .deref (.load (.pointer {} (.int .int)) (.var ".place"))
-def keepV (e : Expr) : Expr := .assign (.int .ullong) (.var ".scratch") (.cast (.int .int) (.int .ullong) e)
+def star : Expr := .deref (.load (.pointer {} (.int .int)) (.var "__safecc_place"))
+def keepV (e : Expr) : Expr := .assign (.int .ullong) (.var "__safecc_value") (.cast (.int .int) (.int .ullong) e)
 
 #guard kept (.load (.int .int) star)
 #guard kept (.comma (.assign (.int .int) star (.intConst .int 1)) (.intConst .int 1))
@@ -170,12 +170,12 @@ def keepV (e : Expr) : Expr := .assign (.int .ullong) (.var ".scratch") (.cast (
 #guard !kept (.intConst .int 1)
 -- another object may be the one that keeps the address, for all the rule knows
 #guard !kept (.comma (.assign (.int .int) (.var "x") (.intConst .int 1)) (.load (.int .int) star))
-#guard !kept (.comma (.assign (.pointer {} (.int .int)) (.var ".place") (.nullPtr (.int .int))) (.load (.int .int) star))
+#guard !kept (.comma (.assign (.pointer {} (.int .int)) (.var "__safecc_place") (.nullPtr (.int .int))) (.load (.int .int) star))
 -- one operand of `&&` is not always evaluated (C17 6.5.13p4)
 #guard !kept (.logAnd (.intConst .int 0) (.load (.int .int) star))
 -- not without the object, or with one of another type
 #guard !kept (.load (.int .int) star) []
-#guard !kept (.load (.int .int) star) [(".place", .int .int)]
+#guard !kept (.load (.int .int) star) [("__safecc_place", .int .int)]
 
 /-! ## A stored pointer checked for null
 

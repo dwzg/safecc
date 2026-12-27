@@ -198,8 +198,13 @@ for pair in "rv64 qemu-riscv64" "rv32 qemu-riscv32"; do
 done
 echo "qemu    ok   $n executables exited as expected"
 
+# No program has an object of the implementation with static storage duration, but the one
+# for the arguments of main: a function may be interrupted (C17 5.2.3).
+lake exe difftest-run --objects tests/Run/*.c tests/Heldout/*.c
+
 # No page of an executable may be both writable and executable
-# (Compiler.compile_wx): the program headers are read without safecc.
+# (Compiler.compile_wx): the program headers are read without safecc. Its code uses gp, sp and tp
+# only as the handler of an interrupt needs (docs/safety-manual).
 scripts/check-wx.py --self-test
 scripts/check-wx.py "$dir"/*.elf
 

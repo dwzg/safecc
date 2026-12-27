@@ -194,20 +194,16 @@ checks of §6.5p2 are those of unsequenced operands. An earlier version
 evaluated `E1` before `E2` for the store and after it for the read, which
 mixed two objects; the semantics did the same, so no theorem showed it.
 
-The implementation's objects have static storage duration, one each for a
-unit:
+The implementation's objects have automatic storage duration. A rewriting of the unit declares them
+at the start of the body of a function that may need them (`Ast.keepUnit`, `Ast.valueDecls`), so both runs have
+them, and each activation has its own (16-implementation-objects.md; they were static until 2026-12-27):
 - `.scratch` keeps an encoding of up to 64 bits, as for a bit-field;
-- `.wide` keeps a `long double` (`Ast.wideDecls`, in a unit that has such an
-  operator and may name the type);
-- `.place` keeps the address (`Ast.placeDecls`, in a unit that needs it).
+- `.wide` keeps a `long double`;
+- `.place` keeps the address.
 
 `stashPtr`, `stash` and `unstash` say where a value is kept, `addrKept` how the
-address is. A function that is called may use the objects itself, so none of
-them can keep the address while `E2` calls something. For that the function that
-has the assignment gets objects of its own, `void *.kept0;` to `.kept3`
-(`Ast.keepUnit`, `Elab.keptName`), of automatic storage duration: a rewriting of
-the unit declares them at the start of the body, so both runs have them, and
-each activation has its own, also where `E1` or `E2` calls the function again.
+address is. While `E2` calls something or keeps an address itself, the address is in another
+object, `void *.kept0;` to `.kept3` (`Elab.keptName`).
 Another assignment of that kind in `E2` keeps its address at the same time, so
 the *level* of an assignment chooses the object (`Sem.keepD`, `Elab.placeNm`): 0
 if `E2` has no such assignment, otherwise one more than the highest level in it.

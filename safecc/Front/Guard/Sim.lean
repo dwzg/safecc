@@ -663,21 +663,33 @@ theorem ObjAt.mono {ctx : Ctx Stmt} {m m' : Mem} {p : Pointer} {t : CType} (h : 
 def EnvOk (ctx : Ctx Stmt) (Γ : Scope) (env : C.Env) (m : Mem) : Prop :=
   ∀ x t p, Γ.lookup x = some t → (env.lookup x <|> ctx.globals.lookup x) = some p → ObjAt ctx m p t
 
+/-- The objects in scope are allocations of the memory, and the elaborator's objects for an address and for a value are
+two, those of the function or, if it has none, of the program (§6.2.1p4). -/
+structure Own (ctx : Ctx Stmt) (e : C.Env) (m : Mem) : Prop where
+  low : ∀ x p, (e.lookup x <|> ctx.globals.lookup x) = some p → ∃ id, p.prov = .alloc id ∧ id < m.places.length
+  sep : ∀ p q, (e.lookup placeVar <|> ctx.globals.lookup placeVar) = some p →
+    (e.lookup valueVar <|> ctx.globals.lookup valueVar) = some q → p.prov ≠ q.prov
+
+theorem Own.mono {ctx : Ctx Stmt} {e : C.Env} {m m' : Mem} (h : Own ctx e m) (he : Mem.Extends m m') : Own ctx e m' :=
+  ⟨fun x p hx => by
+    obtain ⟨id, h1, h2⟩ := h.low x p hx
+    exact ⟨id, h1, Nat.lt_of_lt_of_le h2 he.places.length_le⟩, h.sep⟩
+
 /-- What holds where an expression or a statement in the scope `Γ` runs:
 `G` are the types of the objects of static storage duration. -/
 structure Good (ctx : Ctx Stmt) (G Γ : Scope) (e : C.Env) (m : Mem) : Prop where
   env : EnvOk ctx Γ e m
   globals : EnvOk ctx G [] m
   paged : m.Paged
-  /-- No object of a function has the name of one of the elaborator's. -/
-  own : e.lookup placeVar = none ∧ e.lookup valueVar = none
-  /-- The elaborator's objects are two. -/
-  sep : ∀ p q, ctx.globals.lookup placeVar = some p → ctx.globals.lookup valueVar = some q → p.prov ≠ q.prov
+  /-- The elaborator's objects. -/
+  own : Own ctx e m
+  /-- Those in a function that is called. -/
+  ownG : Own ctx [] m
 
 theorem Good.mono {ctx : Ctx Stmt} {G Γ : Scope} {env : C.Env} {m m' : Mem} (h : Good ctx G Γ env m)
     (he : Mem.Extends m m') : Good ctx G Γ env m' :=
   ⟨fun x t p h1 h2 => (h.env x t p h1 h2).mono he, fun x t p h1 h2 => (h.globals x t p h1 h2).mono he,
-    he.paged h.paged, h.own, h.sep⟩
+    he.paged h.paged, h.own.mono he, h.ownG.mono he⟩
 
 /-- The program that runs in `ctx`, and the functions `F` that are its
 functions with checks put in. -/
@@ -694,8 +706,8 @@ abbrev withFuncs (ctx : Ctx Stmt) (F : List (AllocId × FunDef)) : Ctx Stmt := {
 
 /-- The elaborator's object for an address holds a pointer through which
 nothing can be read or written (`Dead`). -/
-def PlDead (ctx : Ctx Stmt) (m : Mem) : Prop :=
-  ∃ p id a q j, ctx.globals.lookup placeVar = some p ∧ p.prov = .alloc id ∧ m.allocs[id]? = some a ∧
+def PlDead (ctx : Ctx Stmt) (env : C.Env) (m : Mem) : Prop :=
+  ∃ p id a q j, (env.lookup placeVar <|> ctx.globals.lookup placeVar) = some p ∧ p.prov = .alloc id ∧ m.allocs[id]? = some a ∧
     a.base = p.addr ∧ a.bytes.take ctx.dm.sizeofPointer = Mem.encodePtr ctx.dm.sizeofPointer q ∧
     q.addr < 2 ^ (8 * ctx.dm.sizeofPointer) ∧ Dead ctx m j q
 
@@ -707,9 +719,9 @@ def ELv (loose : Bool) (ctx : Ctx Stmt) : Mode → Mem → Pointer → Prop
 
 /-- Where the program with checks may stop with an error of arithmetic, in
 an rvalue. -/
-def ERv (loose : Bool) (ctx : Ctx Stmt) : Mode → Mem → Value → Prop
+def ERv (loose : Bool) (ctx : Ctx Stmt) (env : C.Env) : Mode → Mem → Value → Prop
   | .dp j, m, v => loose = true ∨ ∃ p, v = .ptr p ∧ Dead ctx m j p
-  | .pl, m, _ => loose = true ∨ PlDead ctx m
+  | .pl, m, _ => loose = true ∨ PlDead ctx env m
   | _, _, _ => loose = true
 
 /-- How the value `b` of the program with checks is related to the value `a`
@@ -728,7 +740,7 @@ def SimE (loose : Bool) (ctx : Ctx Stmt) (F : List (AllocId × FunDef)) (n : Nat
       fun f => evalLv (withFuncs ctx F) env f a
   | .dl j, a, b => Sim (ELv loose ctx (.dl j)) (fun _ p q => q = p) m (evalLv ctx env n b)
       fun f => evalLv (withFuncs ctx F) env f a
-  | mode, a, b => Sim (ERv loose ctx mode) (QRv ctx mode) m (evalRv ctx env n b)
+  | mode, a, b => Sim (ERv loose ctx env mode) (QRv ctx mode) m (evalRv ctx env n b)
       fun f => evalRv (withFuncs ctx F) env f a
 
 /-- The simulation for all the evaluation functions, with the fuel `n` for
@@ -1546,10 +1558,6 @@ theorem Dead.cap {m : Mem} {j : Nat} {p : Pointer} (h : Dead ctx m j p) : Dead c
   · exact .inr (.inr (.inl ⟨id, b, s, i, q, h1, h2, by omega, h4, h5⟩))
   · exact .inr (.inr (.inr h))
 
-theorem Good.place {m : Mem} (hg : Good ctx G Γ env m) {p : Pointer}
-    (h : (env.lookup placeVar <|> ctx.globals.lookup placeVar) = some p) : ctx.globals.lookup placeVar = some p := by
-  rw [hg.own.1] at h; exact h
-
 /-- A pointer that is moved on by a number of elements that is not negative,
 where nothing could be accessed at it (§6.5.6p8). -/
 theorem Dead.ptrAdd (hM : 8192 ≤ 2 ^ (8 * ctx.dm.sizeofPointer)) {m m1 : Mem} {j : Nat} {p : Pointer}
@@ -1618,8 +1626,8 @@ theorem Dead.ptrAdd (hM : 8192 ≤ 2 ^ (8 * ctx.dm.sizeofPointer)) {m m1 : Mem} 
       exact h
 
 /-- The object for an address loaded, while it holds such a pointer. -/
-theorem PlDead.load {m m1 : Mem} (hptr : 0 < ctx.dm.sizeofPointer) (h : PlDead ctx m) {q : Quals} {t : CType}
-    {p : Pointer} {v : Value} (hl : ctx.globals.lookup placeVar = some p)
+theorem PlDead.load {m m1 : Mem} (hptr : 0 < ctx.dm.sizeofPointer) (h : PlDead ctx env m) {q : Quals} {t : CType}
+    {p : Pointer} {v : Value} (hl : (env.lookup placeVar <|> ctx.globals.lookup placeVar) = some p)
     (hc : loadVal ctx (.pointer q t) p m = .ok (v, m1)) : ∃ p' j, v = .ptr p' ∧ Dead ctx m j p' := by
   obtain ⟨p0, id, a, q0, j, h1, h2, h3, h4, h5, h6, h7⟩ := h
   rw [hl] at h1; cases h1
@@ -1652,9 +1660,9 @@ theorem PlDead.load {m m1 : Mem} (hptr : 0 < ctx.dm.sizeofPointer) (h : PlDead c
 
 /-- The object for an address assigned such a pointer (§6.5.16.1p2). -/
 theorem PlDead.store (hM : 8192 ≤ 2 ^ (8 * ctx.dm.sizeofPointer)) {m m1 : Mem} {q : Quals} {t : CType}
-    {p w : Pointer} {v : Value} {j : Nat} (hl : ctx.globals.lookup placeVar = some p) (hd : Dead ctx m j w)
+    {p w : Pointer} {v : Value} {j : Nat} (hl : (env.lookup placeVar <|> ctx.globals.lookup placeVar) = some p) (hd : Dead ctx m j w)
     {id : AllocId} {z : Nat} (hp : p.prov = .alloc id) (hpl : m.places[id]? = some (p.addr, z))
-    (hc : assignVal ctx (.pointer q t) p (.ptr w) m = .ok (v, m1)) : PlDead ctx m1 := by
+    (hc : assignVal ctx (.pointer q t) p (.ptr w) m = .ok (v, m1)) : PlDead ctx env m1 := by
   unfold assignVal at hc
   obtain ⟨u, m2, h1, h2⟩ := bind_ok hc
   have h2 := loadVal_mem h2
@@ -1695,15 +1703,16 @@ theorem PlDead.store (hM : 8192 ≤ 2 ^ (8 * ctx.dm.sizeofPointer)) {m m1 : Mem}
     exact this.mono he
 
 /-- An integer kept in the elaborator's object for one leaves the other. -/
-theorem PlDead.value {m m1 : Mem} (hg : Good ctx G Γ env m) (h : PlDead ctx m) {t : CType} {p : Pointer} {w v : Value}
-    (hl : ctx.globals.lookup valueVar = some p) (hc : assignVal ctx t p w m = .ok (v, m1)) : PlDead ctx m1 := by
+theorem PlDead.value {m m1 : Mem} (hg : Good ctx G Γ env m) (h : PlDead ctx env m) {t : CType} {p : Pointer} {w v : Value}
+    (hl : (env.lookup valueVar <|> ctx.globals.lookup valueVar) = some p) (hc : assignVal ctx t p w m = .ok (v, m1)) :
+    PlDead ctx env m1 := by
   obtain ⟨p0, id, a, q0, j, h1, h2, h3, h4, h5, h6, h7⟩ := h
   unfold assignVal at hc
   obtain ⟨u, m2, h8, h9⟩ := bind_ok hc
   rw [loadVal_mem h9]
   have he := (grows_storeVal (ctx := ctx) t p w).ext _ _ _ h8
   refine ⟨p0, id, a, q0, j, h1, h2, ?_, h4, h5, h6, h7.mono he⟩
-  have hne := hg.sep _ _ h1 hl
+  have hne := hg.own.sep _ _ h1 hl
   rw [h2] at hne
   have key : ∀ (bs : List MemByte) (al : Nat) (m' : Mem), m.storeBytes p bs al = .ok m' →
       m'.allocs[id]? = some a := fun bs al m' h => by
@@ -1731,7 +1740,7 @@ theorem PlDead.value {m m1 : Mem} (hg : Good ctx G Γ env m) (h : PlDead ctx m) 
     | cases h11
 
 theorem deadLv_dead (hptr : 0 < ctx.dm.sizeofPointer) (hM : 8192 ≤ 2 ^ (8 * ctx.dm.sizeofPointer)) :
-    ∀ {lv : Expr}, deadLv lv = true → ∀ {n : Nat} {m m1 : Mem} {p : Pointer}, Good ctx G Γ env m → PlDead ctx m →
+    ∀ {lv : Expr}, deadLv lv = true → ∀ {n : Nat} {m m1 : Mem} {p : Pointer}, Good ctx G Γ env m → PlDead ctx env m →
       evalLv ctx env n lv m = .ok (p, m1) → m1 = m ∧ ∃ j, Dead ctx m j p := by
   intro lv
   fun_induction deadLv lv with
@@ -1751,7 +1760,7 @@ theorem deadLv_dead (hptr : 0 < ctx.dm.sizeofPointer) (hM : 8192 ≤ 2 ^ (8 * ct
     obtain ⟨p0, m3, h3, h4⟩ := bindM_ok h1
     obtain ⟨-, rfl, h5⟩ := evalLv_var_ok h3
     have h4 := act_ok.1 h4
-    obtain ⟨p', j, rfl, h6⟩ := hd.load hptr (hg.place h5) h4
+    obtain ⟨p', j, rfl, h6⟩ := hd.load hptr h5 h4
     rw [loadVal_mem h4] at h2
     have h2 := act_ok.1 h2
     cases h2
@@ -1800,7 +1809,7 @@ theorem deadLv_dead (hptr : 0 < ctx.dm.sizeofPointer) (hM : 8192 ≤ 2 ^ (8 * ct
 /-- An expression that keeps an integer in the elaborator's object for one
 leaves the object for an address. -/
 theorem quietSet_dead {e : Expr} (h : quietSet e = true) {n : Nat} {m m1 : Mem} {v : Value}
-    (hg : Good ctx G Γ env m) (hd : PlDead ctx m) (hc : evalRv ctx env n e m = .ok (v, m1)) : PlDead ctx m1 := by
+    (hg : Good ctx G Γ env m) (hd : PlDead ctx env m) (hc : evalRv ctx env n e m = .ok (v, m1)) : PlDead ctx env m1 := by
   unfold quietSet at h
   split at h
   · rename_i k x a
@@ -1812,7 +1821,6 @@ theorem quietSet_dead {e : Expr} (h : quietSet e = true) {n : Nat} {m m1 : Mem} 
     rw [evalRv] at hc
     obtain ⟨p, m2, h1, h2⟩ := bindM_ok hc
     obtain ⟨-, rfl, h3⟩ := evalLv_var_ok h1
-    rw [hg.own.2] at h3
     obtain ⟨w, m3, h4, h5⟩ := bindM_ok h2
     have : m3 = m2 := by
       rcases pureT_goes (ctx := ctx) (env := env) ha m2 with ⟨w', -, N, h6⟩ | ⟨e, he, N, h6⟩
@@ -1833,14 +1841,14 @@ theorem quietSet_dead {e : Expr} (h : quietSet e = true) {n : Nat} {m m1 : Mem} 
   · cases h
 
 theorem usesPl_ne (H : Setup loose G ctx F) (hptr : 0 < ctx.dm.sizeofPointer) :
-    ∀ {e : Expr}, usesPl e = true → ∀ {n : Nat} {m : Mem} {r : Value × Mem}, Good ctx G Γ env m → PlDead ctx m →
+    ∀ {e : Expr}, usesPl e = true → ∀ {n : Nat} {m : Mem} {r : Value × Mem}, Good ctx G Γ env m → PlDead ctx env m →
       evalRv ctx env n e m ≠ .ok r := by
   intro e
   have hlv := fun {lv : Expr} => deadLv_dead (G := G) (Γ := Γ) (env := env) hptr H.space (lv := lv)
   -- an operand that is evaluated first
   have first : ∀ {n : Nat} {a : Expr} {m : Mem} {α : Type} {d : Value → M α} {r : α × Mem},
-      (∀ {n : Nat} {m : Mem} {r : Value × Mem}, Good ctx G Γ env m → PlDead ctx m → evalRv ctx env n a m ≠ .ok r) →
-      Good ctx G Γ env m → PlDead ctx m → (evalRv ctx env n a >>= d) m ≠ .ok r := by
+      (∀ {n : Nat} {m : Mem} {r : Value × Mem}, Good ctx G Γ env m → PlDead ctx env m → evalRv ctx env n a m ≠ .ok r) →
+      Good ctx G Γ env m → PlDead ctx env m → (evalRv ctx env n a >>= d) m ≠ .ok r := by
     intro n a m α d r ih hg hd hc
     obtain ⟨v, m1, h1, -⟩ := bindM_ok hc
     exact ih hg hd h1
@@ -2589,7 +2597,7 @@ theorem bindM_ne {α β : Type} {c : M α} {d : α → M β} {m : Mem} (hd : ∀
 theorem rel_expr (H : Setup loose G ctx F) {n : Nat} (IH : SimAll loose G ctx F n) {Γ : Scope} {env : C.Env} {m : Mem}
     (hg : Good ctx G Γ env m) {mode : Mode} {a b : Expr} (hr : Rel loose ctx.dm ctx.tenv Γ mode a b) :
     SimE loose ctx F (n + 1) env m mode a b := by
-  have hL : ∀ {mode : Mode}, loose = true → ∀ (m : Mem) (v : Value), ERv loose ctx mode m v := by
+  have hL : ∀ {mode : Mode}, loose = true → ∀ (m : Mem) (v : Value), ERv loose ctx env mode m v := by
     intro mode h m v; cases mode <;> first | exact h | exact .inl h
   induction hr with
   | dl_lv _ ih => exact ih.mono (fun _ _ _ h => .inl h) fun _ _ _ _ h => h
@@ -2726,7 +2734,7 @@ theorem rel_expr (H : Setup loose G ctx F) {n : Nat} (IH : SimAll loose G ctx F 
     rcases h with h | ⟨p', rfl, h⟩
     · exact .inl h
     · obtain ⟨id, h1, h2⟩ := (hg.mono (evalRv_ext H hc2)).env _ _ _ hx hl _ _ rfl
-      exact .inr (PlDead.store H.space (hg.place hl) h h1 h2 (act_ok.1 hp))
+      exact .inr (PlDead.store H.space hl h h1 h2 (act_ok.1 hp))
   | commaPl hm h1 hu h2 =>
     rcases hm with rfl | rfl | rfl <;>
     · apply Sim.succ
@@ -2904,7 +2912,7 @@ theorem rel_expr (H : Setup loose G ctx F) {n : Nat} (IH : SimAll loose G ctx F 
       Sim.bind (IH.args h2 h3 hg1) (fun p q m2 hc hq => ?_) fun _ _ _ _ _ h _ => h
     cases hq
     have hg2 := hg1.mono ((postAll H.sane n).args _ _ _ _ _ hc).1
-    exact IH.call ⟨hg2.globals, hg2.globals, hg2.paged, ⟨rfl, rfl⟩, hg2.sep⟩
+    exact IH.call ⟨hg2.globals, hg2.globals, hg2.paged, hg2.ownG, hg2.ownG⟩
   | callPtr hs h1 h2 h3 =>
     apply Sim.succ
     simp only [evalRv]
@@ -2914,7 +2922,7 @@ theorem rel_expr (H : Setup loose G ctx F) {n : Nat} (IH : SimAll loose G ctx F 
       refine Sim.bind (IH.args h2 h3 hg1) (fun p q m2 hc hq => ?_) fun _ _ _ _ _ h _ => h
       cases hq
       have hg2 := hg1.mono ((postAll H.sane n).args _ _ _ _ _ hc).1
-      exact IH.call ⟨hg2.globals, hg2.globals, hg2.paged, ⟨rfl, rfl⟩, hg2.sep⟩
+      exact IH.call ⟨hg2.globals, hg2.globals, hg2.paged, hg2.ownG, hg2.ownG⟩
     · rcases he with h | ⟨p, rfl, hp⟩
       · exact h
       · exfalso
@@ -3014,42 +3022,75 @@ theorem allocObjects_env (H : Setup loose G ctx F) : ∀ (ds : List (Ident × CT
     have := allocObjects_env H ds h8 h2
     simpa [Scope.push] using this
 
-/-- A name that a block does not declare is looked up as before. -/
-theorem allocObjects_names : ∀ (ds : List (Ident × CType)) {env env' : C.Env}
-    {ids ids' : List AllocId} {m m1 : Mem} {y : Ident}, (∀ d ∈ ds, d.1 ≠ y) → env.lookup y = none →
+/-- One more object is an allocation of its own (§6.2.4p6). -/
+theorem Own.cons {env : C.Env} {m m1 : Mem} (h : Own ctx env m) {s a : Nat} {bs : List MemByte} {id : AllocId} {base : Nat}
+    (hs : 0 < s) (ha : allocObject s a bs m = .ok ((id, base), m1)) (x : Ident) :
+    Own ctx ((x, ⟨.alloc id, base⟩) :: env) m1 := by
+  have he : Mem.Extends m m1 := (grows_allocObject s a bs).ext _ _ _ ha
+  have hid : id = m.places.length := by
+    unfold allocObject at ha
+    obtain ⟨m0, m2, h1, h2⟩ := bind_ok ha
+    cases h1
+    cases h3 : m.alloc .object s a false bs with
+    | none => rw [h3] at h2; cases h2
+    | some r =>
+      obtain ⟨m3, id3⟩ := r
+      rw [h3] at h2
+      cases h2
+      unfold Mem.alloc at h3
+      dsimp only at h3
+      split at h3
+      · cases h3; simp [Mem.places]
+      · cases h3
+  have hnew : id < m1.places.length := (List.getElem?_eq_some_iff.1 (alloc_place hs ha)).1
+  have hold : ∀ y p, (env.lookup y <|> ctx.globals.lookup y) = some p → p.prov ≠ .alloc id := fun y p hy e => by
+    obtain ⟨id', h1, h2⟩ := h.low y p hy
+    rw [h1] at e; cases e
+    exact absurd h2 (by rw [hid]; exact Nat.lt_irrefl _)
+  refine ⟨fun y p hy => ?_, fun p q hp hq => ?_⟩
+  · simp only [List.lookup] at hy
+    split at hy
+    · cases hy; exact ⟨id, rfl, hnew⟩
+    · exact (h.mono he).low y p hy
+  · simp only [List.lookup] at hp hq
+    split at hp
+    · rename_i hpx
+      cases hp
+      split at hq
+      · rename_i hqx
+        exact absurd ((beq_iff_eq.1 hpx).trans (beq_iff_eq.1 hqx).symm) (by decide)
+      · exact (hold _ q hq).symm
+    · split at hq
+      · cases hq; exact hold _ p hp
+      · exact h.sep p q hp hq
+
+/-- The elaborator's objects among those of a block. -/
+theorem allocObjects_own (H : Setup loose G ctx F) : ∀ (ds : List (Ident × CType)) {env env' : C.Env}
+    {ids ids' : List AllocId} {m m1 : Mem}, Own ctx env m →
     (ds.foldlM (init := (env, ids)) fun (env, ids) (x, t) => do
       let (s, a) ← sizeAlignOf ctx t
       let (id, base) ← allocObject s a (freshBytes t s)
       return ((x, ⟨.alloc id, base⟩) :: env, id :: ids) : Act (C.Env × List AllocId)) m = .ok ((env', ids'), m1) →
-    env'.lookup y = none
-  | [], env, env', ids, ids', m, m1, y, _, h, hr => by cases hr; exact h
-  | (x, t) :: ds, env, env', ids, ids', m, m1, y, hy, h, hr => by
+    Own ctx env' m1
+  | [], env, env', ids, ids', m, m1, h, hr => by cases hr; exact h
+  | (x, t) :: ds, env, env', ids, ids', m, m1, h, hr => by
     rw [List.foldlM_cons] at hr
     obtain ⟨⟨env2, ids2⟩, m2, h1, h2⟩ := bind_ok hr
     dsimp only at h1
-    obtain ⟨⟨s, a⟩, m3, -, h4⟩ := bind_ok h1
-    obtain ⟨⟨id, base⟩, m4, -, h7⟩ := bind_ok h4
+    obtain ⟨⟨s, a⟩, m3, h3, h4⟩ := bind_ok h1
+    obtain ⟨h5, rfl⟩ := sizeAlignOf_ok h3
+    obtain ⟨⟨id, base⟩, m4, h6, h7⟩ := bind_ok h4
     cases h7
-    refine allocObjects_names ds (fun d hd => hy d (List.mem_cons_of_mem _ hd)) ?_ h2
-    have hne : (y == x) = false := by
-      rw [beq_eq_false_iff_ne]
-      exact fun e => hy _ List.mem_cons_self e.symm
-    simp only [List.lookup, hne, h]
-
-theorem ownFree_ne {ds : List (Ident × CType)} (h : ownFree ds = true) :
-    (∀ d ∈ ds, d.1 ≠ placeVar) ∧ ∀ d ∈ ds, d.1 ≠ valueVar := by
-  have h := List.all_eq_true.1 h
-  constructor <;> intro d hd e <;> have := h d hd <;> simp [e] at this
+    exact allocObjects_own H ds (h.cons (H.sizes _ _ _ h5) h6 x) h2
 
 theorem Good.push (H : Setup loose G ctx F) {Γ : Scope} {env : C.Env} {m m1 : Mem} (hg : Good ctx G Γ env m)
-    {ds : List (Ident × CType)} (ho : ownFree ds = true) {r : C.Env × List AllocId}
+    {ds : List (Ident × CType)} {r : C.Env × List AllocId}
     (h : allocObjects ctx env ds m = .ok (r, m1)) :
     Good ctx G (Γ.push ds) r.1 m1 := by
   have he := (grows_allocObjects ctx env ds).ext _ _ _ h
   have := hg.mono he
   obtain ⟨env', ids⟩ := r
-  exact ⟨allocObjects_env H ds hg.env h, this.globals, this.paged,
-    ⟨allocObjects_names ds (ownFree_ne ho).1 hg.own.1 h, allocObjects_names ds (ownFree_ne ho).2 hg.own.2 h⟩, hg.sep⟩
+  exact ⟨allocObjects_env H ds hg.env h, this.globals, this.paged, allocObjects_own H ds hg.own h, this.ownG⟩
 
 theorem lookupFun_eq {ctx : Ctx Stmt} {p : Pointer} {id : AllocId} {f : FunDef} {a : Allocation} {m : Mem}
     (h1 : p.prov = .alloc id) (h2 : ctx.funcs.lookup id = some f) (h3 : m.allocs[id]? = some a)
@@ -3101,10 +3142,10 @@ theorem enterFun_rel (H : Setup loose G ctx F) {m m1 : Mem} (hg : Good ctx G G [
             show (do let (a, m1) ← pushFrame (withFuncs ctx F) f m2; _) = _
             rw [h16]; rfl
           · cases h10
-  obtain ⟨h9, h10, h11, h12, ho, h13⟩ := h8
+  obtain ⟨h9, h10, h11, h12, h13⟩ := h8
   have h14 : bindParams (withFuncs ctx F) t f.type f.params vs = bindParams ctx t g.type g.params vs := by
     unfold Fun.type; rw [h10, h11]; rfl
-  refine ⟨f, ?_, ⟨h9, h10, h11, h12, ho, h13⟩, ?_⟩
+  refine ⟨f, ?_, ⟨h9, h10, h11, h12, h13⟩, ?_⟩
   · unfold enterFun
     show (do let (a, m1) ← asPtr fv m2; _) = _
     rw [h1]
@@ -3118,7 +3159,7 @@ theorem enterFun_rel (H : Setup loose G ctx F) {m m1 : Mem} (hg : Good ctx G G [
     split at h5
     · obtain ⟨_, _, h, _⟩ := bind_ok h5; cases h
     · obtain ⟨r3, m5, h15, h16⟩ := bind_ok h5
-      have h17 := hg3.push H ho h15
+      have h17 := hg3.push H h15
       obtain ⟨env, ids⟩ := r3
       have : Grows (do
           for ((x, t), v) in g.params.zip vs do
@@ -3149,7 +3190,7 @@ theorem rel_call (H : Setup loose G ctx F) {n : Nat} (IH : SimAll loose G ctx F 
     obtain ⟨g, env', ids'⟩ := r
     obtain ⟨h1, ⟨h2, h3, h4, h5, h6⟩, h7⟩ := h
     cases h1
-    refine Sim.bind (IH.stmt h6.2 h7) (fun o o' m2 _ e => ?_) fun _ _ _ _ _ h _ => h
+    refine Sim.bind (IH.stmt h6 h7) (fun o o' m2 _ e => ?_) fun _ _ _ _ _ h _ => h
     cases e
     dsimp only at h2 h3
     have : leaveFun (withFuncs ctx F) f ids o = leaveFun ctx g ids o := by
@@ -3326,11 +3367,11 @@ theorem rel_stmt (H : Setup loose G ctx F) {n : Nat} (IH : SimAll loose G ctx F 
             cases t with
             | false => exact Sim.pure ⟨rfl, hg1⟩
             | true => exact SimS.stThen H IH h1 hg1 fun o m2 hg2 => hb h4 o m2 hg2
-  | @block _ ds a b ho h1 =>
+  | @block _ ds a b h1 =>
     refine Sim.bind (E := fun _ _ => False) (Q := fun m1 r r' => r' = r ∧ allocObjects ctx env ds m = .ok (r, m1))
       (Sim.act fun r m1 h => ⟨rfl, h⟩) (fun r r' m1 _ h => ?_) fun _ _ _ _ _ h => h.elim
     obtain ⟨rfl, h⟩ := h
-    have hg1 := hg.push H ho h
+    have hg1 := hg.push H h
     have hg1' := hg.mono ((grows_allocObjects ctx env ds).ext _ _ _ h)
     refine Sim.bind (E := fun _ _ => loose = true) (Q := fun m2 p q => q = p ∧ Mem.Extends m1 m2)
       ((IH.stmt h1 hg1).mono (fun _ _ _ h => h) fun _ _ _ hc h =>

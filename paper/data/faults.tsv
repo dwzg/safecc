@@ -42,3 +42,4 @@ fe01944	compare	an assignment to a volatile bit-field read the bytes it shares b
 92f0815	planning	a volatile pointer was read with two loads and assigned with two stores and a load, so that an interrupt between them could change the value that the event has
 1a01911	planning	__VA_ARGS__ was accepted in #pragma, in the string of _Pragma and from ##
 1a01911	planning	an #include with a quote between < and > was macro-replaced if something stood behind the >
+b0407588	planning	--safe accepted a program that declares a name of the implementation and is unsequenced

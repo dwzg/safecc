@@ -173,8 +173,8 @@ as values.
 * **The address of an lvalue that is evaluated once** (§6.5.16p3, `Var.adr`).
   Where an assignment of the source reads and stores an object in several
   steps, a bit-field byte by byte or an object of a floating type, the
-  elaborator keeps its address in an object `P` of its own, a static
-  `void *`: `(P = &l, e)`, with `*P` for `l` in `e`. That is the one
+  elaborator keeps its address in an object `P` of its own, a
+  `void *` of the function (`adrName`): `(P = &l, e)`, with `*P` for `l` in `e`. That is the one
   pointer an expression assigns (`chkRv`), and in `e` the check takes `*P` as
   the subobject `l` designates (`Adr.held`, `chkLv`). In `e` only functions are
   called that leave `P` alone (`Sig.quiet`, `quietOf`).
@@ -422,8 +422,8 @@ structure Var where
   name (`Scope.target`). -/
   tgt : Option (Ident × Nat) := none
   /-- The object is the elaborator's, for the address of an lvalue that is
-  evaluated once (§6.5.16p3, `.place`), and no object of the program: a
-  static object of type `void *` that has no initialiser. It holds the
+  evaluated once (§6.5.16p3, `adrName`), and no object of the program: an
+  object of type `void *` that has no initialiser. It holds the
   address of a subobject (`Adr.held`) in the rest `e` of the expression
   `(P = l, e)` that assigned it (`chkRv`). No name finds such an entry
   (`Scope.find`), so no other rule reads or assigns the object. -/
@@ -1130,12 +1130,13 @@ object; a pointer to an integer object or to an aggregate of the profile,
 not volatile (§6.7.6.1); for a parameter, a structure of the profile,
 which the call assigns as a whole (§6.5.2.2p4, §6.9.1p10), or a pointer
 to a function (`Var.count` makes it one, `Var.fn`); or in a block an
-aggregate of the profile (`okType`) that is not too large (`smallTy`). In a block, nothing of it is
+aggregate of the profile (`okType`) that is not too large (`smallTy`), or the elaborator's object for an address, a
+`void *` (`adrName`, `Var.hold`). In a block, nothing of it is
 assigned yet (§6.2.4p6). -/
 def declVar (init : Bool) (x : Ident) : CType → Option Var
   | .int k => some { name := x, kind := k, init }
   | .pointer q T =>
-    if q.volatile = false ∧ (okPte dm tenv T = true ∨ isFn T = true) then
+    if q.volatile = false ∧ (okPte dm tenv T = true ∨ isFn T = true) ∨ init = false ∧ x = adrName ∧ q = {} ∧ T = .void then
       some { name := x, kind := .int, init, agg := some (.pointer q T), ro := q.const }
     else none
   | t =>
@@ -2267,7 +2268,8 @@ def cellsIn (stat : Ident → List Ident) (funs : List FunDef) (G Γ : Scope) (s
       (List.find? (fun v => v.name == x) (Γ.take (Γ.length - G.length))).isNone
     let C := statOnly r.1 cell glob xs
     let N := kept stat funs r.1 cell C
-    ps.filter fun x => N.contains x || (C.contains x && (ptrNames true ds).contains x)
+    -- the elaborator's object for an address is no pointer of the program
+    ps.filter fun x => x != adrName && (N.contains x || (C.contains x && (ptrNames true ds).contains x))
 
 /-- What the search for the static parameters knows of a function: what it does with pointers,
 the objects it declares, its parameters of pointer type, those that point to functions, and the objects that may be
@@ -2352,14 +2354,22 @@ def Var.move (dm : DataModel) (tenv : TypeEnv) (ms ns cs cl : List Ident) (kind 
     else v
   | _ => v
 
+/-- The entry `v` of a block as the elaborator's object for an address (`Var.adr`), if it is that by its name
+(`adrName`) and its type, `void *`: the check knows nothing of what it holds. -/
+def Var.hold (v : Var) : Var :=
+  if v.name = adrName ∧ v.agg = some (.pointer {} .void) ∧ v.init = false ∧ v.mv = none ∧ v.tgt = none then
+    { v with agg := none, adr := some .free }
+  else v
+
 /-- The entries `vs` of a block with the body `s` in the scope `Γ`, of which `cl` are cells. -/
 def moveVars (dm : DataModel) (tenv : TypeEnv) (Γ : Scope) (s : Stmt) (cl : List Ident) (vs : List Var) : List Var :=
   let S := Γ.filterMap fun v => if v.mv.isSome then some v.name else none
   let ns := Γ.linNames ++ Γ.filterMap fun v => if v.frozen && v.val.isNone then some v.name else none
   let ints := vs.filterMap fun v =>
     if v.agg.isNone && !ns.isEmpty && counts (!Γ.linNames.isEmpty) ns v.name s then some v.name else none
-  let ms := moving s (vs.filterMap fun v => if isPtr v.ty then some v.name else none) S
-  vs.map (Var.move dm tenv ms ints [] cl fun _ => none)
+  -- the elaborator's object for an address is no pointer of the program, so not one that moves
+  let ms := moving s (vs.filterMap fun v => if isPtr v.ty && v.name != adrName then some v.name else none) S
+  (vs.map (Var.move dm tenv ms ints [] cl fun _ => none)).map Var.hold
 
 /-- The parameters `ps` of a function with the body `s`, with the pointers `cs` that
 are declared with `__counted_by`, each with its count. A count that the function
@@ -4321,7 +4331,10 @@ def chkStmt (ret : Ty) (P : List (Ident × Scope)) (Γ : Scope) : Stmt → Excep
             v.tgt = none then
           .ok { norm := some (Γ.forget x) }
         else .error s!"the declaration of {x} is reached again"
-    | none => .error s!"object {x} is not in the profile"
+    | none =>
+      -- the elaborator's object for an address, of which the check knows nothing
+      if Scope.findAdr (Γ.take (Γ.length - G.length)) x = some .free ∧ t = .pointer {} .void then .ok { norm := some Γ }
+      else .error s!"object {x} is not in the profile"
   -- a label does nothing where control reaches it (§6.8.1p4); a statement
   -- with a named label is checked from what every way to it has (`entryOf`),
   -- and a `goto` inside it to its label runs it again (`Out.catch`)
@@ -4444,8 +4457,8 @@ def globVar (dm : DataModel) (tenv : TypeEnv) (g : GlobalVar) : Except String Va
       .ok { name := g.name, kind := k, init := true, ro := g.readOnly }
     else .error s!"{g.name}: an initialiser that is not in the profile"
   | t =>
-    -- of type `void *` and without an initialiser, the elaborator's
-    -- object for an address (`Var.adr`), of which the check knows nothing
+    -- of type `void *` and without an initialiser: the check knows nothing of what
+    -- it holds, as of the elaborator's object for an address (`Var.adr`), and no rule reads it
     if t = .pointer {} .void ∧ g.readOnly = false ∧ g.init = [] then
       .ok { name := g.name, kind := .int, init := false, adr := some .free }
     else if okType dm tenv depth (globTy t) = true ∧ smallTy dm tenv (globTy t) = true then
@@ -4570,7 +4583,7 @@ def plainParams (fd : FunDef) : Bool := fd.params.all fun p => !isPtr p.2
 address alone, as the check finds them: of those that compute an operator of
 the source (`Safe.ownFun`), the ones that pass the check in a scope where
 nothing may assign that object (`Scope.lock`), with only each other to call.
-None if the program has no such object. -/
+-/
 def quietOf (dm : DataModel) (tenv : TypeEnv) (funs : List FunDef) (G : Scope)
     (dev : Nat → Nat → Bool) (main : Ident) : List FunDef :=
   let rec iter : Nat → List FunDef → List FunDef
@@ -4582,9 +4595,8 @@ def quietOf (dm : DataModel) (tenv : TypeEnv) (funs : List FunDef) (G : Scope)
         | .ok () => true
         | .error _ => false
       if fs'.length = fs.length then fs else iter k fs'
-  if G.all (·.adr.isNone) then [] else
-    let fs := funs.filter fun fd => ownFun fd.name
-    iter (fs.length + 1) fs
+  let fs := funs.filter fun fd => ownFun fd.name
+  iter (fs.length + 1) fs
 
 /-- Check a program for target `t`: its objects of static storage
 duration and its functions are in the profile, their names are distinct

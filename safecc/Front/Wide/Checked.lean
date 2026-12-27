@@ -137,7 +137,7 @@ for the target `t`, elaborated as the safe profile takes it
 (`Elab.nullGuard`). -/
 def runtime (t : Target) (used : List String) : Except String Program := do
   let src := source (closure used)
-  let p ← (Id.run (elabFile t (fun _ => (none : Option String)) "<64-bit integers>" src true)).mapError
+  let p ← (Id.run (elabFile t (fun _ => (none : Option String)) "<64-bit integers>" src true (own := true))).mapError
     fun e => s!"the functions for 64-bit integers: {e}"
   -- the structure is aligned as the integer type is (`_Alignas` is not in
   -- the source language yet)

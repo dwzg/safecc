@@ -47,7 +47,10 @@ to an object (§6.5p2); as the objects of a function do not fit in the memory
 implementation, where it keeps a value or an address during the evaluation, no
 longer holds it (`clobbered`). The last is no undefined behaviour of the program,
 which cannot designate such an object, but would be a mistake in the semantics
-or in the implementation. -/
+or in the implementation. That it never occurs is not proved. It needs an invariant of the whole
+semantics: no pointer in the memory, in an environment or in the value of an expression has the provenance of
+an object of the implementation (`Ast.keepUnit`), as no expression of the source takes the address of one, and the
+address space may give it an address that the program computes only from an integer, which has no provenance. -/
 inductive Err where
   | ub (u : UB)
   | unseq

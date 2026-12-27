@@ -1991,31 +1991,10 @@ def lunitOk (ptrs : String → Pointer) (r : List (String × LFun) × List LObj)
     r.2.all (fun o => o.init.all (lconstI dm o.consts)) && lmainOk r.1 &&
     r.2.all (fun o => o.init.all (linitN dm ptrs (ltab dm r.2) o))
 
-/-- The identifiers `σ` with the implementation's own object at `p`
-(`scratchId`, `Elab.scratchVar`): an `unsigned long long` with static
-storage duration (§6.2.4p3), in scope in the whole translation unit. Its
-name is no identifier (§6.4.2.1), so no declaration of the program
-declares it and no expression of the program designates it. -/
-def withScratch (σ : PEnv) (p : Pointer) : PEnv :=
-  σ.bind scratchId (.obj (.int .ullong) {} p)
-
-/-- The implementation's own object at `p` (`withScratch`): where the
-implementation keeps the value an assignment stores in a bit-field
-(`qbfStore`). It has no initializer, so its bytes are zero when the
-program starts (§6.7.9p10); what it holds is not observable
-(§5.1.2.3p6). -/
-def scratchObj (p : Pointer) : LObj :=
-  { name := scratchId, ty := .int .ullong, init := none,
-    σ := withScratch { ids := fun _ => none } p }
-
 /-- The function definitions and the objects with static storage
 duration of a translation unit of the fragment (§6.9p1, §6.9.1, §6.9.2),
-from the identifiers `σ` at file scope (`lunitA`): the implementation's
-own object (`scratchObj`, at `ptrs scratchId`) is declared before the
-declarations of the unit, and is the first of its objects. It fits in
-the data model (`ldeclOk`), as an object of each type of the fragment
-does. The arrays of the character string literals of the unit
-(§6.4.5p6) are declared after it and before the declarations of the
+from the identifiers `σ` at file scope (`lunitA`). The arrays of the character string literals of the unit
+(§6.4.5p6) are declared before the declarations of the
 unit, as `static const char NAME[] = "…";` (`Ast.strDecls`), so a
 literal designates its array in the whole unit, identical literals the
 same array (§6.4.5p7). The object of a compound literal in a function
@@ -2033,10 +2012,7 @@ reads (`lunitOk`: §6.8.1, §6.8.4.2, §6.8.6, §6.7p3, §6.7.9p4,
 §5.1.2.2.1p1). -/
 def lunit (dm : DataModel) (frame : String → Nat) (ptrs : String → Pointer) (σ : PEnv)
     (tu : Ast.TransUnit) : Option (List (String × LFun) × List LObj) :=
-  if ldeclOk dm (scratchObj (ptrs scratchId)).σ scratchId (.int .ullong) then
-    (lunitA dm frame ptrs (withScratch σ (ptrs scratchId)) [(scratchObj (ptrs scratchId), true)]
-      (Ast.unitDecls tu)).bind fun r => if lunitOk dm ptrs r then some r else none
-  else none
+  (lunitA dm frame ptrs σ [] (Ast.unitDecls tu)).bind fun r => if lunitOk dm ptrs r then some r else none
 
 /-- The program of the function definitions `fs`, with the room `room`
 for the frames of the calls in progress (§5.2.4.1). -/

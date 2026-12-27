@@ -983,11 +983,11 @@ def placeAt (x : String) : Option Pointer :=
   | _ => none
 
 /-- The implementation's object for the address of an lvalue that an assignment
-must not evaluate twice (`Ast.placeDecls`), if it is in scope. -/
+must not evaluate twice (`Ast.valueDecls`), if it is in scope. -/
 def placePtr : Option Pointer := placeAt σ Elab.placeName
 
 /-- The implementation's object for a value of type `long double`
-(`Ast.wideDecls`), if it is in scope. No program can write its name
+(`Ast.valueDecls`), if it is in scope. No program can write its name
 (§6.4.2.1), so none designates it. -/
 def widePtr : Option Pointer :=
   match σ.ids Elab.wideName with

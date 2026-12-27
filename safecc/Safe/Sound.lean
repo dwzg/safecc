@@ -2910,7 +2910,7 @@ theorem params_ok {params : List (Ident × CType)} {cs : List (Ident × Ident)} 
         simp only [declVar] at h1
         split at h1
         · rename_i hc
-          rcases hc.2 with h | h
+          rcases (hc.resolve_right fun h => by cases h.1).2 with h | h
           · rcases okOr h with h | ⟨q', V, rfl, -⟩
             · exact h
             · cases hnf.2
@@ -4107,20 +4107,36 @@ theorem sound_block (ha : Θ.adr = none) (hpos : ∀ k, 0 < ctx.dm.sizeOf k) (hp
     · exact ⟨rfl, rfl, rfl, rfl, fun h => (by cases h), rfl⟩
     · exact ⟨rfl, rfl, rfl, rfl, fun _ => rfl, rfl⟩
   obtain ⟨ms, ns, cs, kind, hmove⟩ : ∃ ms ns cs kind, moveVars ctx.dm ctx.tenv Γ0 s0 cl vs =
-    vs.map (Var.move ctx.dm ctx.tenv ms ns cs cl kind) := ⟨_, _, _, _, rfl⟩
-  obtain ⟨Θ2, hΘ2, hcnt2, hop2, hfn2, hadr2, hv2⟩ := hv1'.moveAll ms ns cs cl kind hvlen
+    (vs.map (Var.move ctx.dm ctx.tenv ms ns cs cl kind)).map Var.hold := ⟨_, _, _, _, rfl⟩
+  obtain ⟨Θ3, hΘ3, hcnt3, hop3, hfn3, hadr3, hv3⟩ := hv1'.moveAll ms ns cs cl kind hvlen
     (fun v hv => ⟨(hplainv v hv).1, (hplainv v hv).2.1, (hplainv v hv).2.2.1⟩) (fun i hi => Nat.le_trans hb (hnewge i hi))
     (fun v hv h1 h2 => by rw [(hplainv v hv).2.2.2.2.1 h1] at h2; cases h2) h1p (fun v hv _ => (hplainv v hv).2.2.2.2.2)
     (fun v hv h => by rw [(hplainv v hv).2.2.2.1] at h; cases h)
+  -- the elaborator's object for an address
+  obtain ⟨Θ2, hΘ2', hcnt2, hop2, hfn2, hadr2, hv2⟩ : ∃ Θ2 : Typing, (∀ i, i ∉ ids news → Θ2 i = Θ1 i) ∧ Θ2.cnt = Θ1.cnt ∧
+      Θ2.op = Θ1.op ∧ Θ2.fn = Θ1.fn ∧ Θ2.adr = Θ1.adr ∧ Vars ctx.dm ctx.tenv Θ2 N m1
+        ((vs.map (Var.move ctx.dm ctx.tenv ms ns cs cl kind)).map Var.hold ++ Γ) (news ++ (env ++ ctx.globals)) := by
+    obtain ⟨Θ2, h1, h2, h3, h4, h5, h6⟩ := Vars.holdAll (by simpa using hvlen) hv3 (fun w hw => by
+      obtain ⟨v, hv, rfl⟩ := List.mem_map.1 hw
+      rcases v.move_cases ms ns cs cl kind with e | ⟨_, _, _, -, -, -, -, e, -⟩ | ⟨-, e, -⟩ |
+        ⟨_, _, -, -, -, -, -, -, -, e⟩ <;> rw [e] <;> exact (hplainv v hv).2.1) (fun i hi => Nat.le_trans hb (hnewge i hi))
+    exact ⟨Θ2, fun i hi => (h1 i hi).trans (hΘ3 i hi), h2.trans hcnt3, h3.trans hop3, h4.trans hfn3, h5.trans hadr3, h6⟩
+  have hΘ2 := hΘ2'
   have hold2 : ∀ i, i < m.allocs.length → Θ2 i = Θ i := fun i hi =>
     (hΘ2 i fun h => absurd hi (Nat.not_lt_of_le (hnewge i h))).trans (hΘ1 i hi)
   have hlt : ∀ i ∈ ids (env ++ ctx.globals), i < m.allocs.length := hg.1.ids_lt
   have hmvs1 : MvsOK ctx.dm ctx.tenv Θ N m1 Γ (env ++ ctx.globals) :=
     hg.mvs.pres (.refl _) (fun i _ hi => hsame1 i hi) (fun i hi => Pres.of_eq (hsame1 i (Nat.lt_of_lt_of_le hi hb))) hg.1
-  have hmvs2 : MvsOK ctx.dm ctx.tenv Θ2 N m1 (vs.map (Var.move ctx.dm ctx.tenv ms ns cs cl kind) ++ Γ) (news ++ (env ++ ctx.globals)) :=
+  have hmvs2 : MvsOK ctx.dm ctx.tenv Θ2 N m1 ((vs.map (Var.move ctx.dm ctx.tenv ms ns cs cl kind)).map Var.hold ++ Γ)
+      (news ++ (env ++ ctx.globals)) :=
     hmvs1.enter (Vars.len hg.1) (fun i hi => hold2 i (Nat.lt_of_lt_of_le hi hb))
       (hcnt2.trans hcnt1) (hop2.trans hop1) (fun i hi => hold2 i (hlt i hi)) (fun i hi => Nat.le_trans hb (hnewge i hi))
-      fun w hw => by
+      fun w' hw' => by
+        obtain ⟨w, hw, rfl⟩ := List.mem_map.1 hw'
+        suffices h : w.init = false ∧ (w.mv ≠ none → ∃ q U, w.agg = some (.pointer q U)) by
+          rcases w.hold_cases with e | ⟨-, b2, b3, -, e⟩ <;> rw [e]
+          · exact h
+          · exact ⟨b2, fun h => absurd b3 h⟩
         obtain ⟨v, hv, rfl⟩ := List.mem_map.1 hw
         obtain ⟨a1, -, -, a4, -⟩ := hplainv v hv
         rcases v.move_cases ms ns cs cl kind with e | ⟨q, U, _, hl, -, -, -, e, -⟩ | ⟨-, e, -⟩ |
@@ -5207,7 +5223,34 @@ theorem sound_stmt (ha : Θ.adr = none) (hpos : ∀ k, 0 < ctx.dm.sizeOf k) (hpt
               (hgf.frameS ha hfr ((hm m' hupd.2 (.inl hown)).2 hslot fun _ _ _ => htg)
                 (hmvs hupd (.inr ⟨hiv, q, U, hlen⟩)))⟩
           · cases hc
-    · cases hc
+    · -- the elaborator's object for an address
+      split at hc
+      · rename_i hcond
+        obtain ⟨hfa, rfl⟩ := hcond
+        cases hc
+        have hel : Γ.length - G.length = env.length := by
+          have := hg.1.length
+          rw [List.length_append] at this
+          have := hG.len
+          omega
+        rw [hel] at hfa
+        obtain ⟨id, p, hl, ⟨hcell, hty⟩, hin⟩ := Vars.find_adr_in hg.1 hfa
+        have hown : N ≤ id := hg.own id hin
+        obtain ⟨m', hu, hcell', hupd⟩ := uninitAt_ptr {} .void hcell
+        nogoto
+        have hun : uninitVar ctx env x (.pointer {} .void) m = .ok ((), m') := by
+          unfold uninitVar
+          rw [Act_bind_apply, lookupVar_ok hl]
+          exact hu
+        refine OkM.eq_abind hun ?_
+        have hobj : ∃ a, m.allocs[id]? = some a ∧ a.kind = .object := by
+          obtain ⟨a, ha', -, -, hk, -⟩ := hcell
+          exact ⟨a, ha', hk⟩
+        have hfr : Frame ctx.dm ctx.tenv Θ N m m' := hupd.frame (.inl hown) (by rw [hty]; exact okType_adrTy) hobj
+        exact OkM.pure ⟨hfr.toS, OutOK.normal rfl (hg.keep hfr
+          (Vars.upd_adr hptr hupd hcell hty hg.1 fun i hi e => by omega) (.refl _) fun i hi _ => hupd.2 i fun e => by
+            rw [e, hty, okType_adrTy] at hi; cases hi)⟩
+      · cases hc
   | goto l =>
     simp only [chkStmt] at hc
     cases hc
@@ -5521,7 +5564,10 @@ theorem chk_labs {ret : Ty} : ∀ (s : Stmt) (P : List (Ident × Scope)) (Γ : S
           · cases h
             rfl
           · cases h
-    · cases h
+    · split at h
+      · cases h
+        rfl
+      · cases h
   | .goto l', P, Γ, o, h, l => by
     simp only [chkStmt] at h
     cases h

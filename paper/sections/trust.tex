@@ -71,8 +71,7 @@ The rewrites \lean{Ast.splitUnit} and \lean{Ast.unitDecls} & Give
   (\lean{Ast.strDecls}) and an object for each compound literal of a
   function, each value of a call of which a member is selected and the
   variable arguments of a call (\lean{Ast.nameUnit}), and the objects in which the
-  implementation keeps addresses and values (\lean{Ast.placeDecls},
-  \lean{Ast.keepUnit}, \lean{Ast.wideDecls}), and write some declarations
+  implementation keeps addresses and values (\lean{Ast.keepUnit}), and write some declarations
   in another way (\lean{Ast.threadUnit} and five more steps), before both the
   elaborator and the semantics read the unit. That they preserve the meaning of C17 is
   argued in prose, not proved (\cref{sec:elaborator}).\\

@@ -20,8 +20,9 @@
 # formed, which no sanitizer reports, so the program for the host (`-DHOST`) says
 # itself where it is, with status 134. Those of gen_safe_zero.py read objects that are
 # not assigned on every path, which the profile sets to 0 and names: nothing else may be on
-# the standard error. The program for the host initializes them with 0, and the surface
-# semantics may find that an unassigned object is read. Those of gen_safe_stored.py store
+# the standard error. The program for the host initializes them with 0. In those of odd seeds a
+# function assigns every object first; in the others the surface semantics may find that an
+# unassigned object is read, which counts as no run of it. Those of gen_safe_stored.py store
 # pointers to objects of static storage duration in lists, trees and tables. Half of them
 # call functions through stored pointers, and say so in their first line: --bounded must
 # reject these, and compile the others. Those of gen_floats.py
@@ -182,7 +183,7 @@ for gen in ints bits safe safe_floats safe_traps safe_moves safe_zero safe_store
         cp "$f" "${TMPDIR:-/tmp}/random-$gen-$(basename "$f")"; exit 1
       fi
       if [ "$want" -eq 134 ] && grep -q "undefined behaviour" "$dir/err"; then got=134; : >"$dir/err"; fi
-      if [ "$gen" = safe_zero ] && grep -q "undefined behaviour: uninitialized" "$dir/err"; then continue; fi
+      if [ "$gen" = safe_zero ] && [ $((10#$(basename "$f" .c | tr -d r) % 2)) -eq 0 ] && grep -q "undefined behaviour: uninitialized" "$dir/err"; then continue; fi
       if ! grep -q "outside the fragment" "$dir/err"; then
         if [ "$got" -ne "$want" ] || [ -s "$dir/err" ]; then
           echo "random  FAIL $seed ($t): the surface semantics gives $got, $hc $want: $(head -n 1 "$dir/err")"
@@ -208,6 +209,10 @@ for gen in ints bits safe safe_floats safe_traps safe_moves safe_zero safe_store
   # and most of the runs of these have to be inside all the same
   if [ "$gen" = assign ] && [ "$inside" -lt "$count" ] || [ "$gen" = promote ] && [ "$inside" -le "$count" ] && [ "$count" -ge 10 ]; then
     echo "random  FAIL $gen: only $inside runs of $((2 * count)) are inside the fragment"; exit 1
+  fi
+  # a generator that never gets a value from the semantics does not test it
+  if [ "$gen" != scopes ] && [ "$inside" -eq 0 ] && [ "$count" -ge 2 ]; then
+    echo "random  FAIL $gen: no run in the surface semantics gives a value"; exit 1
   fi
   echo "random       $gen: $inside runs in the surface semantics"
 done

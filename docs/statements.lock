@@ -140,7 +140,7 @@ type:
 kind: theorem
 universes: []
 axioms: Classical.choice, Quot.sound, propext
-type-digest: ef7dba8c91b2c5ce00b001f94694429de59bafda62440f01b07326ffd45d2ee7
+type-digest: e1fa9bbb3e6390dbc415e36d6b9dfdc3da6686dca42827ff5231d09848a84727
 type:
     ∀ {t : safecc.Target} {pf : safecc.C.Platform} {frame : String → Nat} {tu : safecc.Front.Ast.TransUnit}
       {fs : List (Prod String safecc.Front.Sem.LFun)} {prog : safecc.C.Program} {used : List String}
@@ -150,13 +150,7 @@ type:
             (safecc.Front.Sem.lunit t.dataModel frame
               (fun (x : String) => (List.lookup x ctx.globals).getD safecc.C.instInhabitedPointer.default)
               { ids := fun (x : String) => Option.none } (safecc.Front.Ast.splitUnit tu))
-            (Option.some
-              { fst := fs,
-                snd :=
-                  List.cons
-                    (safecc.Front.Sem.scratchObj
-                      ((List.lookup safecc.Front.Sem.scratchId ctx.globals).getD safecc.C.instInhabitedPointer.default))
-                    List.nil }) →
+            (Option.some { fst := fs, snd := List.nil }) →
           (∀ (f : safecc.Front.Sem.LFun),
               Eq (List.lookup "main" fs) (Option.some f) →
                 Or (Eq f.params List.nil)
@@ -241,7 +235,7 @@ type:
 kind: theorem
 universes: []
 axioms: Classical.choice, Quot.sound, propext
-type-digest: b9a8e93027e4c7c2d32b0cf18cf333857167c599a0f0e6be28fee17975fc933a
+type-digest: 9747d03965500d86252ee13f9ec1f2158f986c733ec366c9514c88bfe24fb9ec
 type:
     ∀ {t : safecc.Target} {pf : safecc.C.Platform} {frame : String → Nat} {tu : safecc.Front.Ast.TransUnit}
       {fs : List (Prod String safecc.Front.Sem.LFun)} {prog : safecc.C.Program} {used : List String}
@@ -251,13 +245,7 @@ type:
             (safecc.Front.Sem.lunit t.dataModel frame
               (fun (x : String) => (List.lookup x ctx.globals).getD safecc.C.instInhabitedPointer.default)
               { ids := fun (x : String) => Option.none } tu)
-            (Option.some
-              { fst := fs,
-                snd :=
-                  List.cons
-                    (safecc.Front.Sem.scratchObj
-                      ((List.lookup safecc.Front.Sem.scratchId ctx.globals).getD safecc.C.instInhabitedPointer.default))
-                    List.nil }) →
+            (Option.some { fst := fs, snd := List.nil }) →
           (∀ (f : safecc.Front.Sem.LFun),
               Eq (List.lookup "main" fs) (Option.some f) →
                 Or (Eq f.params List.nil)
@@ -286,7 +274,7 @@ type:
 kind: theorem
 universes: []
 axioms: Classical.choice, Quot.sound, propext
-type-digest: c1167523e464da377a7dc879fc15e83d65cd9d07c42b41a624efdaa26e374fb4
+type-digest: a6c63b1fc5c1643f249bdc3cbcc7628b23f0a3ddfefe75b8f063721e57456e4b
 type:
     ∀ {t : safecc.Target} {pf : safecc.C.Platform} {frame : String → Nat} {tu : safecc.Front.Ast.TransUnit}
       {fs : List (Prod String safecc.Front.Sem.LFun)} {prog : safecc.C.Program} {used : List String}
@@ -297,13 +285,7 @@ type:
               (safecc.Front.Sem.lunit t.dataModel frame
                 (fun (x : String) => (List.lookup x ctx.globals).getD safecc.C.instInhabitedPointer.default)
                 { ids := fun (x : String) => Option.none } (safecc.Front.Ast.splitUnit tu))
-              (Option.some
-                { fst := fs,
-                  snd :=
-                    List.cons
-                      (safecc.Front.Sem.scratchObj
-                        ((List.lookup safecc.Front.Sem.scratchId ctx.globals).getD safecc.C.instInhabitedPointer.default))
-                      List.nil }) →
+              (Option.some { fst := fs, snd := List.nil }) →
             (∀ (f : safecc.Front.Sem.LFun),
                 Eq (List.lookup "main" fs) (Option.some f) →
                   Or (Eq f.params List.nil)
@@ -315,24 +297,10 @@ type:
                   Eq pf.frame frame →
                     And
                       (Exists fun (m0 : safecc.C.Mem) =>
-                        safecc.Front.Sem.InitMem t.dataModel t.xlen pf
-                          (instHAppendOfAppend.hAppend
-                            (List.cons
-                              (safecc.Front.Sem.scratchObj
-                                ((List.lookup safecc.Front.Sem.scratchId ctx.globals).getD
-                                  safecc.C.instInhabitedPointer.default))
-                              List.nil)
-                            (safecc.Front.Sem.argvObjs (List.lookup "main" fs)))
+                        safecc.Front.Sem.InitMem t.dataModel t.xlen pf (safecc.Front.Sem.argvObjs (List.lookup "main" fs))
                           (safecc.Front.Sem.startFuns fs) m0)
                       (∀ (m0 : safecc.C.Mem),
-                        safecc.Front.Sem.InitMem t.dataModel t.xlen pf
-                            (instHAppendOfAppend.hAppend
-                              (List.cons
-                                (safecc.Front.Sem.scratchObj
-                                  ((List.lookup safecc.Front.Sem.scratchId ctx.globals).getD
-                                    safecc.C.instInhabitedPointer.default))
-                                List.nil)
-                              (safecc.Front.Sem.argvObjs (List.lookup "main" fs)))
+                        safecc.Front.Sem.InitMem t.dataModel t.xlen pf (safecc.Front.Sem.argvObjs (List.lookup "main" fs))
                             (safecc.Front.Sem.startFuns fs) m0 →
                           Eq m m0)
 
@@ -3711,7 +3679,7 @@ type:
 kind: theorem
 universes: []
 axioms: Classical.choice, Quot.sound, propext
-type-digest: 50c269d7c318d83c148fd11c05f33bcc8a0a1cd53fc87be1d6c5bd4fd527634a
+type-digest: 2c48fe9a216a2c639077f42c47cb3c9ca8b39933bc2b4f112f0f36939b20d3eb
 type:
     ∀ {t : safecc.Target} {tu : safecc.Front.Ast.TransUnit} {fs : List (Prod String safecc.Front.Sem.LFun)}
       {prog : safecc.C.Program} {used : List String} {ly : safecc.Compiler.Layout} {o : safecc.Compiler.Compiled}
@@ -3722,13 +3690,7 @@ type:
             (safecc.Front.Sem.lunit t.dataModel o.pf.frame
               (fun (x : String) => (List.lookup x ctx.globals).getD safecc.C.instInhabitedPointer.default)
               { ids := fun (x : String) => Option.none } (safecc.Front.Ast.splitUnit tu))
-            (Option.some
-              { fst := fs,
-                snd :=
-                  List.cons
-                    (safecc.Front.Sem.scratchObj
-                      ((List.lookup safecc.Front.Sem.scratchId ctx.globals).getD safecc.C.instInhabitedPointer.default))
-                    List.nil }) →
+            (Option.some { fst := fs, snd := List.nil }) →
           (∀ (f : safecc.Front.Sem.LFun),
               Eq (List.lookup "main" fs) (Option.some f) →
                 Or (Eq f.params List.nil)
@@ -6427,7 +6389,7 @@ kind: def
 universes: []
 axioms: Classical.choice, Quot.sound, propext
 type-digest: 1a6bcfcff516ee2aee419049e79b384251943d08e5444dd5a159efc4c7cefab2
-body-digest: 717b56fa8ab7b406e48e7817c5196b9ddda7423bc4ec9d4340c9c3b060c6e9fe
+body-digest: 4504c5001ed90dd5b27cd2095c6233671840336b0ca5310d5cda8cdb7baee10d
 type:
     safecc.C.DataModel →
       (String → Nat) →
@@ -6438,18 +6400,9 @@ type:
 body:
     fun (dm : safecc.C.DataModel) (frame : String → Nat) (ptrs : String → safecc.C.Pointer) (σ : safecc.Front.Sem.PEnv)
         (tu : safecc.Front.Ast.TransUnit) =>
-      ite
-        (Eq
-          (safecc.Front.Sem.ldeclOk dm (safecc.Front.Sem.scratchObj (ptrs safecc.Front.Sem.scratchId)).σ
-            safecc.Front.Sem.scratchId (safecc.C.CType.int safecc.C.IntKind.ullong))
-          Bool.true)
-        ((safecc.Front.Sem.lunitA dm frame ptrs (safecc.Front.Sem.withScratch σ (ptrs safecc.Front.Sem.scratchId))
-              (List.cons { fst := safecc.Front.Sem.scratchObj (ptrs safecc.Front.Sem.scratchId), snd := Bool.true }
-                List.nil)
-              (safecc.Front.Ast.unitDecls tu)).bind
-          fun (r : Prod (List (Prod String safecc.Front.Sem.LFun)) (List safecc.Front.Sem.LObj)) =>
-          ite (Eq (safecc.Front.Sem.lunitOk dm ptrs r) Bool.true) (Option.some r) Option.none)
-        Option.none
+      (safecc.Front.Sem.lunitA dm frame ptrs σ List.nil (safecc.Front.Ast.unitDecls tu)).bind
+        fun (r : Prod (List (Prod String safecc.Front.Sem.LFun)) (List safecc.Front.Sem.LObj)) =>
+        ite (Eq (safecc.Front.Sem.lunitOk dm ptrs r) Bool.true) (Option.some r) Option.none
 
 ## safecc.Front.Sem.lunitA
 kind: def
@@ -7478,25 +7431,21 @@ kind: def
 universes: []
 axioms: Classical.choice, Quot.sound, propext
 type-digest: 2a4bdb93700cd21e660126549800283a4f6d392a3d8fcf9084b3e3e7cb15d438
-body-digest: 2a8587fefbacb7febf412867d26e1bd40c2dc0e6607a7ead1b918708ff174b14
+body-digest: 222bda0f5a6c1bc20eceec8340694917a53031b493316020ce7a5c80972dea46
 type:
     safecc.Front.Ast.TransUnit → safecc.Front.Ast.TransUnit
 body:
     fun (tu : safecc.Front.Ast.TransUnit) =>
       instHAppendOfAppend.hAppend (safecc.Front.Ast.strDecls tu)
-        (instHAppendOfAppend.hAppend (safecc.Front.Ast.placeDecls tu)
-          (instHAppendOfAppend.hAppend (safecc.Front.Ast.wideDecls tu)
-            (instHAppendOfAppend.hAppend (safecc.Front.Ast.unitObjs tu)
-              (safecc.Front.Ast.nameUnit
-                (safecc.Front.Ast.keepUnit
-                  (safecc.Front.Ast.statUnit
-                    (safecc.Front.Ast.protoUnit
-                      (safecc.Front.Ast.packUnit
-                        (safecc.Front.Ast.funcUnit
-                          (safecc.Front.Ast.fwdUnit List.nil
-                            (safecc.Front.Ast.storeUnit
-                              (safecc.Front.Ast.hoistUnit
-                                (safecc.Front.Ast.threadUnit (safecc.Front.Ast.volUnit tu))))))))))))))
+        (safecc.Front.Ast.nameUnit
+          (safecc.Front.Ast.keepUnit
+            (safecc.Front.Ast.statUnit
+              (safecc.Front.Ast.protoUnit
+                (safecc.Front.Ast.packUnit
+                  (safecc.Front.Ast.funcUnit
+                    (safecc.Front.Ast.fwdUnit List.nil
+                      (safecc.Front.Ast.storeUnit
+                        (safecc.Front.Ast.hoistUnit (safecc.Front.Ast.threadUnit (safecc.Front.Ast.volUnit tu)))))))))))
 
 ## safecc.Front.Ast.strDecls
 kind: def

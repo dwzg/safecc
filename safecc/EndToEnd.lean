@@ -547,8 +547,7 @@ theorem elabUnit_compile_exit_init {t : Target} {tu : Ast.TransUnit}
 
 /-- **The C source to the process, for programs of functions**
 (§5.1.2.2.3). As `elabUnit_compile_exit`, for a translation unit without
-objects of its own (its only object is the implementation's,
-`scratchObj`), where the surface semantics starts `main` from the memory
+objects of its own, where the surface semantics starts `main` from the memory
 the start-up of the core program leaves (`LProg.Returns`; with
 parameters, `main` is called with `argc` 0 and `argv` pointing to the
 object for the arguments, §5.1.2.2.1p2): if `main` returns `v` with the
@@ -562,7 +561,7 @@ theorem elabUnit_compile_exit_funs {t : Target} {tu : Ast.TransUnit}
     {s : Rv.State} (ht : t ∈ Target.all)
     (hu : lunit t.dataModel o.pf.frame (fun x => (ctx.globals.lookup x).getD default)
       { ids := fun _ => none } (Ast.splitUnit tu) =
-        some (fs, [scratchObj ((ctx.globals.lookup scratchId).getD default)]))
+        some (fs, []))
     (hmain : ∀ f, fs.lookup "main" = some f →
       f.params = [] ∨ f.params.map (·.2) = [.int .int, argvParamTy])
     (he : Elab.elabUnit t.dataModel tu = .ok (prog, used))

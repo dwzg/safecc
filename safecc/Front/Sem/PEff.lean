@@ -437,7 +437,7 @@ def fpAsg (ps : Pointer) (l r : Ast.Expr) (op : Ast.BinOp) (t tr : CType)
   fpStep dm σ l r op t tr p fl y fr m3
 
 /-- The object of type `t` that `r1` gives, whose address the implementation
-keeps in its own object at `pp` (`Ast.placeDecls`), and through which it reads
+keeps in its own object at `pp` (`Ast.valueDecls`), and through which it reads
 and stores the object. The check that the address is there never fails, as no
 program designates that object. -/
 def addrKept (pp : Pointer) (t : CType) (r1 : Mem → Except Err (SV × Mem × BFoot)) :

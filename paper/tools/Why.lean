@@ -604,16 +604,10 @@ def why (dm : DataModel) (frame : String → Nat) (ptrs : String → Pointer) (�
   match lunit dm frame ptrs σ tu with
   | some _ => none
   | none =>
-    if !ldeclOk dm (scratchObj (ptrs scratchId)).σ scratchId (.int .ullong) then
-      some { line := 0, cat := "unit:scratch", detail := "" }
-    else
       -- each declaration is of the fragment (`lunitA`), but not the unit
       -- (`lunitOk`)
-      let σ0 := withScratch σ (ptrs scratchId)
-      let os0 := [(scratchObj (ptrs scratchId), true)]
-      match lunitA dm frame ptrs σ0 os0 (Ast.unitDecls tu) with
+      match lunitA dm frame ptrs σ [] (Ast.unitDecls tu) with
       | some r => some (okWhy dm ptrs r)
-      | none => some (unitWhy dm frame ptrs (withScratch σ (ptrs scratchId))
-        [(scratchObj (ptrs scratchId), true)] (Ast.unitDecls tu))
+      | none => some (unitWhy dm frame ptrs σ [] (Ast.unitDecls tu))
 
 end Why

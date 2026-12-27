@@ -467,7 +467,7 @@ store as two stores. It does this already for the halves of a volatile
 - *Cost*: `Conv.lean` (`rval`, `assignEV`, `volatileOpEV`, `volatileOnce`),
   `ElabVol.lean`, `ElabPEffBase.lean` and the lemmas about the three
   definitions (5 files mention them). The value stored is needed twice, so
-  the elaborator needs a second object of its own beside `.scratch`, which
+  the elaborator needs a second object of its own beside `.scratch` (`.unit`, automatic like the others), which
   may hold the right operand of `op=` at that time. The lvalue is evaluated
   twice, so the proved fragment has to ask that it has no side effect, as it
   does for `op=` on volatile objects now.
