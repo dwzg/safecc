@@ -53,6 +53,14 @@ def shP (P : Nat → Nat → Prop) (f : Nat → Nat → HV) : HFn where
     | _ => False
   val | [.l a b, .u n] => f (a + 4294967296 * b) n | _ => .i 0
 
+/-- A shift with its operands the other way round, defined for those with `P`. -/
+def shR (P : Nat → Nat → Prop) (f : Nat → Nat → HV) : HFn where
+  ty := .function S [U, S] false
+  pre
+    | [.u n, .l a b] => (a < 4294967296 ∧ b < 4294967296 ∧ n < 4294967296) ∧ P (a + 4294967296 * b) n
+    | _ => False
+  val | [.u n, .l a b] => f (a + 4294967296 * b) n | _ => .i 0
+
 /-- Whether a shift is defined: a function of any count. -/
 def shI (f : Nat → Nat → HV) : HFn where
   ty := .function I [S, U] false
@@ -156,11 +164,18 @@ def specs : List (Ident × HFn) := [
   ("__safecc_ll_cshru", shP (fun _ n => n < 64) fun x n => pr (x / 2 ^ n)),
   ("__safecc_ll_csars", shP (fun _ n => n < 64) fun x n => pr (rep (sgn x / 2 ^ n))),
   ("__safecc_ll_cshls", shP okShl fun x n => pr (x * 2 ^ n % 18446744073709551616)),
-  -- the differences with the operands the other way round
+  -- the differences and the shifts with the operands the other way round
   ("__safecc_ll_rsub", binS S (fun _ _ => True) fun y x =>
     pr ((x + 18446744073709551616 - y) % 18446744073709551616)),
   ("__safecc_ll_crsubs", binS S (fun y x => inL (sgn x - sgn y)) fun y x =>
-    pr ((x + 18446744073709551616 - y) % 18446744073709551616))]
+    pr ((x + 18446744073709551616 - y) % 18446744073709551616)),
+  ("__safecc_ll_rshl", shR (fun _ n => n < 64) fun x n => pr (x * 2 ^ n % 18446744073709551616)),
+  ("__safecc_ll_rshr", shR (fun _ n => n < 64) fun x n => pr (x / 2 ^ n)),
+  ("__safecc_ll_rsar", shR (fun _ n => n < 64) fun x n => pr (rep (sgn x / 2 ^ n))),
+  ("__safecc_ll_crshlu", shR (fun _ n => n < 64) fun x n => pr (x * 2 ^ n % 18446744073709551616)),
+  ("__safecc_ll_crshru", shR (fun _ n => n < 64) fun x n => pr (x / 2 ^ n)),
+  ("__safecc_ll_crsars", shR (fun _ n => n < 64) fun x n => pr (rep (sgn x / 2 ^ n))),
+  ("__safecc_ll_crshls", shR okShl fun x n => pr (x * 2 ^ n % 18446744073709551616))]
 
 def F : Fns := fun g => specs.lookup g
 

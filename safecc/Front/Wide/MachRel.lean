@@ -75,10 +75,17 @@ def casts : Expr → Nat
   | .cast _ _ e => casts e + 1
   | _ => 0
 
-/-- It decreases where the lowered program takes no step: in a conversion between kinds of 64 bits. -/
+/-- The number of the frames, with 2 for one that reads the object of a compound assignment. -/
+def wt : Cont → Nat
+  | [] => 0
+  | .assignOp2F .. :: k => wt k + 2
+  | _ :: k => wt k + 1
+
+/-- It decreases where the lowered program takes no step: in a conversion between kinds of 64 bits, and where a
+compound assignment reads its object after a right operand that is no integer, with which neither program goes on. -/
 def msr : State × Mem → Nat
-  | (.rv _ e k, _) => 2 * casts e + k.length
-  | (.retRv _ k, _) => k.length
+  | (.rv _ e k, _) => 2 * casts e + wt k
+  | (.retRv _ k, _) => wt k
   | _ => 0
 
 /-- The lowered program takes a step or more, or the measure of the core program decreases. -/

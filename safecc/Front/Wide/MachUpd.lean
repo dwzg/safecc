@@ -459,7 +459,7 @@ theorem ok_asgF (hc : CtxR chk used gs ctx ctx') {f0 : AllocId → AllocId} {m0 
   obtain rfl := e1.symm
   refine ⟨rfl, fun k k' => ⟨.args env' [] (.arg2F w :: .arg2F (.ptr q) :: .call2F ((Gen.upd lk op ck post' (rkOf r
       ck)).ty .ilp32)
-    (.ptr pf) :: k'), m', f, .one rfl, hrr, .refl f _, ?_⟩⟩
+    (.ptr pf) :: k'), m', f, .inl (.one rfl), hrr, .refl f _, ?_⟩⟩
   have hcall : Go ctx' (.args env' [] (.arg2F w :: .arg2F (.ptr q) :: .call2F ((Gen.upd lk op ck post' (rkOf r ck)).ty
       .ilp32)
       (.ptr pf) :: k'), m') (.call ((Gen.upd lk op ck post' (rkOf r ck)).ty .ilp32) (.ptr pf) [.ptr q, w] k', m') :=

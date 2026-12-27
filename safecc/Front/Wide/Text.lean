@@ -146,10 +146,31 @@ def helpers : List (String × String) := [
   ("cshru", "static L __safecc_ll_cshru(L a, unsigned b) { return 1 / __safecc_ll_okshift(a, b) ? __safecc_ll_shr(a, b) : a; }"),
   ("csars", "static L __safecc_ll_csars(L a, unsigned b) { return 1 / __safecc_ll_okshift(a, b) ? __safecc_ll_sar(a, b) : a; }"),
   ("cshls", "static L __safecc_ll_cshls(L a, unsigned b) { return 1 / __safecc_ll_okshl(a, b) ? __safecc_ll_shl(a, b) : a; }"),
-  -- the differences with the operands the other way round, for a compound
-  -- assignment, whose right operand is evaluated first (§6.5.16.2p3)
+  -- the difference and the shifts with the operands the other way round, for
+  -- a compound assignment, whose right operand is evaluated first
+  -- (§6.5.16.2p3)
   ("rsub", "static L __safecc_ll_rsub(L b, L a) { L r; r.lo = a.lo - b.lo; r.hi = a.hi - b.hi - (a.lo < b.lo); return r; }"),
-  ("crsubs", "static L __safecc_ll_crsubs(L b, L a) { return 1 / __safecc_ll_oksub(a, b) ? __safecc_ll_sub(a, b) : a; }")]
+  ("crsubs", "static L __safecc_ll_crsubs(L b, L a) { return 1 / __safecc_ll_oksub(a, b) ? __safecc_ll_sub(a, b) : a; }"),
+  ("rshl", "static L __safecc_ll_rshl(unsigned n, L a) { L r;\n\
+     if (n == 0) return a;\n\
+     if (n >= 32) { r.lo = 0; r.hi = a.lo << (n - 32); }\n\
+     else { r.lo = a.lo << n; r.hi = (a.hi << n) | (a.lo >> (32 - n)); }\n\
+     return r; }"),
+  ("rshr", "static L __safecc_ll_rshr(unsigned n, L a) { L r;\n\
+     if (n == 0) return a;\n\
+     if (n >= 32) { r.lo = a.hi >> (n - 32); r.hi = 0; }\n\
+     else { r.lo = (a.lo >> n) | (a.hi << (32 - n)); r.hi = a.hi >> n; }\n\
+     return r; }"),
+  ("rsar", "static L __safecc_ll_rsar(unsigned n, L a) { L r; unsigned s = a.hi >> 31 ? ~0u : 0u;\n\
+     if (n == 0) return a;\n\
+     if (n == 32) { r.lo = a.hi; r.hi = s; }\n\
+     else if (n > 32) { r.lo = (a.hi >> (n - 32)) | (s << (64 - n)); r.hi = s; }\n\
+     else { r.lo = (a.lo >> n) | (a.hi << (32 - n)); r.hi = (a.hi >> n) | (s << (32 - n)); }\n\
+     return r; }"),
+  ("crshlu", "static L __safecc_ll_crshlu(unsigned b, L a) { return 1 / __safecc_ll_okshift(a, b) ? __safecc_ll_shl(a, b) : a; }"),
+  ("crshru", "static L __safecc_ll_crshru(unsigned b, L a) { return 1 / __safecc_ll_okshift(a, b) ? __safecc_ll_shr(a, b) : a; }"),
+  ("crsars", "static L __safecc_ll_crsars(unsigned b, L a) { return 1 / __safecc_ll_okshift(a, b) ? __safecc_ll_sar(a, b) : a; }"),
+  ("crshls", "static L __safecc_ll_crshls(unsigned b, L a) { return 1 / __safecc_ll_okshl(a, b) ? __safecc_ll_shl(a, b) : a; }")]
 
 /-- The C text of functions on wide integers, with the type they work on. -/
 def source (fs : List (String × String)) : String :=

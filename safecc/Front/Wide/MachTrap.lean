@@ -216,28 +216,91 @@ theorem neg_bad {x : Nat} (hx : x < 18446744073709551616) (h : ¬ okNeg true x) 
   exact ⟨okx1 "okneg", ⟨_, _, rfl⟩, by vc [Core.cnegs, okx1, F_okneg, unS, pr, ha, hb, ex, h]⟩
 
 omit hL in
-/-- The function of `swapName`, called where the operator is not defined. -/
-theorem swap_bad {op : DataModel.ArithOp} {sg : Bool} {g : String} (hg : swapName true op sg = some g) {x y : Nat}
-    (hx : x < 18446744073709551616) (hy : y < 18446744073709551616) (h : ¬ okBin op sg x y) :
-    ∃ fd ∈ Core.funs, fd.name = "__safecc_ll_" ++ g ∧ fd.type = .function S [S, S] false ∧ ∃ okx, Checks fd okx ∧
-      ([pr y, pr x] : List HV).map HV.ty = fd.params.map (·.2) ∧ ok F (params fd.params [pr y, pr x] []) okx ∧
-      ev F (params fd.params [pr y, pr x] []) okx = .i 0 := by
-  have comm : (op = .add ∨ op = .mul) → ¬ okBin op sg y x := by
-    rintro (rfl | rfl) <;> cases sg <;> simp only [okBin] at h ⊢ <;> first | exact h | skip
-    · rwa [Int.add_comm]
-    · rwa [Int.mul_comm]
-  cases op <;> try (cases hg; done)
-  · have := op_bad hy (by exact hx) (comm (.inl rfl))
-    cases sg <;> cases hg <;> exact this
-  · cases sg with
-    | false => exact absurd trivial h
-    | true =>
-      cases hg
-      obtain ⟨okx, h1, h2, h3⟩ := rsub_bad hx hy h
-      exact ⟨Core.crsubs, by simp [Core.funs], rfl, rfl, okx, h1, rfl, h2, h3⟩
-  · have := op_bad hy (by exact hx) (comm (.inr rfl))
-    cases sg <;> cases hg <;> exact this
-  all_goals exact absurd trivial h
+/-- The same for the shifts with the operands the other way round. -/
+theorem rsh_bad {op : DataModel.ArithOp} (hs : op.isShift = true) {sg : Bool} {g : String}
+    (hg : swapName true op sg = some g) {x n : Nat} (hx : x < 18446744073709551616) (hn : n < 4294967296)
+    (h : ¬ okBin op sg x n) :
+    ∃ fd ∈ Core.funs, fd.name = "__safecc_ll_" ++ g ∧ fd.type = .function S [U, S] false ∧ ∃ okx, Checks fd okx ∧
+      ([.u n, pr x] : List HV).map HV.ty = fd.params.map (·.2) ∧ ok F (params fd.params [.u n, pr x] []) okx ∧
+      ev F (params fd.params [.u n, pr x] []) okx = .i 0 := by
+  have ha : x % 4294967296 < 4294967296 := by omega
+  have hb : x / 4294967296 < 4294967296 := by omega
+  have ex := words_id x
+  cases op <;> first | cases hs; done | skip
+  all_goals cases sg <;> cases hg <;> simp only [okBin] at h
+  · exact ⟨Core.crshlu, by simp [Core.funs], rfl, rfl, okx2 "okshift" "a" "b" U, ⟨_, _, rfl⟩, rfl, by
+      vc [Core.crshlu, okx2, F_okshift, shI, pr, ha, hb, hn, ex, h]⟩
+  · exact ⟨Core.crshls, by simp [Core.funs], rfl, rfl, okx2 "okshl" "a" "b" U, ⟨_, _, rfl⟩, rfl, by
+      vc [Core.crshls, okx2, F_okshl, shI, pr, ha, hb, hn, ex, h]⟩
+  · exact ⟨Core.crshru, by simp [Core.funs], rfl, rfl, okx2 "okshift" "a" "b" U, ⟨_, _, rfl⟩, rfl, by
+      vc [Core.crshru, okx2, F_okshift, shI, pr, ha, hb, hn, ex, h]⟩
+  · exact ⟨Core.crsars, by simp [Core.funs], rfl, rfl, okx2 "okshift" "a" "b" U, ⟨_, _, rfl⟩, rfl, by
+      vc [Core.crsars, okx2, F_okshift, shI, pr, ha, hb, hn, ex, h]⟩
+
+/-- What the first argument of the function of `swapName` is for the right operand `y`. -/
+def SwR (chk : Bool) (op : DataModel.ArithOp) (y : Int) (h : HV) : Prop :=
+  if op.isShift then ∃ n, h = .u n ∧ CntR chk y n else h = pr (rep y)
+
+omit hL in
+/-- The function of `swapName`, called where the operator is defined. -/
+theorem swap_good {op : DataModel.ArithOp} {k : IntKind} (hk : k = .llong ∨ k = .ullong) {g : String}
+    (hg : swapName chk op (DataModel.ilp32.isSigned k) = some g) {a b z : Int}
+    (ha : DataModel.ilp32.inRange k a) (hb : op.isShift = false → DataModel.ilp32.inRange k b)
+    (h : DataModel.ilp32.arith op k a b = .ok z) {v : HV} (hv : SwR chk op b v) :
+    Gives g S [swapTy op, S] [v, pr (rep a)] (pr (rep z)) := by
+  have h1 := swap_spec hk hg ha hb h
+  unfold SwR at hv
+  cases hs : op.isShift with
+  | true =>
+    simp only [hs, ite_true] at h1 hv
+    obtain ⟨n, rfl, hn⟩ := hv
+    rw [hn.2.1 ⟨h1.1, h1.2.1⟩]; exact h1.2.2
+  | false =>
+    simp only [hs, Bool.false_eq_true, ite_false] at h1 hv
+    rw [hv]; exact h1
+
+omit hL in
+/-- The same where the operator is not defined. -/
+theorem swap_bad {op : DataModel.ArithOp} {k : IntKind} (hk : k = .llong ∨ k = .ullong) {g : String}
+    (hg : swapName true op (DataModel.ilp32.isSigned k) = some g) {a b : Int}
+    (ha : DataModel.ilp32.inRange k a) (hb : op.isShift = false → DataModel.ilp32.inRange k b)
+    (h : ¬ (DataModel.ilp32.arith op k a b).isOk = true) {v : HV} (hv : SwR true op b v) :
+    ∃ fd ∈ Core.funs, fd.name = "__safecc_ll_" ++ g ∧ fd.type = .function S [swapTy op, S] false ∧
+      ∃ okx, Checks fd okx ∧ ([v, pr (rep a)] : List HV).map HV.ty = fd.params.map (·.2) ∧
+        ok F (params fd.params [v, pr (rep a)] []) okx ∧ ev F (params fd.params [v, pr (rep a)] []) okx = .i 0 := by
+  have hx := rep_lt a
+  have hy := rep_lt b
+  unfold SwR at hv
+  unfold swapTy
+  cases hs : op.isShift with
+  | true =>
+    simp only [hs, ite_true] at hv ⊢
+    obtain ⟨n, rfl, hn, h1, h2⟩ := hv
+    rw [arith_ok_iff hk ha (y := n) (by
+      unfold ArgR; rw [hs]; simp only [ite_true]
+      exact ⟨⟨h2 rfl, fun h => by rw [h1 h]; omega⟩, fun h => by rw [h1 (h2 rfl h)]; have := h2 rfl h; omega⟩)] at h
+    exact rsh_bad hs hg hx hn h
+  | false =>
+    simp only [hs, Bool.false_eq_true, ite_false] at hv ⊢
+    subst hv
+    rw [arith_ok_iff hk ha (y := rep b) (by unfold ArgR; rw [hs]; exact ⟨hb hs, rfl⟩)] at h
+    generalize DataModel.ilp32.isSigned k = sg at hg h
+    have comm : (op = .add ∨ op = .mul) → ¬ okBin op sg (rep b) (rep a) := by
+      rintro (rfl | rfl) <;> cases sg <;> simp only [okBin] at h ⊢ <;> first | exact h | skip
+      · rwa [Int.add_comm]
+      · rwa [Int.mul_comm]
+    cases op <;> first | cases hs; done | cases hg; done | skip
+    · have := op_bad hy (by exact hx) (comm (.inl rfl))
+      cases sg <;> cases hg <;> exact this
+    · cases sg with
+      | false => exact absurd trivial h
+      | true =>
+        cases hg
+        obtain ⟨okx, h1, h2, h3⟩ := rsub_bad hx hy h
+        exact ⟨Core.crsubs, by simp [Core.funs], rfl, rfl, okx, h1, rfl, h2, h3⟩
+    · have := op_bad hy (by exact hx) (comm (.inr rfl))
+      cases sg <;> cases hg <;> exact this
+    all_goals exact absurd trivial h
 
 end
 

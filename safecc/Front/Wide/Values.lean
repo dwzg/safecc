@@ -412,25 +412,45 @@ theorem arith_swap {op : DataModel.ArithOp} {k : IntKind} (a b : Int) (h : op = 
 /-- An operator with its operands the other way round (`swapName`). -/
 theorem swap_spec {op : DataModel.ArithOp} {k : IntKind} (hk : k = .llong ∨ k = .ullong) {g : String}
     (hg : swapName chk op (DataModel.ilp32.isSigned k) = some g) {a b z : Int}
-    (ha : DataModel.ilp32.inRange k a) (hb : DataModel.ilp32.inRange k b)
-    (h : DataModel.ilp32.arith op k a b = .ok z) : Gives g S [S, S] [pr (rep b), pr (rep a)] (pr (rep z)) := by
-  by_cases hop : op = .add ∨ op = .mul ∨ op = .band ∨ op = .bor ∨ op = .bxor
-  · have h1 := arith_spec (chk := chk) hk hb (fun _ => ha) ((arith_swap a b hop).trans h)
-    rcases hop with rfl | rfl | rfl | rfl | rfl <;> cases hg <;> exact h1
-  · obtain rfl : op = .sub := by revert hg hop; cases op <;> simp [swapName]
-    have h1 := arith_spec (chk := chk) hk ha (fun _ => hb) h
-    have la := rep_lt a
+    (ha : DataModel.ilp32.inRange k a) (hb : op.isShift = false → DataModel.ilp32.inRange k b)
+    (h : DataModel.ilp32.arith op k a b = .ok z) :
+    if op.isShift then 0 ≤ b ∧ b < 64 ∧ Gives g S [swapTy op, S] [.u b.toNat, pr (rep a)] (pr (rep z))
+    else Gives g S [swapTy op, S] [pr (rep b), pr (rep a)] (pr (rep z)) := by
+  have h1 := arith_spec (chk := chk) hk ha hb h
+  have la := rep_lt a
+  cases hs : op.isShift with
+  | true =>
+    simp only [hs, ite_true] at h1 ⊢
+    obtain ⟨h2, h3, h1⟩ := h1
+    refine ⟨h2, h3, ?_⟩
+    cases op <;> first | cases hs; done | skip
+    all_goals
+      rcases hk with rfl | rfl <;> cases chk <;> cases hg <;>
+        (obtain ⟨s, h4, h5, h6, h7⟩ := h1
+         cases h4
+         refine ⟨_, rfl, rfl, ?_, h7⟩
+         simp only [pr, shS, shP, shR, words_id] at h6 ⊢
+         first
+           | exact h6
+           | exact ⟨⟨h6.1, h6.2.1, by omega⟩, h6.2.2⟩)
+  | false =>
+    have hb := hb hs
     have lb := rep_lt b
-    rcases hk with rfl | rfl <;> cases chk <;> cases hg <;>
-      (obtain ⟨s, h4, h5, h6, h7⟩ := h1
-       cases h4
-       refine ⟨_, rfl, rfl, ?_, h7⟩
-       simp only [pr, binS, words_id] at h6 ⊢
-       exact ⟨⟨h6.1.2.2.1, h6.1.2.2.2, h6.1.1, h6.1.2.1⟩, h6.2⟩)
+    simp only [hs, Bool.false_eq_true, ite_false, swapTy] at h1 ⊢
+    by_cases hop : op = .add ∨ op = .mul ∨ op = .band ∨ op = .bor ∨ op = .bxor
+    · have h1 := arith_spec (chk := chk) hk hb (fun _ => ha) ((arith_swap a b hop).trans h)
+      rcases hop with rfl | rfl | rfl | rfl | rfl <;> cases hg <;> exact h1
+    · obtain rfl : op = .sub := by revert hg hop hs; cases op <;> simp [swapName, DataModel.ArithOp.isShift]
+      rcases hk with rfl | rfl <;> cases chk <;> cases hg <;>
+        (obtain ⟨s, h4, h5, h6, h7⟩ := h1
+         cases h4
+         refine ⟨_, rfl, rfl, ?_, h7⟩
+         simp only [pr, binS, words_id] at h6 ⊢
+         exact ⟨⟨h6.1.2.2.1, h6.1.2.2.2, h6.1.1, h6.1.2.1⟩, h6.2⟩)
 
 theorem swapName_some {op : DataModel.ArithOp} {sg : Bool} {g : String} (h : swapName chk op sg = some g) :
-    (F ("__safecc_ll_" ++ g)).isSome = true ∧ op.isShift = false := by
-  cases chk <;> cases op <;> cases sg <;> cases h <;> exact ⟨rfl, rfl⟩
+    (F ("__safecc_ll_" ++ g)).isSome = true := by
+  cases chk <;> cases op <;> cases sg <;> cases h <;> rfl
 
 /-- The checks do not matter for whether a compound assignment evaluates its left operand twice. -/
 theorem twice_isNone {post : Bool} {op : DataModel.ArithOp} {ck : IntKind} {l : Expr} :
