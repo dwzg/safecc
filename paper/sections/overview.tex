@@ -268,12 +268,13 @@ defined with the relations for executions that complete, and two theorems say th
 fails, runs forever, and its accesses to devices are those of the source up to some turn, no others and no
 fewer. (As above, there are none in the fragment yet.) That there is a memory for every $n$ cannot be
 computed. The author of the program proves it with an invariant: a property of the memory that one turn keeps
-(\lean{LProg.reaches_of_inv}). We did so for one program,
+(\lean{LProg.reaches_of_inv}). We did so for the program
 \begin{Verbatim}
 static unsigned n;
 int main(void) { while (1) n++; }
 \end{Verbatim}
-where the invariant is that \lean{n} can be read and written, in about 70~lines besides general lemmas. That the parser gives the tree of this
+where the invariant is that \lean{n} can be read and written, in about 70~lines besides general lemmas, and for the same with
+\lean{unsigned long long} on RV32. That the parser gives the tree of this
 text, and that the compiler accepts it, are hypotheses of the example that a run checks, as the kernel cannot run
 either in reasonable time. A program whose \lean{main} returns does not satisfy the
 hypothesis (\lean{returns_not_loops}), so at most one of the two theorems is about a given program.

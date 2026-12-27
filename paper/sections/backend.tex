@@ -170,8 +170,9 @@ register. So on RV32 a program with 64-bit integers is lowered before it is
 compiled: the integer becomes a structure of two words, with the size, the
 alignment and the bytes it had, and its operators become calls of functions
 on such structures, written in C and added to the program where they are
-used. A compound assignment whose left operand cannot be evaluated twice
-calls a function made for its types and operator, and a \lean{switch} calls
+used. A compound assignment to a variable or a member of one becomes an assignment, whose right operand is
+evaluated before the old value is read, as in the core semantics; another one
+calls a function made for its types and operator. A \lean{switch} calls
 one that gives the number of the label.
 
 The calls need memory where the operators needed none, so the lowered
@@ -201,11 +202,20 @@ To make the proof possible the lowering was written anew. The old one put
 temporary objects into the blocks of the program, which moved the program's
 own objects to other addresses, and a program can see addresses. In the new
 one every object keeps its address, and what an operation needs besides is in
-objects of the called function, which are dead when it returns. Two things
-are left out. An access to a volatile 64-bit integer is one event of the core
+objects of the called function, which are dead when it returns. One thing
+is left out: an access to a volatile 64-bit integer is one event of the core
 semantics and two loads of the machine, and which of them §6.7.3p7 should
-count on RV32 is not decided. And the compiler with run-time checks still has
-the old lowering, tested and not proved.
+count on RV32 is not decided.
+
+These theorems start from a run that returns. A second proof, a simulation on the small steps of the abstract machine, has
+no such condition. \lean{Wide.lowered_behaves} says that if the core program does not fail, the lowered one does not
+fail either, returns the same value or runs forever as it does, and shows the same events. The same theorem covers a lowering
+with run-time checks, whose functions divide by zero where C leaves an operation undefined: in the checked
+semantics the lowered program is then ended by a check exactly when the core program is. The theorem on control loops
+(\cref{sec:loops}) uses this proof on RV32. The driver does not use the lowering with checks yet: with
+\lean{--checked} and \lean{--safe} it still has the old one, tested and not proved. The new order of evaluation costs up to
+14\,\% more instructions in a loop that does little else than \lean{*p += x}, and 2\,\% in the median of the 32~programs of
+\lean{tests/Run} that have such assignments.
 
 \subsection{Devices and traces}
 

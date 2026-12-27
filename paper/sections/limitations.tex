@@ -18,8 +18,7 @@ and the limits found while writing this paper.
 \item Only executions in which \lean{main} returns are covered, or makes any number of turns of a
   \lean{while} or \lean{for} loop in its body (\cref{sec:loops}), in one
   direction. Any other divergence, undefined behaviour and running out of memory
-  in the source give no claim. The theorem on loops asks for a \lean{main} without parameters,
-  and on RV32 it leaves out programs with 64-bit integers. The converse direction of the front end,
+  in the source give no claim. The theorem on loops asks for a \lean{main} without parameters. The converse direction of the front end,
   from the core program back to the surface semantics, is not proved; it
   is what the safe profile needs to say that an exit by a trap is an
   undefined behaviour of the source.
