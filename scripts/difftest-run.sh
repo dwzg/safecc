@@ -787,6 +787,23 @@ for f in tests/Run/reject/*.c; do
 done
 echo "source  ok   $n programs of tests/Run/reject: rejected by safecc${hosts[*]:+ and, but for those of ACCEPTED.tsv, ${hosts[*]}}"
 
+# Two programs with 20,000 pairs of parentheses, deeper than the walks through the syntax trees go
+# (Ast.fitsUnit). What stands inside must not be overlooked: a function that is defined with an empty
+# list has no prototype (C17 6.7.6.3p14), so a call with arguments that is not executed is right
+# (6.5.2.2p6), and the address of an object declared with register is not taken (6.5.3.2p1).
+nested() { awk -v n="$1" -v x="$2" 'BEGIN { for (i = 0; i < n; i++) printf "("; printf "%s", x; for (i = 0; i < n; i++) printf ")" }'; }
+printf 'int f() { return 1; }\nint main() {\n  if (0) %s(1);\n  return f() - 1;\n}\n' "$(nested 20000 f)" >"$dir/deep_call.c"
+printf 'int main(void) {\n  register int x = 1;\n  int *p = %s;\n  return *p - 1;\n}\n' "$(nested 20000 '&x')" >"$dir/deep_register.c"
+set +e; .lake/build/bin/safecc --run "$dir/deep_call.c" 2>"$dir/deep.err"; status=$?; set -e
+if [ "$status" -ne 0 ] || [ -s "$dir/deep.err" ]; then
+  echo "source  FAIL deep_call: exit $status, expected 0: $(head -n 1 "$dir/deep.err")"; exit 1
+fi
+set +e; .lake/build/bin/safecc --run "$dir/deep_register.c" 2>"$dir/deep.err"; status=$?; set -e
+if [ "$status" -ne 1 ] || ! grep -q "declared with register (C17 6.5.3.2p1)" "$dir/deep.err"; then
+  echo "source  FAIL deep_register: exit $status, not rejected for & on a register object: $(head -n 1 "$dir/deep.err")"; exit 1
+fi
+echo "source  ok   20,000 nested parentheses: what stands inside is not overlooked"
+
 # The programs of tests/Link have several translation units: the .c files
 # of a directory. They are run as those of tests/Run are. tests/Link/reject
 # has programs that safecc, gcc and clang must all reject, the host

@@ -6680,6 +6680,21 @@ def dv (ty : String) (n : Nat) (e : String) : Option Int :=
 #guard keptOf "int a[3]; double f(void) { return 1; } int main(void) { a[(int)f()] += f(); return 0; }" == [0, 1]
 #guard inRun "int a[3]; typedef float F; typedef F G[3]; G b; F f(void) { return 1.5f; } int i(void) { return 1; } int main(void) { a[i()] += f(); b[i()] += i(); return a[i()] * 10 + (int)b[i()]; }" 11
 
+/-! ## Units whose trees are too deep for the walks through them
+
+The steps of `safecc.Front.Rewrite` leave such a unit alone, as they rest on what is not in it. -/
+
+/-- `n` parentheses around the identifier `f`, in the body of a function, and the definition of `f()`. -/
+def deepUnit (n : Nat) : Ast.TransUnit :=
+  [.fn 1 [.prim "int"] (.mk [] (.func (.ident "f") [] false)) [] [.stmt 1 (.return (some (.const (.int 1 .int))))],
+   .fn 2 [.prim "int"] (.mk [] (.func (.ident "g") [] false)) []
+    [.stmt 2 (.expr (some (n.repeat Ast.Expr.paren (.ident "f"))))]]
+-- 17 levels of the tree for each pair of parentheses
+#guard Ast.fitsUnit (deepUnit 3) && Ast.fitsUnit (deepUnit 3) 76 && !Ast.fitsUnit (deepUnit 3) 75 && !Ast.fitsUnit (deepUnit 4) 92
+-- `f` is mentioned, so only `g` is written with `(void)`, at whatever depth it is mentioned
+#guard Ast.voidFns (deepUnit 0) == ["g"] && Ast.voidFns (deepUnit 40) == ["g"]
+#guard (Ast.voidUnit (deepUnit 3)).filterMap Ast.ExtDecl.noPars == [(true, "f", false), (true, "g", true)]
+
 /-! ## Functions defined with an empty list (§6.7.6.3p14, `Ast.voidUnit`) -/
 
 -- a function without parameters, declared with an empty list or `(void)` and only called without arguments

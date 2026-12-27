@@ -57,6 +57,13 @@ def redeclares (tag : Bool) (x : String) : Nat → Tree → Bool
       else named && (y == .directDeclarator || y == .enumerator || y == .enumerationConstant)) ||
     kids.any (redeclares tag x n)
 
+/-- Whether a walk of the tree with this fuel comes to all of its leaves. One that does not misses what lies deeper:
+`tagsTree` and `identsTree` then give too few names. -/
+def fitsTree : Nat → Tree → Bool
+  | 0, _ => false
+  | _ + 1, .leaf _ => true
+  | n + 1, .node _ kids => kids.all (fitsTree n)
+
 /-- The tags that the tree names as those of structure, union or enumeration
 types (§6.7.2.3), with `d` only those of the types that it defines, and with `s`
 not those in a parameter type list, which has a scope of its own (§6.2.1p4). -/

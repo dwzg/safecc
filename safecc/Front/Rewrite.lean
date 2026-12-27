@@ -170,6 +170,10 @@ def ExtDecl.mapE (f : Expr → Expr) : ExtDecl → ExtDecl
   | .fn l ss d kr body => .fn l (Spec.mapL f ss) (d.mapE f) (kr.map (·.mapE f)) (BlockItem.mapL f body)
   | .decl l d => .decl l (d.mapE f)
 
+/-- Whether the walks through the trees of the unit with the fuel `n` come to all leaves (`fitsTree`). The conditions of
+the steps below rest on what is *not* in a unit, so a step leaves a unit alone if a walk could have missed something. -/
+def fitsUnit (tu : TransUnit) (n : Nat := treeFuel) : Bool := tu.all fun e => fitsTree n e.tree
+
 /-! ## Functions without parameters
 
 "An identifier list declares only the identifiers of the parameters of the function. An empty list in a function
@@ -231,12 +235,12 @@ def voidFns (tu : TransUnit) : List String :=
     fs.filter (!xs.contains ·)
 
 /-- The translation unit with `(void)` for the empty lists of its functions `voidFns`, if it has one declarator in
-each declaration (`extSingle`). -/
+each declaration (`extSingle`) and is not too deep (`fitsUnit`). -/
 def voidUnit (tu : TransUnit) : TransUnit :=
   match voidFns tu with
   | [] => tu
   | fs =>
-    if tu.all extSingle then tu.map fun e =>
+    if tu.all extSingle && fitsUnit tu then tu.map fun e =>
       match e.noPars, e with
       | some (_, f, false), .fn l ss d kr body => if fs.contains f then .fn l ss d.withVoid kr body else e
       | some (_, f, false), .decl l (.decl ss [⟨d, i⟩]) => if fs.contains f then .decl l (.decl ss [⟨d.withVoid, i⟩]) else e
@@ -583,7 +587,7 @@ def hoistExts (tu : TransUnit) (ls : List (Nat × Nat × Decl × String)) : Tran
 def hoistUnit (tu : TransUnit) : TransUnit :=
   match unitLinks tu with
   | [] => tu
-  | ls => if tu.all extSingle then hoistExts tu ls else tu
+  | ls => if tu.all extSingle && fitsUnit tu then hoistExts tu ls else tu
 
 /-- A unit without a declaration with linkage in a block is its own
 `hoistUnit`. -/
@@ -880,7 +884,7 @@ def storeAny (tu : TransUnit) : Bool := tu.any fun
 and with the types that a typedef defines in a block declared before it
 (`tdefItems`), if it has one declarator in each declaration (`extSingle`). -/
 def storeUnit (tu : TransUnit) : TransUnit :=
-  if storeAny tu && tu.all extSingle then
+  if storeAny tu && tu.all extSingle && fitsUnit tu then
     let inl := tu.any fun e => kwTree "inline" treeFuel e.tree
     let k := Known.of tu
     tu.map fun
@@ -1154,7 +1158,7 @@ in structures (`packFuns`), if it has one declarator in each declaration
 def packUnit (tu : TransUnit) : TransUnit :=
   match manyParams tu with
   | [] => tu
-  | fs => if tu.all extSingle then packFuns fs tu else tu
+  | fs => if tu.all extSingle && fitsUnit tu then packFuns fs tu else tu
 
 /-- A unit without a function with more than eight parameters is its own
 `packUnit`. -/
@@ -1234,7 +1238,7 @@ def protoExts (k : Known) (n : Nat) : TransUnit → TransUnit
 prototypes (`protoExts`), if it has one declarator in each declaration
 (`extSingle`). -/
 def protoUnit (tu : TransUnit) : TransUnit :=
-  if tu.any ExtDecl.richPar && tu.all extSingle then protoExts {} 0 tu else tu
+  if tu.any ExtDecl.richPar && tu.all extSingle && fitsUnit tu then protoExts {} 0 tu else tu
 
 /-- A unit whose prototypes have plain parameters only is its own
 `protoUnit`. -/
