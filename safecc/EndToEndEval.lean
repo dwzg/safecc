@@ -100,10 +100,10 @@ theorem driver_compile_exit_fp_eval {t : Target} {path : String} {tu : Ast.Trans
       ¬ L.Diverges s := by
   obtain rfl := Front.forTarget_eq hw hf
   obtain ⟨m1, h1, h2⟩ := evalProg_sound hr
-  obtain ⟨m1', h1', h⟩ := elabProgram_compile_exit_st (st := fpStore fpFuel ctx0) ht hu hmain he h0 hc hst hp hs hi
+  obtain ⟨m1', h1', h⟩ := elabProgram_compile_exit_st (st := fpStore fpFuel ctx0) (dv := {}) ht hu hmain he h0 hc hst hp hs hi
     fun c h I => by rw [hst0] at h; cases h; exact (fpStore_ok fpFuel ctx0).input I
   obtain rfl : m1 = m1' := Except.ok.inj (h1.symm.trans h1')
-  exact h v m' h2
+  exact ⟨(h v m' h2 o.pf.input (DevOk.none _)).1, fun I => (h v m' h2 I (DevOk.none _)).2⟩
 
 /-- **The same for every program of the fragment that the driver compiles**,
 64-bit integers on RV32 included: as `driver_compile_exit_room`, with the run
@@ -180,10 +180,10 @@ theorem driver_compile_exit_room_fp_eval {t : Target} {path : String} {tu : Ast.
         x = v.toInt ∧ tr = deviceEvents o.pf m'.events.reverse) ∧
       ¬ L.Diverges s := by
   obtain ⟨m1, h1, h2⟩ := evalProg_sound hr
-  obtain ⟨m1', h1', h⟩ := driver_compile_exit_room_st (st := fpStore fpFuel ctx0) ht hu hmain he hf hw h0 hc hst hp hs hi
+  obtain ⟨m1', h1', h⟩ := driver_compile_exit_room_st (st := fpStore fpFuel ctx0) (dv := {}) ht hu hmain he hf hw h0 hc hst hp hs hi
     fun c h I => by rw [hst0] at h; cases h; exact (fpStore_ok fpFuel ctx0).input I
   obtain rfl : m1 = m1' := Except.ok.inj (h1.symm.trans h1')
-  exact h v m' h2
+  exact ⟨(h v m' h2 o.pf.input (DevOk.none _)).1, fun I => (h v m' h2 I (DevOk.none _)).2⟩
 
 /-- The platform for the C program places its objects as that of the
 executable does. -/
@@ -223,7 +223,7 @@ reads the unit with the frames and the addresses of the executable
 §5.2.4.1) and the end-to-end theorems take from it; and the evaluator runs
 it from the memory that the source defines (`InitMem`), with the fuel `fuel`,
 the depth of calls `d` and the fuel `fpFuel` for each operation on floating
-types. On RV32 the memory is less than that of the executable by what the
+types. The devices of the program are those of the layout, with its input (`LProg.pf`). On RV32 the memory is less than that of the executable by what the
 functions for 64-bit integers may need (`Wide.userPlatform`). The executable, the value that `main` returns and the memory then,
 or why there are none. -/
 def runSource (t : Target) (path : String) (tu : Ast.TransUnit) (ly : Layout) (fuel d fpFuel : Nat) :
@@ -261,7 +261,7 @@ def runSource (t : Target) (path : String) (tu : Ast.TransUnit) (ly : Layout) (f
     match evalProg t.dataModel
         { funs := fun g => fs.lookup g,
           room := (Wide.userPlatform t p1 (Stk.stackPlatform o.pf o.top)).frameRoom, objs := os,
-          startFrame := o.pf.frame ".start", fst := fpStore fpFuel ctx0 } fuel d
+          startFrame := o.pf.frame ".start", fst := fpStore fpFuel ctx0, pf := o.pf } fuel d
         (fun x => (ctx.globals.lookup x).getD default) m0 with
     | .error w => .error (.why w)
     | .ok (v, m') => .ok (o, v, m')
@@ -305,7 +305,7 @@ def runSourceFast (t : Target) (path : String) (tu : Ast.TransUnit) (ly : Layout
     match Fast.evalProg t.dataModel (fpFast fpFuel ctx1)
         { funs := fun g => fs.lookup g,
           room := (Wide.userPlatform t p1 (Stk.stackPlatform o.pf o.top)).frameRoom, objs := os,
-          startFrame := o.pf.frame ".start", fst := fpStore fpFuel ctx0 } fuel d
+          startFrame := o.pf.frame ".start", fst := fpStore fpFuel ctx0, pf := o.pf } fuel d
         (fun x => (ctx.globals.lookup x).getD default) (FMem.ofMem m0 o.top o.pf.code) with
     | .error w => .error (.why w)
     | .ok (v, m') => .ok (o, v, m'.mem)
@@ -367,14 +367,14 @@ runs `runSourceFast`. -/
     (P :=
       { funs := fun g => fs.lookup g,
         room := (Wide.userPlatform t p1 (Stk.stackPlatform o.pf o.top)).frameRoom, objs := os,
-        startFrame := o.pf.frame ".start", fst := fpStore fpFuel ctx0 }) (Fast.lunit_nocall hu) fuel d
+        startFrame := o.pf.frame ".start", fst := fpStore fpFuel ctx0, pf := o.pf }) (Fast.lunit_nocall hu) fuel d
     (fun x => (ctx.globals.lookup x).getD default) (FMem.ofMem m0 o.top o.pf.code)
   rw [hm] at key
   rw [← key]
   cases Fast.evalProg t.dataModel (fpFast fpFuel ctx0)
       { funs := fun g => fs.lookup g,
         room := (Wide.userPlatform t p1 (Stk.stackPlatform o.pf o.top)).frameRoom, objs := os,
-        startFrame := o.pf.frame ".start", fst := fpStore fpFuel ctx0 } fuel d
+        startFrame := o.pf.frame ".start", fst := fpStore fpFuel ctx0, pf := o.pf } fuel d
       (fun x => (ctx.globals.lookup x).getD default) (FMem.ofMem m0 o.top o.pf.code) with
   | error w => rfl
   | ok r => rfl
@@ -385,7 +385,8 @@ about other machines (the Sail model, `bridge/`). Let `runSource` give the
 executable `o`, the value `v` and the memory `m'`. Then `o` is what `compile`
 gives for a core program (`Front.forTarget`: on RV32 the one whose 64-bit
 integers are lowered); this program starts on the platform of `o`; and
-whatever the devices answer, it does not fail, terminates with the exit
+if the devices answer as the layout says, or answer anything where the run has no access to one, it does not
+fail, terminates with the exit
 status `v` and the accesses of `m'` to volatile objects, with no other, and
 does not run forever. -/
 theorem runSource_core {t : Target} {path : String} {tu : Ast.TransUnit} {ly : Layout}
@@ -394,7 +395,7 @@ theorem runSource_core {t : Target} {path : String} {tu : Ast.TransUnit} {ly : L
     ∃ (prog : Program) (ctx : Ctx Stmt) (m : Mem) (p : Pointer),
       compile t prog ly = .ok o ∧
       startProgram t prog (Stk.stackPlatform o.pf o.top) = .ok (ctx, m, p) ∧
-      t.dataModel.inRange .int v.toInt ∧ ∀ I : Rv.Input,
+      t.dataModel.inRange .int v.toInt ∧ ∀ I : Rv.Input, I = ly.input ∨ deviceEvents o.pf m'.events.reverse = [] →
         let L := cLTS (ctx.withInput I)
         let s := ((.call mainType (.ptr p) [] [], m) : L.S)
         L.Safe s ∧ (∀ x tr, L.Terminates s x tr ↔ x = v.toInt ∧ tr = m'.events.reverse) ∧
@@ -435,41 +436,104 @@ theorem runSource_core {t : Target} {path : String} {tu : Ast.TransUnit} {ly : L
   rename_i v' m2 hr
   cases h
   obtain ⟨m1, h1, h2⟩ := evalProg_sound hr
-  obtain ⟨m1', h1', ctxR, mR, pR, hstR, hrun⟩ := driver_core_exit_room_st (st := fpStore fpFuel ctx0) ht hu
+  obtain ⟨m1', h1', ctxR, mR, pR, hstR, hrun⟩ := driver_core_exit_room_st (st := fpStore fpFuel ctx0) (dv := o.pf) ht hu
     (fun f hf => by
       unfold mainOk at hmn
       rw [hf] at hmn
       simpa using hmn) he hf (fun hch => by simpa [hch] using hw) h0 hc hst hi
     fun c h I => by rw [hst0] at h; cases h; exact (fpStore_ok fpFuel ctx0).input I
   obtain rfl : m1 = m1' := Except.ok.inj (h1.symm.trans h1')
-  obtain ⟨hv, hI⟩ := hrun v m' h2
-  refine ⟨_, ctxR, mR, pR, hc, hstR, hv, fun I => ?_⟩
-  obtain ⟨k, m2, hk, hev⟩ := hI I
+  have hly : o.pf.input = ly.input := compile_input hc
+  obtain ⟨hv, k, m2, hk, hev⟩ := hrun v m' h2 o.pf.input (DevOk.refl _)
+  refine ⟨_, ctxR, mR, pR, hc, hstR, hv, fun I hI => ?_⟩
+  have hk : runMain t prog ((Stk.stackPlatform o.pf o.top).withInput I) k = .ok (.int .int v.toInt, m2) := by
+    rcases hI with rfl | he
+    · rw [← hly]; exact hk
+    · exact runMain_nodev (pf := Stk.stackPlatform o.pf o.top) I hk (by rw [hev]; exact he)
   rw [← hev]
   exact cLTS_safe_of_runMain hk (Pipeline.startProgram_withInput (pf := Stk.stackPlatform o.pf o.top) I hstR)
+
+/-- The core program that `runSource` compiles, which does not depend on the layout. -/
+theorem runSource_compile {t : Target} {path : String} {tu : Ast.TransUnit} {ly : Layout}
+    {fuel d fpFuel : Nat} {o : Compiled} {v : SV} {m' : Mem}
+    (h : runSource t path tu ly fuel d fpFuel = .ok (o, v, m')) :
+    ∃ p1 prog, Elab.elabProgram t [(path, tu)] = .ok p1 ∧ Front.forTarget t p1 = .ok prog ∧ compile t prog ly = .ok o := by
+  unfold runSource at h
+  split at h
+  · cases h
+  rename_i p1 he
+  split at h
+  · cases h
+  rename_i prog hf
+  split at h
+  · cases h
+  split at h
+  · cases h
+  split at h
+  · cases h
+  rename_i o' hc
+  refine ⟨p1, prog, he, hf, ?_⟩
+  split at h
+  · cases h
+  split at h
+  · cases h
+  split at h
+  case isFalse => cases h
+  split at h
+  · cases h
+  split at h
+  · cases h
+  split at h
+  · cases h
+  cases h
+  exact hc
+
+/-- **One executable for all inputs** (`compile_withInput`). -/
+theorem runSource_file {t : Target} {path : String} {tu : Ast.TransUnit} {ly : Layout} {fuel d fpFuel : Nat}
+    {o o' : Compiled} {v v' : SV} {m' m2 : Mem} {I : Rv.Input}
+    (h : runSource t path tu ly fuel d fpFuel = .ok (o, v, m'))
+    (h' : runSource t path tu { ly with input := I } fuel d fpFuel = .ok (o', v', m2)) : o'.file = o.file := by
+  obtain ⟨p1, prog, he, hf, hc⟩ := runSource_compile h
+  obtain ⟨p1', prog', he', hf', hc'⟩ := runSource_compile h'
+  rw [he] at he'; cases he'
+  rw [hf] at hf'; cases hf'
+  rw [compile_withInput I hc] at hc'
+  cases hc'
+  rfl
 
 /-- **If `runSource` says what a program returns, the executable does it**
 (§5.1.2.2.3), on both targets, 64-bit integers on RV32 and floating types
 included. Let `runSource` give the executable `o`, the value `v` and the
-memory `m'` for a source file. Then `v` is a value of `int`, and whatever the
-devices answer, the process that the executable makes, loaded as `s`, never
-fails, terminates with the exit status `v` and the accesses of `main` to
-devices as its trace, with no other, and does not run forever. Every
-hypothesis but that the machine has loaded the executable is a computation. -/
+memory `m'` for a source file. Then:
+
+* `v` is a value of `int`;
+* if the devices answer as the layout says (`Layout.input`), which `runSource` reads, or if `main` makes no access to a
+  device and they answer anything, the process that the executable makes, loaded as `s`, never
+  fails, terminates with the exit status `v` and the accesses of `main` to
+  devices as its trace, with no other, and does not run forever;
+* the executable is the same for all answers: `runSource` gives this file for the layout with any other input too, if it gives
+  one. So for each input the statement speaks of one and the same process.
+
+Every hypothesis but that the machine has loaded the executable is a computation. -/
 theorem runSource_exit {t : Target} {path : String} {tu : Ast.TransUnit} {ly : Layout}
     {fuel d fpFuel : Nat} {o : Compiled} {v : SV} {m' : Mem} (ht : t ∈ Target.all)
     (h : runSource t path tu ly fuel d fpFuel = .ok (o, v, m'))
     {img : Rv.Elf.Image} {s : Rv.State} (hp : Rv.Elf.parse o.file = some img)
     (hs : EmitProof.Loads img s) :
-    t.dataModel.inRange .int v.toInt ∧ ∀ I : Rv.Input,
-    let L := Rv.eflts ((o.cfg t).withInput I)
-    L.Safe s ∧
-      (∀ x tr, L.Terminates s x tr ↔
-        x = v.toInt ∧ tr = deviceEvents o.pf m'.events.reverse) ∧
-      ¬ L.Diverges s := by
+    t.dataModel.inRange .int v.toInt ∧
+    (∀ I : Rv.Input, I = ly.input ∨ deviceEvents o.pf m'.events.reverse = [] →
+      let L := Rv.eflts ((o.cfg t).withInput I)
+      L.Safe s ∧
+        (∀ x tr, L.Terminates s x tr ↔
+          x = v.toInt ∧ tr = deviceEvents o.pf m'.events.reverse) ∧
+        ¬ L.Diverges s) ∧
+    ∀ (I : Rv.Input) (o' : Compiled) (v' : SV) (m2 : Mem),
+      runSource t path tu { ly with input := I } fuel d fpFuel = .ok (o', v', m2) → o'.file = o.file := by
   obtain ⟨prog, ctx, m, p, hc, hst, hv, hrun⟩ := runSource_core ht h
-  refine ⟨hv, fun I => ?_⟩
-  obtain ⟨hsafe, hterm, hdiv⟩ := hrun I
+  refine ⟨hv, fun I hI => ?_, fun I o' v' m2 h' => ?_⟩
+  rotate_left
+  · exact runSource_file h h'
+  obtain ⟨hsafe, hterm, hdiv⟩ := hrun I hI
   obtain ⟨hS, hT, hD, -⟩ := compile_correct_input ht hc hst hp hs I hsafe
   refine ⟨hS, fun y tr => ?_, fun h => hdiv (hD.mpr h)⟩
   rw [hT y tr]

@@ -498,7 +498,7 @@ theorem PAgrees.bindStat {σ : PEnv} {ctx : Ctx Stmt} {env : C.Env} {s : Elab.St
     PAgrees dm (σ.bind x (.obj t c p))
       { s with ids := bindIds s.ids x (.var core ⟨t, c.const, c.volatile⟩ true) } ctx env := by
   have hb : (σ.bind x (.obj t c p)).ids = fun y => if y = x then some (.obj t c p) else σ.ids y := rfl
-  refine ⟨h.dm, h.guard, fun y t' c' p' hy => ?_, fun y v hy => ?_, h.tenv, h.ctenv, h.pos,
+  refine ⟨h.dm, h.guard, fun y t' c' p' hy => ?_, fun y v hy => ?_, h.tenv, h.ctenv, h.dev, h.pos,
     h.bits, h.bitsOk, h.bitsIn, h.flex, h.quals, h.ret, fun y t' c' p' hy => ?_, ?_, h.stag, h.lay,
     fun y g r ps hy => ?_, h.cnt, h.comps, h.impl, h.complete, h.qdef,
     h.tdef.bind h.scope x _ _ (fun _ _ e => by cases e), h.sigs, h.envg, h.stat, h.fst⟩

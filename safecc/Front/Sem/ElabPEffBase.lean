@@ -626,34 +626,67 @@ theorem prov_of_load {m : Mem} {p : Pointer} {n a : Nat} {bs : List MemByte}
       MonadExceptOf.throw] at h
   | alloc id => rfl
 
-/-- A volatile read of the core language (§6.7.3p7) of an object of the
-memory is the read `vget`, one access. -/
-theorem volatileLoad_ok (hs : Sane dm) (hc : ctx.dm = dm) {k : IntKind} {m m' : Mem} {p : Pointer} {v : SV}
-    (h : vget dm k m p = .ok (v, m')) :
+/-- A volatile read of the core language (§6.7.3p7), of an object of the
+memory or a register of a device, is the read `vget`, one access. -/
+theorem volatileLoad_ok (hs : Sane dm) (hc : ctx.dm = dm) (hdv : DevOk σ.pf ctx.platform) {k : IntKind} {m m' : Mem}
+    {p : Pointer} {v : SV} (h : vget dm σ k m p = .ok (v, m')) :
     Fits dm (.int k) v ∧ volatileLoad ctx k p m = .ok (toVal (.int k) v, m') ∧ ∃ e, m' = emitEv m e := by
-  unfold vget at h
+  unfold vget readVol at h
   obtain ⟨y, hy, h⟩ := mbind_ok.1 h
   obtain ⟨n, hn, h⟩ := mbind_ok.1 h
   simp only [pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
   obtain ⟨rfl, rfl⟩ := h
-  obtain ⟨h1, h2⟩ := loadVal_sv (ctx := ctx) hs hc hy
-  obtain ⟨x, -, hx, -, hnum, -⟩ := h1.num hn
-  refine ⟨h1, ?_, _, rfl⟩
-  obtain ⟨bs, hb, -⟩ := mbind_ok.1 hy
-  have hd : isDeviceAccess ctx p (dm.sizeOf k) = false := by simp [isDeviceAccess, prov_of_load hb]
-  unfold volatileLoad
-  ev_simp [Interp.sizeAlignOf, sizeAlign, hc, hd, h2, Compiler.Kit.asInt_num hnum, hx, emit, emitEv, modify,
-    modifyGet, MonadStateOf.modifyGet, StateT.modifyGet]
+  split at hy
+  · -- a register
+    rename_i hd
+    unfold devAt at hd
+    simp only [Bool.and_eq_true] at hd
+    obtain ⟨hin, hb⟩ := hdv _ _ hd.2
+    have hd' : isDeviceAccess ctx p (dm.sizeOf k) = true := by simp [isDeviceAccess, hd.1, hin]
+    unfold readDev at hy
+    split at hy
+    · cases hy
+    rename_i hal
+    have hal' : p.addr % dm.sizeOf k = 0 := by simpa using hal
+    rw [hb] at hy
+    unfold volatileLoad
+    by_cases hk : k = .bool
+    · simp only [hk, ↓reduceIte] at hy
+      split at hy
+      · rename_i hle
+        cases hy
+        subst hk
+        refine ⟨?_, ?_, _, rfl⟩
+        · show dm.inRange .bool _
+          simp only [DataModel.inRange, DataModel.minValue, DataModel.maxValue, DataModel.isSigned, DataModel.width,
+            Bool.false_eq_true, ↓reduceIte]
+          omega
+        · ev_simp [Interp.sizeAlignOf, sizeAlign, hc, hd', hal', hle, emit, emitEv, modify, modifyGet,
+            MonadStateOf.modifyGet, StateT.modifyGet, toVal, SV.toInt]
+      · cases hy
+    · simp only [hk, ↓reduceIte] at hy
+      cases hy
+      refine ⟨dm.convert_inRange _ _ (hs.width k), ?_, _, rfl⟩
+      ev_simp [Interp.sizeAlignOf, sizeAlign, hc, hd', hal', hk, emit, emitEv, modify, modifyGet,
+        MonadStateOf.modifyGet, StateT.modifyGet, toVal, SV.toInt]
+  · obtain ⟨h1, h2⟩ := loadVal_sv (ctx := ctx) hs hc hy
+    obtain ⟨x, -, hx, -, hnum, -⟩ := h1.num hn
+    refine ⟨h1, ?_, _, rfl⟩
+    obtain ⟨bs, hb, -⟩ := mbind_ok.1 hy
+    have hd : isDeviceAccess ctx p (dm.sizeOf k) = false := by simp [isDeviceAccess, prov_of_load hb]
+    unfold volatileLoad
+    ev_simp [Interp.sizeAlignOf, sizeAlign, hc, hd, h2, Compiler.Kit.asInt_num hnum, hx, emit, emitEv, modify,
+      modifyGet, MonadStateOf.modifyGet, StateT.modifyGet]
 
 /-- An evaluation by `r` of an lvalue, then a volatile read of its object of
 type `k`. -/
-def vloadRun (dm : DataModel) (k : IntKind) (r : Mem → Except Err (SV × Mem × BFoot)) :
+def vloadRun (dm : DataModel) (σ : PEnv) (k : IntKind) (r : Mem → Except Err (SV × Mem × BFoot)) :
     Mem → Except Err (SV × Mem × BFoot) :=
-  qmapM r fun m v => vget dm k m v.toPtr
+  qmapM r fun m v => vget dm σ k m v.toPtr
 
 theorem vloadRun_ok {k : IntKind} {r : Mem → Except Err (SV × Mem × BFoot)} {m m' : Mem} {w : SV}
-    {fp : BFoot} (h : vloadRun dm k r m = .ok (w, m', fp)) :
-    ∃ v m1, r m = .ok (v, m1, fp) ∧ vget dm k m1 v.toPtr = .ok (w, m') := by
+    {fp : BFoot} (h : vloadRun dm σ k r m = .ok (w, m', fp)) :
+    ∃ v m1, r m = .ok (v, m1, fp) ∧ vget dm σ k m1 v.toPtr = .ok (w, m') := by
   unfold vloadRun qmapM at h
   obtain ⟨⟨v, m1, f⟩, h1, h⟩ := qbind_ok.1 h
   obtain ⟨⟨w', m2⟩, h2, h⟩ := qbind_ok.1 h
@@ -664,20 +697,19 @@ theorem vloadRun_ok {k : IntKind} {r : Mem → Except Err (SV × Mem × BFoot)} 
 theorem vloadRun_of {k : IntKind} {r : Mem → Except Err (SV × Mem × BFoot)} {m m1 : Mem} {v w : SV}
     {f : BFoot} {a : Bool} (h1 : r m = .ok (v, m1, f))
     (h2 : lconv dm σ m1 (some (.lv (.int k) ⟨a, true⟩)) v = .ok w) :
-    vloadRun dm k r m = .ok (w, vrdMem dm (some (.lv (.int k) ⟨a, true⟩)) v w m1, f) := by
-  obtain ⟨hx, hn⟩ := lconv_int h2
-  obtain ⟨n, hn⟩ := hn rfl
+    vloadRun dm σ k r m = .ok (w, vrdMem dm (some (.lv (.int k) ⟨a, true⟩)) v w m1, f) := by
+  obtain ⟨hx, n, hn⟩ := (lconv_int h2).2 rfl
   simp [vloadRun, qmapM, h1, vget, hx, hn, lift, Except.mapError, bind, Except.bind, pure,
     Except.pure, vrdMem, vsize, vseen]
 
 /-- A volatile load of the core language: one access (§6.7.3p7). -/
-theorem QR.vload (hs : Sane dm) (hc : ctx.dm = dm) {k : IntKind} {ce : Expr}
+theorem QR.vload (hs : Sane dm) (hc : ctx.dm = dm) (hdv : DevOk σ.pf ctx.platform) {k : IntKind} {ce : Expr}
     {r : Mem → Except Err (SV × Mem × BFoot)} (h : QL dm ctx env ce r) :
-    QR dm ctx env (.vload (.int k) ce) (.int k) (vloadRun dm k r) := by
+    QR dm ctx env (.vload (.int k) ce) (.int k) (vloadRun dm σ k r) := by
   refine fun m hm w m' fp hv => ?_
   obtain ⟨v, m1, hr, hx⟩ := vloadRun_ok hv
   obtain ⟨p, rfl, hm1, N, hN⟩ := h m hm _ _ _ hr
-  obtain ⟨h1, h2, e, rfl⟩ := volatileLoad_ok (ctx := ctx) hs hc hx
+  obtain ⟨h1, h2, e, rfl⟩ := volatileLoad_ok (ctx := ctx) hs hc hdv hx
   refine ⟨h1, hm1.emit _, N + 1, fun f hf => ?_⟩
   obtain ⟨f, rfl⟩ : ∃ g, f = g + 1 := ⟨f - 1, by omega⟩
   rw [evalRv]
@@ -3684,7 +3716,7 @@ theorem QR.assign_int (hs : Sane dm) (hc : ctx.dm = dm) {k : IntKind} {ce1 ce2 :
   obtain ⟨w1, hw1, hr⟩ := mbind_ok.1 hr
   simp only [pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hr
   obtain ⟨rfl, rfl⟩ := hr
-  obtain ⟨h1, h2⟩ := assignVal_sv (ctx := ctx) hs hc hfv hm4 (lconv_int hw1).1
+  obtain ⟨h1, h2⟩ := assignVal_sv (ctx := ctx) hs hc hfv hm4 ((lconv_int hw1).1 rfl)
   refine ⟨?_, h1, by unfold act; rw [h2]⟩
   cases v with
   | int x => exact hm2.store hm4
@@ -4624,7 +4656,7 @@ theorem rval_qval (hs : PSane dm) (hc : ctx.dm = dm) {e : Ast.Expr} {c : Cl} {s 
         -- a volatile object: one access (§6.7.3p7)
         refine ⟨{ e := .vload (.int k) v.e, t := .int k }, ?_, rfl, rfl, rfl, rfl, ?_⟩
         · unfold rval; simp [hf, hl, hb, ht, hvol, pure, StateT.pure, Except.pure]
-        · refine (QR.vload hs.sane hc hr).mono fun m _ w m' fp hw => ?_
+        · refine (QR.vload hs.sane hc ha.dev hr).mono fun m _ w m' fp hw => ?_
           obtain ⟨v, m1, f, h1, h2, rfl⟩ := qval_ok hw
           rw [hp] at h2 ⊢
           exact ⟨f, vloadRun_of (σ := σ) h1 h2⟩
@@ -4634,7 +4666,7 @@ theorem rval_qval (hs : PSane dm) (hc : ctx.dm = dm) {e : Ast.Expr} {c : Cl} {s 
       · refine (QR.load_int hs.sane hc hr).mono fun m _ w m' fp hw => ?_
         obtain ⟨v, m1, f, h1, h2, rfl⟩ := qval_ok hw
         rw [hp] at h2
-        replace h2 := (lconv_int h2).1
+        replace h2 := (lconv_int h2).1 rfl
         exact ⟨f, by simpa [hp, vrdMem] using qmap_of h1 h2⟩
     | pointer q' u =>
       obtain ⟨qc, qv⟩ := q

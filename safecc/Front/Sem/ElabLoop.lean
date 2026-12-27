@@ -26,12 +26,12 @@ theorem linkedUnit_loops {t : Target} {pf : Platform} {frame : String → Nat}
     (he : Elab.elabUnit t.dataModel tu = .ok (p0, used)) {hf : List FunDef} (hfront : InFront p0 hf)
     (hprog : prog = { p0 with funs := hf ++ p0.funs })
     (hst : startProgram t prog pf = .ok (ctx, m, mainPtr)) (hfr : pf.frame = frame)
-    {st : FpStore} (hsto : StoreOk ctx st) :
+    {st : FpStore} (hsto : StoreOk ctx st) {dv : Platform} (hdev : DevOk dv ctx.platform) :
     ∃ m0, InitMem t.dataModel t.xlen pf (os ++ argvObjs (fs.lookup "main"))
         (hf.map (·.name) ++ startFuns fs) m0 ∧
       ∀ m1, linitObjs t.dataModel (fun x => (ctx.globals.lookup x).getD default) os m0 = .ok m1 →
         ∀ n m', ({ funs := fun g => fs.lookup g, room := pf.frameRoom, objs := os,
-                   startFrame := frame ".start", fst := st } : LProg).Reaches t.dataModel
+                   startFrame := frame ".start", fst := st, pf := dv } : LProg).Reaches t.dataModel
             (lprotect (fun x => (ctx.globals.lookup x).getD default) os m1) n m' →
           Machine.LoopCall ctx mainPtr m n m' := by
   have hsz : t.dataModel.sizeOf (sizeKind t.dataModel) = t.dataModel.sizeofLong := by
@@ -93,14 +93,14 @@ theorem linkedUnit_loops {t : Target} {pf : Platform} {frame : String → Nat}
       (fun fd hfd => hptr fd (by rw [hpf, hfuns]; exact List.mem_append_right _ hfd))
       (fun fd hfd => by
         obtain ⟨f, h1, h2, h3, h4, h5⟩ := hel fd hfd
-        exact ⟨f, h1, h2, h3, h4, fun ctx call' a b c d st hst' qs hq => (h5 ctx call' a b c d st hst' qs hq).ret⟩)
+        exact ⟨f, h1, h2, h3, h4, fun ctx call' a b c d st hst' pf hpf qs hq => (h5 ctx call' a b c d st hst' pf hpf qs hq).ret⟩)
       (elFacts_end hel hdm htenv hga (by rw [startProgram_mainName hst, hmn]))
       (elFacts_norm hel hdm htenv hga) hdm htenv hga
     obtain ⟨d, call, f', hJ, hf1, -, hroom, hturn⟩ := hr
     have hf1 : fs.lookup "main" = some f' := hf1
     rw [hfm] at hf1
     cases hf1
-    have hok := justified_callOk (prog_bodiesOk hs hdm hu hft' hcf rfl (by rw [hplat, hfr]) (by rw [hplat]) htenv hsto) d call hJ
+    have hok := justified_callOk (prog_bodiesOk hs hdm hu hft' hcf rfl (by rw [hplat, hfr]) (by rw [hplat]) htenv hsto hdev) d call hJ
     -- the core function `main`
     obtain ⟨fd, hfd, hfdn⟩ : ∃ fd ∈ funs, fd.name = "main" := by
       have : "main" ∈ funs.map (·.name) := by rw [hfnames]; exact lookup_mem_keys hfm
@@ -120,7 +120,7 @@ theorem linkedUnit_loops {t : Target} {pf : Platform} {frame : String → Nat}
       obtain ⟨q, _, _, hq, -⟩ := hcf g f' hg
       have := hok g f' hg
       rw [show corePtr ctx g = q by simp [corePtr, hq]] at this
-      exact ⟨q, hq, this⟩) st hsto [] (by simp [hp])
+      exact ⟨q, hq, this⟩) st hsto _ hdev [] (by simp [hp])
     have hframe : ctx.platform.frame fd.name = f.frame := by rw [hplat, hfr, hfdn, (lunit_mem hu "main" f hfm).1]
     have hlook := lookupFun_ok hsm.2.1 hfp hpid hfu (by rw [hframe, hplat]; exact hroom)
     rw [hframe] at hlook

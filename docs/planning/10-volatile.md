@@ -1,9 +1,9 @@
 # `volatile` in the proved fragment
 
-Status (2026-12-26): steps 1 to 4 are proved, for volatile objects of
+Status (2026-12-27): steps 1 to 4 are proved, for volatile objects of
 integer type in ordinary memory; the recommendations below were followed.
 Step 6 is proved too: whole structures, bit-fields, and pointers, but for `op=`, `++`
-and `--` on a pointer. Steps 5, 7 and 8 are open. The compiler handles `volatile`, and the back end
+and `--` on a pointer; and step 7, the registers of devices ("Devices" below). Steps 5 and 8 are open. The compiler handles `volatile`, and the back end
 is proved for it. This note says what it takes to bring programs with
 `volatile` into the end-to-end theorems of `safecc.EndToEnd`, in which
 order, and what had to be decided first. It was written before the code:
@@ -59,13 +59,30 @@ the definition of a structure (`volatile struct {...} x;`). An object of
 such a type may be declared; it is an access to it that is not of the
 fragment.
 
-Programs with device registers are outside too. The semantics has no
-devices, so an access there would be undefined, which claims nothing about
-the program but is not its meaning. `lunit` rejects a cast of a constant
-address to a pointer to volatile objects (`ldevCast`). An address that is
-computed in another way (`(volatile int *)(base + 4)`) is not found: there
-the accesses are undefined in the semantics, and the theorems, which are
-about executions without undefined behaviour, say nothing.
+## Devices (step 7)
+
+- **The rule.** The semantics has the devices of the platform on which a program runs (`LProg.pf`, `PEnv.pf`): their regions,
+  the accesses they accept, and the input, which answers a read from the accesses to devices so far. A volatile access to an integer goes to a
+  device if its pointer points to no object, but was made from an integer, and the devices accept the access (`devAt`).
+  A read gives what the device answers, as a value of the type (`readDev`); for `_Bool` only 0 and 1 are values
+  (§6.2.6.1p5). A store changes no object (`writeVol`). Both are one event, as every volatile access.
+- **Undefined** are an address that is not aligned for the type (§6.3.2.3p7), an access that no device accepts, one that is not volatile,
+  one to a pointer object, and arithmetic on such a pointer (§6.5.6p8), because the
+  core language has none. So `*(volatile unsigned *)(BASE + 4 * i)` works, where the address is computed as an integer, and so do
+  the members of a structure at a constant address and its bit-fields, by their unit. The element `PLIC->priority[i]` of an array of registers
+  and the second unit of a run of bit-fields do not; `--run-surface --device` names the form that works.
+- **Order.** Accesses to different registers in one expression, unsequenced, are made in the implementation's order, as
+  above. Annex J.1 lets another compiler choose another one: write one access of a register to an expression.
+- **The theorems.** `runFile_exit_spec` is about the input of the layout (`Layout.input`), with which the run is computed; if the run
+  makes no access to a device it holds for every input (`runFile_exit_nodev`). The executable does not depend on the
+  input: it is part of the statement. The theorems on loops that do not end hold for every input (`LProg.withInput`). Those that start from an
+  elaborated unit (`driver_compile_exit_room` and the others) are about a source without devices, for every input.
+- **Beside the compiler's proof**: `DevOk` says that the devices of the source are devices of the core program with the same answers. It is a field of the
+  agreement of scopes (`PAgrees.dev`), and a run brings the platform into the scopes of its functions (`LFun.env`), so that the declarations of a unit
+  see none.
+- **Tests.** The programs of `tests/Device` make the same accesses in the surface semantics as in the interpreter, for two answers of
+  the registers, and the executables under QEMU print the same (`scripts/difftest-run.sh`). In `safecc_tests/Surface.lean`
+  the answers depend on the accesses before.
 
 `uart_ring.c` is inside. `regs.c` is not, for a reason that has nothing to
 do with `volatile`: `offsetof` in a `_Static_assert`, an integer constant
@@ -350,7 +367,7 @@ is a member of a flexible array, *medium* is bit-fields in initializers,
    through a pointer without provenance; the new end-to-end theorem with
    `∀ I` outside, and today's as its corollary. `Pointer` arithmetic on
    such a pointer is undefined in the core, so `*(volatile T *)A` and
-   members of it are the forms to support, as in the safe profile.
+   members of it are the forms to support, as in the safe profile. Done ("Devices" above).
 8. **Volatile floating objects.** *Small* after 09-floats, one or two
    accesses by the encoding.
 

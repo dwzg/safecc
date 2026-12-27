@@ -302,10 +302,10 @@ theorem driver_compileChecked_src {t : Target} {path : String} {tu : Ast.TransUn
         x = v.toInt ∧ tr = deviceEvents o.pf m'.events.reverse) ∧
       ¬ L.Diverges s := by
   obtain rfl := Front.forTarget_eq hw hf
-  obtain ⟨m1, h1, h2⟩ := elabProgram_runMain_st ht hu hmain he h0 hst hi
+  obtain ⟨m1, h1, h2⟩ := elabProgram_runMain_st ht hu hmain he h0 hst hi (dv := {})
     (st := callStore ctx0) fun c h I => by rw [hst0] at h; cases h; exact storeOk_input I
   refine ⟨m1, h1, fun v m' hr => ?_⟩
-  obtain ⟨hin, n, hn⟩ := h2 v m' hr o.pf.input
+  obtain ⟨hin, n, hn⟩ := h2 v m' hr o.pf.input (DevOk.none _)
   obtain ⟨hsafe, hterm, hdiv⟩ := cChecked_safe_of_runMain hn hst
   obtain ⟨hS, hT, hD, -⟩ := compileChecked_correct ht hc hst hsafe hp hs
   refine ⟨hin, hS, fun y tr => ?_, fun h => hdiv (hD.mpr h)⟩
@@ -382,10 +382,10 @@ theorem driver_compileBounded_fp {t : Target} {path : String} {tu : Ast.TransUni
       ¬ L.Diverges s := by
   obtain rfl := Front.forTarget_eq hw hf
   obtain ⟨hS, hT, hD, hO⟩ := compileBounded_correct ht hchk hdev hc hb hst hp hs
-  obtain ⟨m1, h1, h2⟩ := elabProgram_runMain_st ht hu hmain he h0 hst hi
+  obtain ⟨m1, h1, h2⟩ := elabProgram_runMain_st ht hu hmain he h0 hst hi (dv := {})
     (st := callStore ctx0) fun c h I => by rw [hst0] at h; cases h; exact storeOk_input I
   refine ⟨hS, hT, hD, hO, m1, h1, fun v m' hr => ?_⟩
-  obtain ⟨hin, n, hn⟩ := h2 v m' hr o.pf.input
+  obtain ⟨hin, n, hn⟩ := h2 v m' hr o.pf.input (DevOk.none _)
   obtain ⟨-, hterm, hdiv⟩ := cChecked_safe_of_runMain hn hst
   refine ⟨hin, fun y tr => ?_, fun h => hdiv (hD.mpr h)⟩
   rw [hT y tr]

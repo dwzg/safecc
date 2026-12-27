@@ -86,4 +86,76 @@ def square : String := "int main(void) { long long x = 3000000000; return x * x 
 -- outside the fragment
 #guard run "int main(void) { register int a[2]; return 0; }\n" == "outside"
 
+/-! ## Devices (§5.1.2.3p6, §6.7.3p7)
+
+The registers answer something else after each access, so a program that gets the history wrong gets other values. Each program
+gives its value and its accesses; `C.runTrace`, the interpreter of the core language, has to give the same. -/
+
+open safecc.C in
+/-- Ten bytes of registers at 0x10000000 and sixteen of 32-bit registers at 0x10001000. An answer is made of the number of accesses
+before, the value last written, the address and the size. -/
+def board : Compiler.Layout :=
+  { devices := [(0x10000000, 10), (0x10001000, 16)]
+    accepts := fun a n => if a < 0x10001000 then n == 1 else n == 4 && a % 4 == 0
+    input := fun evs a n => evs.length + 3 * a + n + 10 * ((evs.reverse.findSome? fun e => match e with
+      | .vwrite _ _ v => some v
+      | _ => none).getD 0) }
+
+/-- The value and the accesses to devices in the surface semantics. -/
+def drive (t : Target) (src : String) : Except String (Int × List C.Event) :=
+  match Id.run (safecc.Front.parseFile t (fun _ => (none : Option String)) "t.c" src) with
+  | .error e => .error s!"syntax: {e}"
+  | .ok tu =>
+    match runSource t "t.c" tu board 1000 20 100000 with
+    | .ok (o, v, m) => .ok (v.toInt, C.Interp.deviceEvents o.pf m.events.reverse)
+    | .error (.why (.err (.ub u))) => .error s!"undefined: {u.clause}"
+    | .error (.why (.err .unseq)) => .error "undefined: unsequenced"
+    | .error .outside => .error "outside"
+    | .error _ => .error "no value"
+
+/-- The same in the core language. -/
+def driveCore (t : Target) (src : String) : Except String (Int × List C.Event) :=
+  match Id.run (safecc.Front.parseFile t (fun _ => (none : Option String)) "t.c" src) with
+  | .error e => .error s!"syntax: {e}"
+  | .ok tu =>
+    match Elab.elabProgram t [("t.c", tu)] with
+    | .error e => .error e
+    | .ok p =>
+      let pf := board.platform fun _ => 0
+      match C.runTrace t p pf (fuel := 100000) with
+      | .ok (v, evs) => .ok (v, C.Interp.deviceEvents pf evs)
+      | .error _ => .error "no value"
+
+def drivers : List String := [
+  -- reads and writes, with values that depend on the order
+  "#define R(i) (*(volatile unsigned char *)(0x10000000 + (i)))
+int main(void) { int a = R(5); R(0) = 7; int b = R(5); R(1) = a + b; return a * 256 + b + R(1); }\n",
+  -- `op=`, `++` and `--`: one read, one write (§6.5.16.2p3)
+  "#define W(i) (*(volatile unsigned *)(0x10001000 + 4 * (i)))
+int main(void) { W(0) = 5; W(1) |= 2; W(2)++; int r = W(3)--; r += (W(0) += 3) & 255; return r & 0xffff; }\n",
+  -- the members of a structure, and its bit-fields by their unit
+  "struct r { volatile unsigned en : 1, : 3, mode : 4; volatile unsigned data; };
+int main(void) { struct r *p = (struct r *)0x10001000; p->data = 9; p->mode = 3; p->en ^= 1; int m = p->mode++; return m * 100 + (p->data & 63); }\n",
+  -- a signed type, `_Bool`-valued tests, a call and a loop whose way depends on the answers
+  "static int get(unsigned a) { return *(volatile signed char *)a; }
+int main(void) { int n = 0; unsigned a = 0x10000003; while (get(a) & 3) { n++; if (get(a + 1) < 0) n += 10; } return n * 2 + (get(a) != 0); }\n",
+  -- an object of the program next to a register, and a pointer kept at file scope
+  "static volatile unsigned *const uart = (volatile unsigned *)0x10001004; static volatile int x = 4;
+int main(void) { x += 1; *uart = x; x = *uart & 15; return x + (*uart & 7); }\n"]
+
+#guard drivers.all fun p => [Target.rv64, Target.rv32].all fun t =>
+  match drive t p, driveCore t p with
+  | .ok (v, l), .ok (w, k) => v == w && l == k && l.length ≥ 3
+  | _, _ => false
+-- what is undefined: another size than the register has, no register, an address that is not aligned, an access that is not
+-- volatile, arithmetic on the address (§6.5.3.2p4, §6.3.2.3p7, §6.5.6p8); and two unsequenced accesses to one register (§6.5p2)
+#guard ["*(volatile unsigned short *)0x10001000", "*(volatile unsigned char *)0x10000100", "*(volatile unsigned *)0x10001002",
+  "*(unsigned *)0x10001000", "((volatile unsigned *)0x10001000)[1]",
+  "*(volatile unsigned *)0x10001000 + *(volatile unsigned *)0x10001000"].all fun e =>
+  match drive .rv64 s!"int main(void) \{ return {e}; }\n" with
+  | .error e => e.startsWith "undefined"
+  | .ok _ => false
+-- two registers are two objects
+#guard (drive .rv64 "int main(void) { return *(volatile unsigned *)0x10001000 + *(volatile unsigned *)0x10001004; }\n").isOk
+
 end SurfaceTests

@@ -674,6 +674,13 @@ theorem compile_withInput {t : safecc.Target} {prog : Program} {ly : Layout} {o 
     compile t prog { ly with input := I } = .ok (o.withInput I) :=
   compileCfg_withInput I hc
 
+/-- The devices of the executable answer as the layout says. -/
+theorem compile_input {t : safecc.Target} {prog : Program} {ly : Layout} {o : Compiled}
+    (hc : compile t prog ly = .ok o) : o.pf.input = ly.input := by
+  have h : compile t prog ly = .ok (o.withInput ly.input) := compile_withInput ly.input hc
+  rw [hc] at h
+  exact congrArg (fun o : Compiled => o.pf.input) (Except.ok.inj h)
+
 /-- As `compileCfg_withInput`, for `compileChecked`. -/
 theorem compileChecked_withInput {t : safecc.Target} {prog : Program} {ly : Layout} {o : Compiled}
     (I : Rv.Input) (hc : compileChecked t prog ly = .ok o) :

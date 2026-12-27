@@ -357,20 +357,21 @@ theorem hev2 : ev2 = .ok (.int 42, r2.2.1, r2.2.2) := by
   rw [← r2_v]; exact ok_of_toOption (Option.some_get ev2_some).symm
 
 theorem lcall2 (P : LProg) (hfun : P.funs = fun g => fs2.lookup g) (hroom : P.room = 0)
-    (hst : P.fst = fun _ _ => none) :
+    (hst : P.fst = fun _ _ => none) (hpf : P.pf = {}) :
     ∃ m', LCall dm P call0 "main" f2 [.int 0, .ptr (ptrs2 ".argv")] msA (some (.int 42)) m' :=
   have hs : P.sigs = P2.sigs := by funext g; simp only [LProg.sigs, hfun]; rfl
   ⟨_, by rw [hroom]; decide +kernel, ma2, ps2, mb2, _, hla2, hlst2,
     .inl ⟨_, rfl, by decide +kernel,
-      by rw [hs, hst]; exact runBlockRet rfl (.run (.stop (.run (.retv hev2) passR) notNormalR) passRI)⟩,
+      by rw [hs, hst, hpf]; exact runBlockRet rfl (.run (.stop (.run (.retv hev2) passR) notNormalR) passRI)⟩,
     rfl⟩
 
 /-- `main` returns 42 from the memory `ms2`, called with `argc` 0 and
 `argv` pointing to the object for the arguments, in each program of the
-functions `fs2` with no room for frames and none for the start-up. -/
+functions `fs2` with no room for frames, none for the start-up and no devices. -/
 theorem returns2 (P : LProg) (hfun : P.funs = fun g => fs2.lookup g) (hroom : P.room = 0)
-    (hsf : P.startFrame = 0) (hst : P.fst = fun _ _ => none) : ∃ m', P.Returns dm (ptrs2 ".argv") ms2 (.int 42) m' := by
-  obtain ⟨m1, h⟩ := lcall2 P hfun hroom hst
+    (hsf : P.startFrame = 0) (hst : P.fst = fun _ _ => none) (hpf : P.pf = {}) :
+    ∃ m', P.Returns dm (ptrs2 ".argv") ms2 (.int 42) m' := by
+  obtain ⟨m1, h⟩ := lcall2 P hfun hroom hst hpf
   refine ⟨{ m1 with frames := m1.frames - P.startFrame }, 0, call0, f2,
     ⟨(by intro _ _ _ _ h; cases h), by rw [hfun]; exact hf2, ?_⟩⟩
   split
@@ -383,7 +384,7 @@ theorem returns2 (P : LProg) (hfun : P.funs = fun g => fs2.lookup g) (hroom : P.
 
 /-- **The surface semantics has `main` return 42.** -/
 theorem runs2 : ∃ m', P2.RunsFrom dm ptrs2 m02 (.int 42) m' := by
-  obtain ⟨m', h⟩ := returns2 P2 rfl rfl rfl rfl
+  obtain ⟨m', h⟩ := returns2 P2 rfl rfl rfl rfl rfl
   exact ⟨m', mi2, hli2, h⟩
 
 /-- **`elabUnit_runStatic` gives the core result** for `main` with
@@ -412,7 +413,7 @@ theorem mem2_eq : mem2 = ms2 := by
 parameters, from the memory the program starts with. -/
 theorem witness2r : ∃ N, ∀ n, N ≤ n → runProgram Target.rv64 prog2 n pf2 = .ok 42 := by
   obtain ⟨m', hr⟩ :=
-    returns2 { LProg.ofList fs2 pf2.frameRoom with startFrame := pf2.frame ".start" } rfl rfl rfl rfl
+    returns2 { LProg.ofList fs2 pf2.frameRoom with startFrame := pf2.frame ".start" } rfl rfl rfl rfl rfl
   rw [← mem2_eq] at hr
   obtain ⟨-, N, hN⟩ := elabUnit_run psane_lp64 (hu2.trans (by rw [os2_eq])) hmain2 he2 hst2 rfl hr
   exact ⟨N, fun n hn => (hN n hn).2⟩

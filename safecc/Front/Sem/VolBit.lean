@@ -65,7 +65,7 @@ def unitGet (uk : IntKind) (o : Nat) (r : Mem → Except Err (SV × Mem × BFoot
     Mem → Except Err (SV × Mem × BFoot) := fun m => do
   let (p, m1, f) ← r m
   let q ← lift (unitAddr dm σ uk o m1 p)
-  let (x, m2) ← lift (vget dm uk m1 q.toPtr)
+  let (x, m2) ← lift (vget dm σ uk m1 q.toPtr)
   pure (.int x.toInt, m2, { f with rd := ⟨q.toPtr, dm.sizeOf uk, none⟩ :: f.rd, wr := ⟨q.toPtr, dm.sizeOf uk, none⟩ :: f.wr })
 
 /-- The value of a unit of `W` bits that has the value `old`, once the bits `U`, at their place, are
@@ -90,7 +90,7 @@ def unitPut (uk : IntKind) (o sh : Nat) (b : BitF) (ps : Pointer)
   let y ← lift (readInt dm m2 .ullong ps)
   let U := (bfBits b.width (dm.convert b.kind y) * 2 ^ sh).toNat
   let v : Int := unitNew (dm.width (uwork uk)) sh b.width old.toInt.toNat U
-  let m3 ← lift (vput dm uk m2 q.toPtr (.int v))
+  let m3 ← lift (vput dm σ uk m2 q.toPtr (.int v))
   pure (.int v, m3, f)
 
 /-- The value of the bit-field `b` that has the bits of the value kept in the object at `ps` (§6.5.16p3). -/

@@ -134,7 +134,7 @@ theorem trCst_ecs {σ : PEnv} {s : Elab.St} {ctx : Ctx Stmt} {env : C.Env} (ha :
     {e : Ast.Expr} {c : Cl} (hq : qty dm σ e = some c) : trCst dm s.ecs t e = trCst dm σ.ecs t e := by
   unfold trCst; rw [fcValG_ecs ha e hq]
 
-theorem qty_atStart (σ : PEnv) (e : Ast.Expr) : qty dm σ.atStart e = qty dm σ e := qty_call σ σ.call σ.sigs _ e
+theorem qty_atStart (σ : PEnv) (e : Ast.Expr) : qty dm σ.atStart e = qty dm σ e := qty_call σ σ.call σ.sigs _ σ.pf e
 
 /-- The two scopes an expression of an initializer is evaluated in
 (`PEnv.trAt`). -/

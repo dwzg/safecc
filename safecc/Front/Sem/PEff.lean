@@ -1140,8 +1140,9 @@ def volIn : Ast.Expr → Option Bool
     | some (.int _) =>
       if intCl (qty e) then volConv (volIn e) (qty e)
       else if (fltOf (qty e)).isSome && (fcVal dm e).isNone then some true else none
-    -- a pointer converted to another pointer type (§6.3.2.3p7)
-    | some (.pointer ..) => if ptrCl (qty e) then volConv (volIn e) (qty e) else none
+    -- a pointer converted to another pointer type (§6.3.2.3p7), and an integer to a pointer (§6.3.2.3p5), as
+    -- the address of a register; a pointer converted to an integer exposes the object it points to
+    | some (.pointer ..) => if ptrCl (qty e) || intCl (qty e) then volConv (volIn e) (qty e) else none
     | _ => none
   | .index a i => volOr (volConv (volIn a) (qty a)) (volConv (volIn i) (qty i))
   | .binary op a b =>
@@ -1483,7 +1484,7 @@ def qrun (m : Mem) : Ast.Expr → Except Err (SV × Mem × BFoot)
         if op = "=" then
           qstore dm σ (.int k) false (fun m => qrun m l)
             (ptrConvRun dm (σ.fpAt dm r) (.int k) (qty dm σ r) fun m => qrun m r >>= qconv dm σ (qty dm σ r))
-            (fun m2 p v => vasgn dm k m2 p v) m
+            (fun m2 p v => vasgn dm σ k m2 p v) m
         else
           qvupdBy dm σ (vtwice l (volIn dm σ l)) (volPlace σ r) (vstash r (volConv (volIn dm σ r) (qty dm σ r)) (scratchPtr σ)) k
             ((compoundOf op).getD .add) (kindOfCl (qty dm σ r)) false (fun m => qrun m l)

@@ -545,10 +545,19 @@ echo "safe    ok   $n programs in the safe profile run as in the checked semanti
 # its memory with --bounded; the profile rejects it without the device.
 # plic.c also uses the interrupt controller of that machine, whose registers
 # take accesses of 32 bits only: a bit-field accessed by bytes is a fault.
+#
+# The surface semantics, the specification in the theorems, must make the same
+# accesses with the same values and give the same status (`--run-surface --trace`), also where the
+# registers answer something else (0x61: a character has arrived).
+# tests/Device/ub: accesses that are undefined, with the reason. tests/Device/forever: main does
+# not return, so the beginning of the output is compared, within a time limit; safecc_tests/Loops.lean
+# computes the same beginning from the semantics.
 uart_out() { awk '$1 == "write" && $2 == 268435456 { printf "%c", $4 }'; }
 n=0
 ns=0
 nb=0
+nsurf=0
+ndiff=0
 for f in tests/Device/*.c tests/Device/trap/*.c; do
   name="$(basename "$f" .c)"
   modes=("" "--checked")
@@ -578,6 +587,24 @@ for f in tests/Device/*.c tests/Device/trap/*.c; do
       set -e
       if [ -s "$dir/run.err" ]; then
         echo "device  FAIL $name ($t $mode): $(head -n 1 "$dir/run.err")"; exit 1
+      fi
+      if [ -z "$mode" ]; then
+        for reads in 0x60 0x61; do
+          set +e
+          .lake/build/bin/safecc --run "$f" --target "$t" "${dev[@]}" --reads "$reads" --trace >"$dir/dev.run" 2>"$dir/run.err"
+          st=$?
+          .lake/build/bin/safecc --run-surface "$f" --target "$t" "${dev[@]}" --reads "$reads" --trace --top 0x82000000 \
+            >"$dir/dev.surf" 2>"$dir/surf.err"
+          got=$?
+          set -e
+          if [ -s "$dir/run.err" ] || [ -s "$dir/surf.err" ] || [ "$got" -ne "$st" ] || ! cmp -s "$dir/dev.run" "$dir/dev.surf"; then
+            echo "device  FAIL $name ($t, --reads $reads): the surface semantics gives $got and other accesses, --run $st: \
+$(cat "$dir/run.err" "$dir/surf.err" | head -n 1)"; exit 1
+          fi
+          cp "$dir/dev.surf" "$dir/dev.$reads"
+        done
+        nsurf=$((nsurf + 1))
+        if ! cmp -s "$dir/dev.0x60" "$dir/dev.0x61"; then ndiff=$((ndiff + 1)); fi
       fi
       uart_out <"$dir/dev.trace" >"$dir/dev.want"
       if [ ! -s "$dir/dev.want" ]; then
@@ -614,6 +641,53 @@ for f in tests/Device/*.c tests/Device/trap/*.c; do
   done
   n=$((n + 1))
 done
+if [ "$nsurf" -lt 10 ] || [ "$ndiff" -lt 10 ]; then
+  echo "device  FAIL only $nsurf traces of the surface semantics compared, $ndiff depend on the answers"; exit 1
+fi
+echo "device  ok   $nsurf programs make the same accesses in the surface semantics as in the interpreter, for two answers of the registers"
+# undefined accesses, and what the message says
+while read -r name what; do
+  for t in rv64 rv32; do
+    set +e
+    .lake/build/bin/safecc --run-surface "tests/Device/ub/$name.c" --target "$t" --device 0x0c000000:0x1000 2>"$dir/run.err"
+    status=$?
+    set -e
+    if [ "$status" -ne 125 ] || ! grep -qF "$what" "$dir/run.err"; then
+      echo "device  FAIL ub/$name ($t): exit $status, $(head -n 1 "$dir/run.err"); expected: $what"; exit 1
+    fi
+  done
+done <<'EOF'
+array *(volatile unsigned *)(BASE + 4 * i)
+unit2 *(volatile unsigned *)(BASE + 4 * i)
+misaligned undefined behaviour: misaligned
+EOF
+# loops that do not end
+for f in tests/Device/forever/*.c; do
+  name="$(basename "$f" .c)"
+  want="${f%.c}.out"
+  size=$(wc -c <"$want" | tr -d " ")
+  for mode in "" --checked --bounded; do
+    for t in rv64 rv32; do
+      if ! .lake/build/bin/safecc $mode "$f" -o "$dir/dev.elf" --target "$t" --device 0x10000000:8:1 --top 0x82000000 \
+          2>"$dir/run.err"; then
+        echo "device  FAIL forever/$name ($t $mode): $(head -n 1 "$dir/run.err")"; exit 1
+      fi
+      q="qemu-system-riscv${t#rv}"
+      if command -v "$q" >/dev/null 2>&1; then
+        scripts/bare-shim.py "$dir/dev.elf" "$dir/shim.bin"
+        set +e
+        timeout 5 "$q" -machine virt -m 128M -bios none -display none -monitor none \
+          -serial stdio -device loader,file="$dir/shim.bin",addr=0x80000000 \
+          -device loader,file="$dir/dev.elf" 2>"$dir/run.err" </dev/null | head -c "$size" >"$dir/dev.out"
+        set -e
+        if ! cmp -s "$dir/dev.out" "$want"; then
+          echo "device  FAIL forever/$name ($q $mode): the output does not begin as the semantics says"; exit 1
+        fi
+      fi
+    done
+  done
+done
+echo "device  ok   a loop without an end makes the accesses that the semantics gives for its first turns"
 # a device inside the memory of the executable is rejected
 if .lake/build/bin/safecc tests/Device/hello.c -o "$dir/dev.elf" --device 0x7ff00000:0x1000000 \
     2>"$dir/run.err" || ! grep -q "overlaps the memory" "$dir/run.err"; then

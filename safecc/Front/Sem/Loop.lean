@@ -23,11 +23,10 @@ mean what a meaning of the calls says at some depth of calls (`Justified`). Any 
 the program gets to that memory. -/
 def LProg.Reaches (P : LProg) (m : Mem) (n : Nat) (m' : Mem) : Prop :=
   ∃ d call f, Justified dm P d call ∧ P.funs "main" = some f ∧ f.params = [] ∧ m.frames + f.frame ≤ P.room ∧
-    StmtTurns dm (f.env P.sigs call [] P.fst) { m with frames := m.frames + f.frame } (.compound f.body) n m'
+    StmtTurns dm (f.env P.sigs call [] P.fst P.pf) { m with frames := m.frames + f.frame } (.compound f.body) n m'
 
-/-- The program `P` where the devices answer as `I` says (§6.7.3p7, §5.1.2.3p6). The semantics gives no access to a device a
-meaning yet (`ldevCast`, `docs/planning/10-volatile.md`, step 7), so no program reads the input, and `P` is as it was. -/
-def LProg.withInput (P : LProg) (_ : List Event → Nat → Nat → Int) : LProg := P
+/-- The program `P` where the devices answer as `I` says (§6.7.3p7, §5.1.2.3p6). -/
+def LProg.withInput (P : LProg) (I : List Event → Nat → Nat → Int) : LProg := { P with pf := P.pf.withInput I }
 
 /-! ## The turns, computed (for the tests; no statement uses these) -/
 

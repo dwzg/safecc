@@ -129,7 +129,7 @@ theorem driver_loop_layout {t : Target} {path : String} {tu : Ast.TransUnit}
     {st : FpStore} (hstore : StoreOk ctx0 st) :
     let L := Rv.eflts (o.cfg t)
     let P : LProg := { funs := fun g => fs.lookup g, room := o.pf.frameRoom, objs := os,
-                       startFrame := o.pf.frame ".start", fst := st }
+                       startFrame := o.pf.frame ".start", fst := st, pf := o.pf }
     L.Safe s ∧
     ∃ m1, linitObjs t.dataModel (fun x => (ctx.globals.lookup x).getD default) os m0 = .ok m1 ∧
       let ms := lprotect (fun x => (ctx.globals.lookup x).getD default) os m1
@@ -157,10 +157,10 @@ theorem driver_loop_layout {t : Target} {path : String} {tu : Ast.TransUnit}
   cases hs1
   obtain ⟨m0', hi', hloop⟩ := linkedUnit_loops (prog := Front.Fp.withFuns (Front.Fp.needed used) p0)
     (pf := Stk.stackPlatform o.pf o.top) (ctx := ctx0) hps hdm hu hmain h0 ⟨hn1, fun y hy => .inl (hn2 y hy)⟩ rfl hst0 rfl
-    hstore
+    hstore (dv := o.pf) (by rw [(Compiler.FrameProof.start_platform hst0).1]; exact DevOk.refl _)
   obtain rfl : m0' = m0 := Option.some.inj (hi'.symm.trans hi)
   let P : LProg := { funs := fun g => fs.lookup g, room := o.pf.frameRoom, objs := os,
-                     startFrame := o.pf.frame ".start", fst := st }
+                     startFrame := o.pf.frame ".start", fst := st, pf := o.pf }
   have hcore : ∀ n m', P.Reaches t.dataModel (lprotect (fun x => (ctx0.globals.lookup x).getD default) os m1) n m' →
       Machine.LoopCall (Front.Fp.coreCtx ctx0) p m n m' :=
     fun n m' h => Front.Fp.loopCall_core (hs2 _ _ _ hst0) (hloop m1 h1 n m' h)
@@ -197,8 +197,7 @@ theorem driver_loop_layout {t : Target} {path : String} {tu : Ast.TransUnit}
 With `loose = false`, where the comparison accepts only checks that cannot fire in an execution that completes, the second case does not occur: all that comes before a
 turn has completed.
 
-Both hold for every input `I` with which the devices answer: one executable serves them all. No program of the fragment accesses a device yet
-(`LProg.withInput`). -/
+Both hold for every input `I` with which the devices answer: one executable serves them all. -/
 theorem driver_compileBounded_loop {t : Target} {path : String} {tu : Ast.TransUnit}
     {fs : List (String × LFun)} {os : List LObj} {prog pg pu p0 : Program} {used : List String}
     {ly : Layout} {o : Compiled} {ctx : Ctx Stmt} {m : Mem} {p : Pointer} {img : Rv.Elf.Image}
@@ -223,7 +222,7 @@ theorem driver_compileBounded_loop {t : Target} {path : String} {tu : Ast.TransU
     {ctx0 : Ctx Stmt} (hst0 : startProgram t (Front.Fp.withFuns (Front.Fp.needed used) p0)
       (Stk.stackPlatform o.pf o.top) = .ok (ctx0, m, p)) :
     let P : LProg := { funs := fun g => fs.lookup g, room := o.pf.frameRoom, objs := os,
-                       startFrame := o.pf.frame ".start", fst := callStore ctx0 }
+                       startFrame := o.pf.frame ".start", fst := callStore ctx0, pf := o.pf }
     ∃ m1, linitObjs t.dataModel (fun x => (ctx.globals.lookup x).getD default) os m0 = .ok m1 ∧
       let ms := lprotect (fun x => (ctx.globals.lookup x).getD default) os m1
       ∀ I : Rv.Input,
