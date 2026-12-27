@@ -1393,7 +1393,7 @@ def qupd (t : CType) (aop : DataModel.ArithOp) (kr : IntKind) (post : Bool)
     pure (if post then old else .int new, m')
   | .pointer q t' => do
     let old ← readPtr dm m p
-    let new ← m.ptrAdd old (if aop = .sub then -y.toInt else y.toInt) (szOf dm σ.tags t')
+    let new ← m.move (8 * dm.sizeofPointer) old (if aop = .sub then -y.toInt else y.toInt) (szOf dm σ.tags t')
     let m' ← pstore dm σ m (.pointer q t') p (.ptr new)
     pure (.ptr (if post then old else new), m')
   | _ => pure (.int 0, m)

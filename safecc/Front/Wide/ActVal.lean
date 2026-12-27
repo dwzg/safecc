@@ -603,23 +603,23 @@ theorem ptrCmpVal_rel {op : DataModel.CmpOp} (ho : (op == .eq || op == .ne) = fa
     have hrel : ∀ (op : DataModel.CmpOp), (do
         let q ← asPtr v
         let m ← get
-        let (a, b) ← liftUB (m.ptrRel p q)
+        let (a, b) ← liftUB (m.order p q)
         return .int .int (DataModel.cmp op a b) : Act Value) m2 = .ok (r, m1) →
         m1 = m2 ∧ (∃ x, r = .int .int x ∧ DataModel.ilp32.inRange .int x) ∧ (do
           let q ← asPtr w
           let m ← get
-          let (a, b) ← liftUB (m.ptrRel p' q)
+          let (a, b) ← liftUB (m.order p' q)
           return .int .int (DataModel.cmp op a b) : Act Value) m' = .ok (r, m') := by
       intro op h
       simp only [bind, StateT.bind, Except.bind, ha, get, getThe, MonadStateOf.get, StateT.get, pure,
         Except.pure] at h
-      cases he : m2.ptrRel p q with
+      cases he : m2.order p q with
       | error e => rw [he] at h; cases h
       | ok b =>
         rw [he] at h; cases h
         refine ⟨rfl, ⟨_, rfl, cmp_range _ _ _⟩, ?_⟩
         simp only [bind, StateT.bind, Except.bind, hq', get, getThe, MonadStateOf.get, StateT.get, pure,
-          Except.pure, ptrRel_rel hr hp hq he]
+          Except.pure, order_rel hr hp hq he]
         rfl
     cases op with
     | eq => cases ho
@@ -657,7 +657,7 @@ theorem ptrDiffVal_rel (hc : CtxR chk used gs ctx ctx') {t : CType} (ht : tyOk t
       · cases h
       rename_i hin
       simp only [StateT.bind, StateT.get, bind, Except.bind, pure, Except.pure] at h
-      cases hd : m2.ptrDiff p q s with
+      cases hd : m2.dist p q s with
       | error e => rw [hd] at h; cases h
       | ok d =>
         rw [hd] at h
@@ -671,7 +671,7 @@ theorem ptrDiffVal_rel (hc : CtxR chk used gs ctx ctx') {t : CType} (ht : tyOk t
             getThe, MonadStateOf.get, hc.tc.dm, hp.addr, hq.addr]
           rw [ite_eq_right hin]
           simp only [StateT.bind, StateT.get, bind, Except.bind, StateT.pure, pure, Except.pure,
-            ptrDiff_rel hr hp hq hd, liftUB, hrg, ite_true]
+            dist_rel hr hp hq hd, liftUB, hrg, ite_true]
         · cases h
 
 /-- The integer added to a pointer, which the lowering reduces to an
@@ -710,6 +710,27 @@ theorem ptrAdd_narrow {f : AllocId → AllocId} {m m' : Mem} (h : MR X f m m') {
       omega
   rw [he]; exact ptrAdd_rel h hq ho
 
+theorem move_narrow {f : AllocId → AllocId} {m m' : Mem} (h : MR X f m m') {p q r : Pointer}
+    (hq : PtrR f m.allocs.length p q) {n n' : Int} (hn : n' = n ∨ n' = Int.bmod n 4294967296) {s : Nat}
+    (ho : m.move 32 p n s = .ok r) : ∃ r', m'.move 32 q n' s = .ok r' ∧ PtrR f m.allocs.length r r' := by
+  rcases Mem.move_ok ho with ⟨hc, -⟩ | ha
+  · rcases hn with rfl | rfl
+    · exact move_rel h hq ho
+    by_cases hs0 : s = 0
+    · subst hs0
+      have : m'.move 32 q (Int.bmod n 4294967296) 0 = m'.move 32 q n 0 := by unfold Mem.move Mem.ptrAdd; simp
+      rw [this]; exact move_rel h hq ho
+    obtain ⟨-, -, -, h1, h2⟩ := Mem.regionStep_ok hc
+    have hle : n.natAbs ≤ (n * s).natAbs := by
+      rw [Int.natAbs_mul]
+      exact Nat.le_mul_of_pos_right _ (by omega)
+    have he : Int.bmod n 4294967296 = n := by
+      rw [Int.bmod_def]
+      omega
+    rw [he]; exact move_rel h hq ho
+  · obtain ⟨r', h1, h2⟩ := ptrAdd_narrow h hq hn ha
+    exact ⟨r', Mem.move_of h1, h2⟩
+
 theorem ptrAddVal_rel (hc : CtxR chk used gs ctx ctx') {t : CType} (ht : tyOk t = true) {f : AllocId → AllocId}
     {m m1 m' : Mem} (hr : RR f m m') {p p' : Pointer} (hp : PtrR f m.allocs.length p p') {w : Value} {x x' : Int}
     (hw : w.num? = some x')
@@ -734,14 +755,17 @@ theorem ptrAddVal_rel (hc : CtxR chk used gs ctx ctx') {t : CType} (ht : tyOk t 
       have hs2 : sizeAlign ctx'.dm ctx'.tenv (ty .ilp32 t) = some (s, al) := by
         rw [hc.tc.dm, hc.size t ht, ← hc.dm]; exact hs
       simp only [sizeAlignOf, hs, pure, StateT.pure, Except.pure, get, getThe, MonadStateOf.get, StateT.get] at h
-      cases ho : m.ptrAdd p y s with
+      have hw32 : 8 * ctx.dm.sizeofPointer = 32 := by rw [hc.dm]; rfl
+      rw [hw32] at h
+      cases ho : m.move 32 p y s with
       | error e => rw [ho] at h; cases h
       | ok q =>
         rw [ho] at h; cases h
-        obtain ⟨r', e, he⟩ := ptrAdd_narrow hr.mr hp hx ho
+        obtain ⟨r', e, he⟩ := move_narrow hr.mr hp hx ho
+        have hw32' : 8 * ctx'.dm.sizeofPointer = 32 := by rw [hc.tc.dm]; rfl
         refine ⟨rfl, ⟨q, rfl⟩, .ok (a := .ptr r') (m' := m') ?_ ⟨⟨r', rfl, he⟩, rfl⟩⟩
         simp only [bind, StateT.bind, Except.bind, Compiler.Kit.asInt_num hw, sizeAlignOf, hs2, pure, StateT.pure, Except.pure, get,
-          getThe, MonadStateOf.get, StateT.get, e]
+          getThe, MonadStateOf.get, StateT.get, hw32', e]
         rfl
 
 end

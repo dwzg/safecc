@@ -2158,7 +2158,7 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
         cases he
         obtain ⟨sz, hsz, -⟩ := objTy_size hs σ.tags ha.pos t hot
         refine ⟨hk, rfl, rfl, rfl, rfl, rfl, rfl, ?_⟩
-        refine (QL.deref (QR.ptrAdd (by rw [hc]; exact sizeAlign_ext ha.ctenv _ hsz) evA.numP evI)).mono fun m _ w m' fp hw => ?_
+        refine (QL.deref (QR.ptrAdd hc (by rw [hc]; exact sizeAlign_ext ha.ctenv _ hsz) evA.numP evI)).mono fun m _ w m' fp hw => ?_
         refine ⟨fp, ?_⟩
         simpa [qrun, qval, qrun_qconvN, hpa, hpi, hva, hvi, Functor.map, SV.toInt_int,
           pure, Except.pure] using hw
@@ -2175,7 +2175,7 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
         cases he
         obtain ⟨sz, hsz, -⟩ := objTy_size hs σ.tags ha.pos t hot
         refine ⟨hk, rfl, rfl, rfl, rfl, rfl, rfl, ?_⟩
-        refine (QL.deref (QR.ptrAdd (by rw [hc]; exact sizeAlign_ext ha.ctenv _ hsz) evI.numP evA)).mono fun m _ w m' fp hw => ?_
+        refine (QL.deref (QR.ptrAdd hc (by rw [hc]; exact sizeAlign_ext ha.ctenv _ hsz) evI.numP evA)).mono fun m _ w m' fp hw => ?_
         refine ⟨fp, ?_⟩
         simpa [qrun, qval, qrun_qconvN, hpa, hpi, hva, hvi, Functor.map, SV.toInt_int,
           pure, Except.pure] using hw
@@ -2328,7 +2328,7 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
           simp only [Bool.false_eq_true, ite_false, Except.ok.injEq, Prod.mk.injEq] at he
           obtain ⟨rfl, rfl⟩ := he
           refine ⟨hk, rfl, rfl, NVOk.ofT rfl tA rfl, tA,
-            (QR.ptrAdd (by rw [hc]; exact sizeAlign_ext ha.ctenv _ hsz) evA.numP evB).mono fun m _ w m' fp hw => ?_⟩
+            (QR.ptrAdd hc (by rw [hc]; exact sizeAlign_ext ha.ctenv _ hsz) evA.numP evB).mono fun m _ w m' fp hw => ?_⟩
           refine ⟨fp, ?_⟩
           simpa [qrun, qval, qrun_qconvN, hpa, hpb, hva, hvb, fltConv, cmpOf, Functor.map, SV.toInt_int,
             pure, Except.pure] using hw
@@ -2373,7 +2373,7 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
         simp only [Bool.false_eq_true, ite_false, Except.ok.injEq, Prod.mk.injEq] at he
         obtain ⟨rfl, rfl⟩ := he
         refine ⟨hk, rfl, rfl, NVOk.ofT rfl tB rfl, tB,
-          (QR.ptrAdd (by rw [hc]; exact sizeAlign_ext ha.ctenv _ hsz) evB.numP evA).mono fun m _ w m' fp hw => ?_⟩
+          (QR.ptrAdd hc (by rw [hc]; exact sizeAlign_ext ha.ctenv _ hsz) evB.numP evA).mono fun m _ w m' fp hw => ?_⟩
         refine ⟨fp, ?_⟩
         simpa [qrun, qval, qrun_qconvN, hpa, hpb, hva, hvb, fltConv, cmpOf, Functor.map, SV.toInt_int,
           pure, Except.pure] using hw

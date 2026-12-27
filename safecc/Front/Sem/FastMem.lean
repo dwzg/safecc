@@ -55,6 +55,7 @@ structure FMem where
   code : Nat
   frames : Nat
   floor : Nat
+  devs : List (Nat × Nat)
   has : ∀ i a, allocs[i]? = some a → a.live = true → i ∈ live
 
 namespace FMem
@@ -62,7 +63,7 @@ namespace FMem
 /-- The memory that `m` stands for. -/
 def mem (m : FMem) : Mem :=
   { allocs := m.allocs.toList.map FAlloc.a, limit := m.limit, events := m.events,
-    place := Placement.stack m.top m.code, frames := m.frames, floor := m.floor }
+    place := Placement.stack m.top m.code, frames := m.frames, floor := m.floor, devs := m.devs }
 
 @[simp] theorem mem_get (m : FMem) (i : Nat) : m.mem.allocs[i]? = m.allocs[i]?.map FAlloc.a := by
   simp [mem]
@@ -70,7 +71,7 @@ def mem (m : FMem) : Mem :=
 /-- The memory `m`, whose oracle is `Placement.stack top code`. -/
 def ofMem (m : Mem) (top code : Nat) : FMem :=
   { allocs := (m.allocs.map FAlloc.of).toArray, live := (List.range m.allocs.length).reverse, limit := m.limit,
-    events := m.events, top, code, frames := m.frames, floor := m.floor
+    events := m.events, top, code, frames := m.frames, floor := m.floor, devs := m.devs
     has := fun i a h _ => by
       have := (Array.getElem?_eq_some_iff.1 h).1
       simpa using this }
@@ -86,8 +87,8 @@ def withFrames (m : FMem) (n : Nat) : FMem := { m with frames := n }
 @[inline] def modify (m : FMem) (id : Nat) (f : FAlloc → FAlloc) (hf : ∀ a, (f a).live = true → a.live = true) :
     FMem :=
   match m with
-  | ⟨allocs, live, limit, events, top, code, frames, floor, has⟩ =>
-    ⟨allocs.modify id f, live, limit, events, top, code, frames, floor, fun i b hb hl => by
+  | ⟨allocs, live, limit, events, top, code, frames, floor, devs, has⟩ =>
+    ⟨allocs.modify id f, live, limit, events, top, code, frames, floor, devs, fun i b hb hl => by
       rw [Array.getElem?_modify] at hb
       split at hb
       · obtain ⟨a, h, rfl⟩ := Option.map_eq_some_iff.1 hb
@@ -102,7 +103,7 @@ theorem modify_mem (m : FMem) (id : Nat) (f : FAlloc → FAlloc) (hf) (g : Alloc
   apply List.ext_getElem?
   intro i
   simp only [List.getElem?_map, List.getElem?_modify, Array.getElem?_toList]
-  rename_i allocs _ _ _ _ _ _ _ _
+  rename_i allocs _ _ _ _ _ _ _ _ _
   by_cases hi : id = i
   · subst hi
     cases ha : allocs[id]? with
@@ -220,8 +221,8 @@ theorem storeBytes_eq (m : FMem) (p : Pointer) (bs : List MemByte) (al : Nat) :
 /-- `Mem.kill`. -/
 def kill (m : FMem) (id : Nat) : FMem :=
   match m with
-  | ⟨allocs, live, limit, events, top, code, frames, floor, has⟩ =>
-    ⟨allocs.modify id fun a => { a with live := false }, live.erase id, limit, events, top, code, frames, floor,
+  | ⟨allocs, live, limit, events, top, code, frames, floor, devs, has⟩ =>
+    ⟨allocs.modify id fun a => { a with live := false }, live.erase id, limit, events, top, code, frames, floor, devs,
       fun i b hb hl => by
         rw [Array.getElem?_modify] at hb
         split at hb
@@ -244,9 +245,9 @@ theorem protect_eq (m : FMem) (id : Nat) : (m.protect id).mem =
 /-- The allocations `as` added at the end, all dead (`leave`). -/
 def leave (m : FMem) (as : List Allocation) : FMem :=
   match m with
-  | ⟨allocs, live, limit, events, top, code, frames, floor, has⟩ =>
+  | ⟨allocs, live, limit, events, top, code, frames, floor, devs, has⟩ =>
     ⟨allocs ++ (as.map fun a => FAlloc.of { a with live := false, kind := .object }).toArray, live, limit, events, top,
-      code, frames, floor, fun i b hb hl => by
+      code, frames, floor, devs, fun i b hb hl => by
         rw [Array.getElem?_append] at hb
         split at hb
         · exact has i b hb hl
@@ -329,7 +330,7 @@ may read if `ind` (`Interp.freshBytes`): the memory then, the identity of the
 allocation and its base. -/
 def alloc (m : FMem) (size align : Nat) (ind : Bool) : Option (FMem × Nat × Nat) :=
   match m with
-  | ⟨allocs, live, limit, events, top, code, frames, floor, has⟩ =>
+  | ⟨allocs, live, limit, events, top, code, frames, floor, devs, has⟩ =>
     let fill : MemByte := if ind && size != 0 then .indet else .uninit
     let size := max size 1
     let align := max align 1
@@ -341,7 +342,7 @@ def alloc (m : FMem) (size align : Nat) (ind : Bool) : Option (FMem × Nat × Na
           bytes := Array.replicate size fill }
       -- the size first, so that nothing holds the array when it grows
       let id := allocs.size
-      some (⟨allocs.push a, id :: live, limit, events, top, code, frames, floor, fun i b hb hl => by
+      some (⟨allocs.push a, id :: live, limit, events, top, code, frames, floor, devs, fun i b hb hl => by
         rw [Array.getElem?_push] at hb
         split at hb
         · rename_i e; rw [e]; exact List.mem_cons_self
@@ -366,7 +367,7 @@ theorem alloc_eq (m : FMem) (size align : Nat) (ind : Bool) :
       (m.alloc size align ind).map fun r => (r.1.mem, r.2.1) := by
   have h1 := m.low_eq m.top
   have h2 := fun b n => m.apart_eq b n
-  obtain ⟨allocs, live, limit, events, top, code, frames, floor, has⟩ := m
+  obtain ⟨allocs, live, limit, events, top, code, frames, floor, devs, has⟩ := m
   dsimp only at h1 h2
   simp only [alloc, Mem.alloc, Mem.fits, h1, h2, fill_eq]
   refine Eq.trans ?_ (map_ite _ _).symm
@@ -376,7 +377,7 @@ theorem alloc_eq (m : FMem) (size align : Nat) (ind : Bool) :
 
 theorem alloc_base {m m' : FMem} {size align id base : Nat} {ind : Bool} (h : m.alloc size align ind = some (m', id, base)) :
     m'.mem.allocs[id]!.base = base := by
-  obtain ⟨allocs, live, limit, events, top, code, frames, floor, has⟩ := m
+  obtain ⟨allocs, live, limit, events, top, code, frames, floor, devs, has⟩ := m
   simp only [alloc] at h
   split at h
   · cases h; simp [mem, FAlloc.a]
@@ -434,13 +435,40 @@ theorem ptrDiff_eq (m : FMem) (p q : Pointer) (s : Nat) : m.ptrDiff p q s = m.me
   cases m.mem.objectOf p <;> cases m.mem.objectOf q <;> rfl
 
 def ptrRel (m : FMem) (p q : Pointer) : Except UB (Nat × Nat) := do
-  let (i, _) ← m.objectOf p
+  let (i, base, size) ← m.objectOf p
   let (j, _) ← m.objectOf q
-  if i ≠ j then .error .cmpDifferentObjects else return (p.addr, q.addr)
+  if i ≠ j then .error .cmpDifferentObjects
+  else if p.addr < base ∨ base + size < p.addr ∨ q.addr < base ∨ base + size < q.addr then
+    .error .cmpDifferentObjects
+  else return (p.addr, q.addr)
 
 theorem ptrRel_eq (m : FMem) (p q : Pointer) : m.ptrRel p q = m.mem.ptrRel p q := by
   unfold ptrRel Mem.ptrRel; simp only [objectOf_eq]
   cases m.mem.objectOf p <;> cases m.mem.objectOf q <;> rfl
+
+/-- `Mem.move`. -/
+def move (w : Nat) (m : FMem) (p : Pointer) (n : Int) (elemSize : Nat) : Except UB Pointer :=
+  if Mem.regionStep w m.mem.regions p.addr (n * elemSize) then .ok { p with addr := ((p.addr : Int) + n * elemSize).toNat }
+  else m.ptrAdd p n elemSize
+
+theorem move_eq (w : Nat) (m : FMem) (p : Pointer) (n : Int) (s : Nat) : m.move w p n s = m.mem.move w p n s := by
+  unfold move Mem.move; rw [ptrAdd_eq]
+
+/-- `Mem.dist`. -/
+def dist (m : FMem) (p q : Pointer) (elemSize : Nat) : Except UB Int :=
+  let d : Int := (p.addr : Int) - q.addr
+  if Mem.oneRegion m.mem.regions p.addr q.addr && decide (elemSize ≠ 0 ∧ d % elemSize = 0) then .ok (d / elemSize)
+  else m.ptrDiff p q elemSize
+
+theorem dist_eq (m : FMem) (p q : Pointer) (s : Nat) : m.dist p q s = m.mem.dist p q s := by
+  unfold dist Mem.dist; rw [ptrDiff_eq]
+
+/-- `Mem.order`. -/
+def order (m : FMem) (p q : Pointer) : Except UB (Nat × Nat) :=
+  if Mem.oneRegion m.mem.regions p.addr q.addr then .ok (p.addr, q.addr) else m.ptrRel p q
+
+theorem order_eq (m : FMem) (p q : Pointer) : m.order p q = m.mem.order p q := by
+  unfold order Mem.order; rw [ptrRel_eq]
 
 def ptrEq (m : FMem) (p q : Pointer) : Except UB Bool := do
   let alive (r : Pointer) : Except UB Unit :=

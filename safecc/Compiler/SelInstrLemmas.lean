@@ -1243,7 +1243,7 @@ theorem ptrCmpVal_ok {op : DataModel.CmpOp} {p : Pointer} {v w : Value} {m m' : 
     obtain ⟨ab, m3, hab, h3⟩ := bind_ok h2
     obtain ⟨he, hm⟩ := liftUB_ok hab
     subst hm
-    rw [ptrRel_ok he] at h3
+    rw [Mem.order_ok he] at h3
     obtain ⟨rfl, rfl⟩ := pure_ok h3
     exact ⟨rfl, rfl⟩
 
@@ -1344,6 +1344,42 @@ theorem ptrDiff_ok {m : Mem} {p q : Pointer} {sz : Nat} {d : Int}
   all_goals first | cases h | skip
   rename_i h1 h2 h3
   exact ⟨h2, Classical.not_not.mp h3, rfl⟩
+
+/-- The address of `p + n` (§6.5.6p8, `Mem.move`) modulo `2 ^ X`: inside an object the sum is an address, so that the
+modulo does nothing. -/
+theorem move_ok {X : Nat} {m : Mem} {p q : Pointer} {n : Int} {sz : Nat} (hb : m.Bounded) (hl : m.limit ≤ 2 ^ X)
+    (h : m.move X p n sz = .ok q) : q = { p with addr := (((p.addr : Int) + n * sz) % (2 : Int) ^ X).toNat } := by
+  have key : 0 ≤ (p.addr : Int) + n * sz ∧ (p.addr : Int) + n * sz < (2 : Int) ^ X := by
+    rcases Mem.move_ok h with ⟨hr, -⟩ | h
+    · have := Mem.regionStep_ok hr; omega
+    · obtain ⟨-, h0, hlt⟩ := ptrAdd_ok hb h
+      have := Int.ofNat_le.mpr hl
+      have e : ((2 ^ X : Nat) : Int) = (2 : Int) ^ X := by simp
+      omega
+  obtain ⟨h1, h2⟩ := Mem.move_addr h
+  rw [Int.emod_eq_of_lt key.1 key.2]
+  obtain ⟨qp, qa⟩ := q
+  simp only at h1 h2
+  subst h1
+  congr 1; omega
+
+/-- The address of `p + n` computed in `X`-bit words. -/
+theorem move_addr {X : Nat} {p : Pointer} {n : Int} {sz : Nat} :
+    (p.addr + ofInt X n * ofInt X (sz : Int) % 2 ^ X) % 2 ^ X = (((p.addr : Int) + n * sz) % (2 : Int) ^ X).toNat := by
+  have c1 : Cong X ((ofInt X n * ofInt X (sz : Int) % 2 ^ X : Nat) : Int) (n * sz) :=
+    (cong_natMod X _).trans (by
+      rw [Int.natCast_mul]; exact (cong_ofInt X n).mul (cong_ofInt X sz))
+  have c2 : Cong X (((p.addr + ofInt X n * ofInt X (sz : Int) % 2 ^ X) % 2 ^ X : Nat) : Int)
+      ((p.addr : Int) + n * sz) :=
+    (cong_natMod X _).trans (by rw [Int.natCast_add]; exact (Cong.refl X _).add c1)
+  rw [word_eq_ofInt (Nat.mod_lt _ (Nat.two_pow_pos X)) c2]
+  rfl
+
+theorem move_lt {X : Nat} (a : Int) : (a % (2 : Int) ^ X).toNat < 2 ^ X := by
+  have h1 := Int.emod_nonneg a (show (2 : Int) ^ X ≠ 0 from Int.pow_ne_zero (by decide))
+  have h2 := Int.emod_lt_of_pos a (show (0 : Int) < 2 ^ X from Int.pow_pos (by decide))
+  have e : ((2 ^ X : Nat) : Int) = (2 : Int) ^ X := by simp
+  omega
 
 /-- The address of `p + n` (§6.5.6p8) computed in `X`-bit words. -/
 theorem ptrAdd_addr {X : Nat} {p : Pointer} {n : Int} {sz : Nat}

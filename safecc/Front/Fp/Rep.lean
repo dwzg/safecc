@@ -105,6 +105,7 @@ structure Rep (ctx : Ctx Stmt) (m0 : Mem) (fr : Nat) (ρ : List Pointer) (H : Li
   events : m.events = m0.events
   place : m.place = m0.place
   floor : m.floor = m0.floor
+  devs : m.devs = m0.devs
   frames : m.frames = fr
   len : ρ.length = H.length
   old : ∀ i, i < m0.allocs.length → m.allocs[i]? = m0.allocs[i]?
@@ -124,6 +125,7 @@ theorem Rep.start {m : Mem} (hb : Base ctx m) : Rep ctx m m.frames [] [] m where
   events := rfl
   place := rfl
   floor := rfl
+  devs := rfl
   frames := rfl
   len := rfl
   old _ _ := rfl
@@ -151,6 +153,7 @@ theorem Rep.frame {m0 m m' : Mem} {fr : Nat} {ρ : List Pointer} {H : List Cell}
   events := h'.events.trans h.events
   place := h'.place.trans h.place
   floor := h'.floor.trans h.floor
+  devs := h'.devs.trans h.devs
   frames := h'.frames.trans h.frames
   len := h.len
   old i hi := (h'.old i (Nat.lt_of_lt_of_le hi h.le)).trans (h.old i hi)
@@ -500,7 +503,7 @@ theorem Rep.alloc {m0 m : Mem} {fr : Nat} {ρ : List Pointer} {H : List Cell}
         rw [hp] at g1; cases g1
         exact ⟨jd, g2, (List.getElem?_eq_some_iff.1 g4).1⟩
       refine { base := h.base, limit := h.limit, events := h.events, place := h.place
-               floor := h.floor, frames := h.frames, len := by simp [h.len]
+               floor := h.floor, devs := h.devs, frames := h.frames, len := by simp [h.len]
                old := fun i hi => ?_, le := ?_, cells := fun i c hc => ?_
                inj := fun i j p q hp hq hpq => ?_, new := fun jd b' hj hb' => ?_ }
       · show (m.allocs ++ [a])[i]? = _
@@ -590,7 +593,7 @@ theorem Rep.kill {m0 m : Mem} {fr : Nat} {ρ : List Pointer} {H : List Cell} {p 
   have hρ : ∀ (i : Nat) q, ρ[i]? = some q → (ρ ++ [p])[i]? = some q := fun i q hq => by
     rw [List.getElem?_append_left (List.getElem?_eq_some_iff.1 hq).1]; exact hq
   refine { base := h.base, limit := h.limit, events := h.events, place := h.place
-           floor := h.floor, frames := h.frames, len := hlen
+           floor := h.floor, devs := h.devs, frames := h.frames, len := hlen
            old := fun i hi => (hget i (by omega)).trans (h.old i hi)
            le := by simpa [Mem.kill] using h.le
            cells := fun i d hi => ?_
@@ -643,8 +646,8 @@ theorem Rep.done {m m' : Mem} {fr : Nat} (h : Rep ctx m fr [] [] m') (hfr : m.fr
       · rw [List.getElem?_append_right (by omega), List.getElem?_drop]
         congr 1; omega
     rw [← ha]
-    obtain ⟨al, li, es, pl, fs, fl⟩ := m'
-    exact (Mem.mk.injEq ..).mpr ⟨rfl, h.limit, h.events, h.place, h.frames.trans hfr.symm, h.floor⟩
+    obtain ⟨al, li, es, pl, fs, fl, dv⟩ := m'
+    exact (Mem.mk.injEq ..).mpr ⟨rfl, h.limit, h.events, h.place, h.frames.trans hfr.symm, h.floor, h.devs⟩
   · obtain ⟨i, hi, e⟩ := List.mem_iff_getElem.1 ha
     have : m'.allocs[m.allocs.length + i]? = some a := by
       rw [← List.getElem?_drop, List.getElem?_eq_getElem hi, e]

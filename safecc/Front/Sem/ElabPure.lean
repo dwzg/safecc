@@ -1136,10 +1136,10 @@ theorem Quiet.qbin {r1 r2 : Mem → Except Err (SV × Mem × BFoot)} (h1 : Quiet
 
 /-- What `padd` and `pdiff` ask of the memory. -/
 theorem Reads.padd {m M : Mem} {rd : List Span} (h : Reads m M rd) (t : CType) (p : Pointer) (n : Int) :
-    padd dm σ M t p n = padd dm σ m t p n := by simp only [Sem.padd, h.ptrAdd]
+    padd dm σ M t p n = padd dm σ m t p n := by simp only [Sem.padd, h.move]
 
 theorem Reads.pdiff {m M : Mem} {rd : List Span} (h : Reads m M rd) (t : CType) (p q : Pointer) :
-    pdiff dm σ M t p q = pdiff dm σ m t p q := by simp only [Sem.pdiff, h.ptrDiff]
+    pdiff dm σ M t p q = pdiff dm σ m t p q := by simp only [Sem.pdiff, h.dist]
 
 theorem Reads.pconv {m M : Mem} {rd : List Span} (h : Reads m M rd) (E : TypeEnv) (t : CType) (v : SV) :
     pconv dm E t M v = pconv dm E t m v := by
@@ -1227,7 +1227,7 @@ theorem qrun_quiet : ∀ (e : Ast.Expr), quietE e = true → ∀ {c : Cl}, qty d
       all_goals first
         | rfl
         | exact hM.aggVal _ _ _
-        | (simp only [flexAddr, padd, hM.ptrAdd, hM.pconv]; done)
+        | (simp only [flexAddr, padd, hM.ptrAdd, hM.move, hM.pconv]; done)
   | .unary op e, hp, c, ht, hv => by
     simp only [quietE, Bool.and_eq_true] at hp
     obtain ⟨-, hp⟩ := hp

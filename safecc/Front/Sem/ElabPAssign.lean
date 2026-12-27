@@ -304,7 +304,7 @@ theorem MEv.ptrAssignSub (hs : PSane dm) (hc : ctx.dm = dm) {q : Quals} {t : CTy
   | ok w =>
   simp only [hv, Functor.map, Except.map, Except.ok.injEq] at hn
   subst hn
-  obtain ⟨b1, b2⟩ := ptrAdd_bound hm hpos hnew
+  obtain ⟨b1, b2⟩ := move_bound hs hm hpos hnew
   have hsg := hs.signed
   have hw := hs.sane.width (pdKind dm)
   have hr : dm.inRange (pdKind dm) w.toInt := by

@@ -893,7 +893,7 @@ theorem commQ_ptrCmpVal (op : safecc.C.DataModel.CmpOp) (p : Pointer) (v : Value
     CommQ R P (fun w m => VG R m w) (ptrCmpVal op p v) := by
   unfold ptrCmpVal
   refine commQ_bind (comm_asPtr v) fun q => ?_
-  refine commQ_get_bind (fun m _ _ => by simp only [ptrEq_erase, ptrRel_erase]) fun m0 => ?_
+  refine commQ_get_bind (fun m _ _ => by simp only [ptrEq_erase, order_erase]) fun m0 => ?_
   comm
 
 theorem ptrAdd_prov {m : Mem} {p q : Pointer} {n : Int} {s : Nat} (h : m.ptrAdd p n s = .ok q) :
@@ -908,15 +908,19 @@ theorem ptrAdd_prov {m : Mem} {p q : Pointer} {n : Int} {s : Nat} (h : m.ptrAdd 
       · cases h
       · cases h; rfl
 
+/-- A pointer that moves keeps its provenance, also if that is none. -/
+theorem move_prov {m : Mem} {w : Nat} {p q : Pointer} {n : Int} {s : Nat} (h : m.move w p n s = .ok q) :
+    q.prov = p.prov := (Mem.move_addr h).1
+
 theorem commQ_ptrAddVal (elem : CType) (p : Pointer) (v : Value) :
     CommQ R (fun m => PG R m p.prov) (fun w m => VG R m w) (ptrAddVal ctx elem p v) := by
   unfold ptrAddVal
   refine commQ_bind (commQ_frame' (comm_asInt v) (stable_PG p.prov)) fun n => ?_
   refine commQ_bind (commQ_frame (comm_sizeAlignOf ctx elem) (stable_PG p.prov)) fun sa => ?_
   obtain ⟨s, _⟩ := sa
-  refine commQ_get_bind (fun m _ _ => by simp only [ptrAdd_erase]) fun m0 => ?_
+  refine commQ_get_bind (fun m _ _ => by simp only [move_erase]) fun m0 => ?_
   refine commQ_bind (Q := fun q m => PG R m q.prov)
-    (commQ_liftUB _ fun q m _ h hp => (ptrAdd_prov h) ▸ hp.1.2) fun q => ?_
+    (commQ_liftUB _ fun q m _ h hp => (move_prov h) ▸ hp.1.2) fun q => ?_
   exact commQ_pure fun m _ (h : PG R m q.prov) => h
 
 theorem commQ_ptrDiffVal (elem : CType) (p : Pointer) (v : Value) :
@@ -928,7 +932,7 @@ theorem commQ_ptrDiffVal (elem : CType) (p : Pointer) (v : Value) :
   dsimp only
   split <;> (try refine commQ_bind (Q := fun _ m => P m) (commQ_throw _) fun _ => ?_)
   all_goals
-    refine commQ_get_bind (fun m _ _ => by simp only [ptrDiff_erase]) fun m0 => ?_
+    refine commQ_get_bind (fun m _ _ => by simp only [dist_erase]) fun m0 => ?_
     comm
 
 theorem commQ_assignVal (t : CType) {p : Pointer} (hp : Outside R p) (v : Value) :
@@ -972,9 +976,9 @@ theorem commQ_ptrAssignAddVal (elem : CType) (post : Bool) {p : Pointer} (hp : O
   refine commQ_bind (commQ_frame' (comm_asInt v) (stable_PG old.prov)) fun n => ?_
   refine commQ_bind (commQ_frame (comm_sizeAlignOf ctx elem) (stable_PG old.prov)) fun sa => ?_
   obtain ⟨s, _⟩ := sa
-  refine commQ_get_bind (fun m _ _ => by simp only [ptrAdd_erase]) fun m0 => ?_
+  refine commQ_get_bind (fun m _ _ => by simp only [move_erase]) fun m0 => ?_
   refine commQ_bind (Q := fun q m => PG R m q.prov ∧ PG R m old.prov)
-    (commQ_liftUB _ fun q m _ h hp => ⟨(ptrAdd_prov h) ▸ hp.1.2, hp.1.2⟩) fun q => ?_
+    (commQ_liftUB _ fun q m _ h hp => ⟨(move_prov h) ▸ hp.1.2, hp.1.2⟩) fun q => ?_
   refine commQ_bind (commQ_frame' (F := fun m => PG R m q.prov ∧ PG R m old.prov)
     (commQ_mono (commQ_storeVal ctx _ hp (.ptr q)) (fun _ h => h.1) fun _ _ h => h)
     ((stable_PG _).and (stable_PG _))) fun _ => ?_

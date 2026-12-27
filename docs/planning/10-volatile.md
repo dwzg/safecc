@@ -67,10 +67,14 @@ fragment.
   A read gives what the device answers, as a value of the type (`readDev`); for `_Bool` only 0 and 1 are values
   (§6.2.6.1p5). A store changes no object (`writeVol`). Both are one event, as every volatile access.
 - **Undefined** are an address that is not aligned for the type (§6.3.2.3p7), an access that no device accepts, one that is not volatile,
-  one to a pointer object, and arithmetic on such a pointer (§6.5.6p8), because the
-  core language has none. So `*(volatile unsigned *)(BASE + 4 * i)` works, where the address is computed as an integer, and so do
-  the members of a structure at a constant address and its bit-fields, by their unit. The element `PLIC->priority[i]` of an array of registers
-  and the second unit of a run of bit-fields do not; `--run-surface --device` names the form that works.
+  and one to a pointer object.
+- **A region is like an array** (since 2026-12-27, `Mem.move`, `dist`, `order`). A pointer moves inside a region of a device and to one past its
+  end, so `PLIC->priority[i]`, `*p++` and the second unit of a run of bit-fields work; two pointers into one region have a difference and an
+  order. C and TS 6010 leave this undefined (§6.5.6p8, p9, §6.5.8p5), so an implementation may define it (§3.4.3p2). A step out of the
+  region is undefined, and a pointer that was made from an integer and points neither to an object nor to a device does not move.
+  The memory has the regions (`Mem.devs`), of which those count that keep a page of distance from the objects (`Mem.regions`), as every
+  compiled layout has them. The rule looks at the address alone. With provenance in it, it would not survive the lowering of 64-bit
+  integers, after which a pointer without provenance may have one.
 - **Order.** Accesses to different registers in one expression, unsequenced, are made in the implementation's order, as
   above. Annex J.1 lets another compiler choose another one: write one access of a register to an expression.
 - **The theorems.** `runFile_exit_spec` is about the input of the layout (`Layout.input`), with which the run is computed; if the run

@@ -585,7 +585,7 @@ echo "size    ok   objects that do not fit below the top are rejected at once, a
 # 134. A program the safe profile accepts for that platform (`--profile
 # --device`) is also run and compiled with --safe, and one with a bound on
 # its memory with --bounded; the profile rejects it without the device.
-# plic.c also uses the interrupt controller of that machine, whose registers
+# plic.c and arrays.c also use the interrupt controller of that machine, whose registers
 # take accesses of 32 bits only: a bit-field accessed by bytes is a fault.
 #
 # The surface semantics, the specification in the theorems, must make the same
@@ -604,7 +604,7 @@ for f in tests/Device/*.c tests/Device/trap/*.c; do
   name="$(basename "$f" .c)"
   modes=("" "--checked")
   dev=(--device 0x10000000:8:1)
-  if [ "$name" = plic ]; then dev+=(--device 0x0c000000:0x1000:4); fi
+  if [ "$name" = plic ] || [ "$name" = arrays ]; then dev+=(--device 0x0c000000:0x1000:4); fi
   case "$f" in tests/Device/trap/*) modes=("--checked") ;; esac
   if .lake/build/bin/safecc --profile "$f" "${dev[@]}" --top 0x82000000 >"$dir/prof.out" 2>&1; then
     modes+=("--safe")
@@ -700,7 +700,8 @@ while read -r name what; do
   done
 done <<'EOF'
 array *(volatile unsigned *)(BASE + 4 * i)
-unit2 *(volatile unsigned *)(BASE + 4 * i)
+order undefined behaviour: arithNoObject
+nowhere undefined behaviour: arithNoObject
 misaligned undefined behaviour: misaligned
 EOF
 # loops that do not end

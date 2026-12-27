@@ -1096,7 +1096,7 @@ theorem sim_tail_ptr {m : Mem} {fd : Flat.FunDef} {L : Nat} {σ : Subst} {env : 
   have hgo := hcur.2.1.good o hoH
   rw [hpo] at hgo
   have hnew : VG R m (.ptr new) := by
-    show PG R m new.prov; rw [ptrAdd_prov hadd']; exact hgo
+    show PG R m new.prov; rw [move_prov hadd']; exact hgo
   obtain ⟨w, bs, hw, he, ho1, hc1, -, -, hcur1⟩ :=
     store_reg hdm ho hc hcur hx hlook hR hown ha ht hr hnew hst
   have hgo1 := hcur1.2.1.good o hoH
@@ -1105,7 +1105,7 @@ theorem sim_tail_ptr {m : Mem} {fd : Flat.FunDef} {L : Nat} {σ : Subst} {env : 
       .ok (.ptr new, erase R m) := by
     simp only [Instr.eval]; rw [hto, hpo, htb]
     exact bind_ok_of rfl (bind_ok_of (Kit.asInt_num hkb _) (bind_ok_of (sizeAlignOf_some hsa _)
-      (bind_ok_of rfl (bind_ok_of (by rw [ptrAdd_erase, hadd']; rfl) rfl))))
+      (bind_ok_of rfl (bind_ok_of (by rw [move_erase, hadd']; rfl) rfl))))
   have ev2 : (Instr.norm r (.pointer {} elem) d).eval ctx env (tmp'.set d (.ptr new)) (erase R m) =
       .ok (w, erase R m) := by
     simp only [Instr.eval, Temps.set, ↓reduceIte]; exact hw _
@@ -1117,7 +1117,7 @@ theorem sim_tail_ptr {m : Mem} {fd : Flat.FunDef} {L : Nat} {σ : Subst} {env : 
   cases post with
   | false =>
     have hpop := hcur1.2.1.pop hdd.1 hdd.2 (v := .ptr new)
-      (show PG R _ new.prov by rw [ptrAdd_prov hadd']; exact hgo1)
+      (show PG R _ new.prov by rw [move_prov hadd']; exact hgo1)
     have heq : (tmp'.set d (.ptr new)).set r w = (tmp'.set r w).set d (.ptr new) := by
       funext t
       by_cases h1 : t = r

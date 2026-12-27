@@ -660,9 +660,10 @@ def lconv (m : Mem) : Option Cl → SV → Except UB SV
 pointer (`SV.num`). -/
 def lconvN (m : Mem) (c : Option Cl) (v : SV) : Except UB SV := lconv dm σ m c v >>= SV.num
 
-/-- `p + n` for a pointer `p` to objects of type `t` (§6.5.6p8). -/
+/-- `p + n` for a pointer `p` to objects of type `t` (§6.5.6p8). A pointer that was made from an integer and points to
+no object, as to a register of a device, moves like the integer (`Mem.move`). -/
 def padd (m : Mem) (t : CType) (p : Pointer) (n : Int) : Except UB SV :=
-  .ptr <$> m.ptrAdd p n (szOf dm σ.tags t)
+  .ptr <$> m.move (8 * dm.sizeofPointer) p n (szOf dm σ.tags t)
 
 /-- `p - q` for pointers to objects of type `t` (§6.5.6p9): the
 difference of the subscripts, which has to be a value of `ptrdiff_t`.
@@ -672,7 +673,7 @@ implementation (§5.2.4.1, §4p6), past which the difference is undefined. -/
 def pdiff (m : Mem) (t : CType) (p q : Pointer) : Except UB SV := do
   if ¬(dm.inRange (pdKind dm) ((p.addr : Int) - q.addr) ∧ dm.inRange (pdKind dm) (szOf dm σ.tags t)) then
     throw .ptrDiffOverflow
-  let d ← m.ptrDiff p q (szOf dm σ.tags t)
+  let d ← m.dist p q (szOf dm σ.tags t)
   if dm.inRange (pdKind dm) d then pure (.int d) else throw .ptrDiffOverflow
 
 /-- The comparison `op` of two pointers (§6.5.8p5, §6.5.9p6). -/
@@ -680,7 +681,7 @@ def pcmp (m : Mem) (op : DataModel.CmpOp) (p q : Pointer) : Except UB SV :=
   match op with
   | .eq => (fun b => .int (bit b)) <$> m.ptrEq p q
   | .ne => (fun b => .int (bit !b)) <$> m.ptrEq p q
-  | op => (fun (a, b) => .int (DataModel.cmp op a b)) <$> m.ptrRel p q
+  | op => (fun (a, b) => .int (DataModel.cmp op a b)) <$> m.order p q
 
 /-- What an expression of the fragment evaluates to in memory `m`: the
 pointer to the object an lvalue designates, or a value; or the undefined

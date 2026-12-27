@@ -105,15 +105,77 @@ theorem Extends.bounded {m m' : Mem} (h : Extends m m') (hb : m.Bounded) : m'.Bo
     omega
 
 /-- No allocation starts in the first page: the null pointer, and an address
-less than 4096 bytes after it, designates no object (§6.3.2.3p3). -/
-def Paged (m : Mem) : Prop := ∀ q ∈ m.places, 4096 ≤ q.1
+less than 4096 bytes after it, designates no object (§6.3.2.3p3). And each lies in the memory
+of the program, between the floor and the limit. -/
+def Paged (m : Mem) : Prop := ∀ q ∈ m.places, 4096 ≤ q.1 ∧ m.floor ≤ q.1 ∧ q.1 + q.2 < m.limit
+
+/-- An allocation lies in no region of a device: both addresses are below it, by a page, or above it. -/
+theorem Paged.off {m : Mem} (hm : m.Paged) {q : Nat × Nat} (hq : q ∈ m.places) {a : Nat} {x : Int}
+    (h : oneRegion m.regions a x = true) :
+    (a + 4096 ≤ q.1 ∧ x + 4096 ≤ q.1) ∨ (q.1 + q.2 < a ∧ ((q.1 + q.2 : Nat) : Int) < x) := by
+  obtain ⟨-, h1, h2⟩ := hm q hq
+  simp only [oneRegion, regions, Bool.and_eq_true, List.any_eq_true, List.mem_filter, Bool.or_eq_true, decide_eq_true_eq] at h
+  obtain ⟨-, d, ⟨-, h3⟩, ⟨h4, h5⟩, h6, h7⟩ := h
+  omega
+
+/-- A pointer that lies in an object, before it moves or after, moves as `ptrAdd` says: no region of a device is there. -/
+theorem move_inv {w : Nat} {m : Mem} {p q : Pointer} {c : Int} {s : Nat} {b z : Nat} (h : m.move w p c s = .ok q)
+    (hm : m.Paged) (ho : (b, z) ∈ m.places) (hi : (b ≤ p.addr ∧ p.addr ≤ b + z) ∨ (b ≤ q.addr ∧ q.addr ≤ b + z)) :
+    m.ptrAdd p c s = .ok q := by
+  have ha := (move_addr h).2
+  rcases move_ok h with ⟨hb, -⟩ | h
+  · simp only [regionStep, Bool.and_eq_true] at hb
+    have := hm.off ho hb.1
+    dsimp only at this
+    omega
+  · exact h
+
+theorem objectOf_place {m : Mem} {p : Pointer} {i : AllocId} {a : Allocation} (h : m.objectOf p = .ok (i, a)) :
+    p.prov = .alloc i ∧ m.places[i]? = some (a.base, a.size) := by
+  unfold objectOf at h
+  split at h
+  · cases h
+  · rename_i id hp
+    cases ha : m.allocs[id]? with
+    | none => simp only [ha] at h; cases h
+    | some a' =>
+      simp only [ha] at h
+      repeat' split at h
+      all_goals cases h
+      exact ⟨hp, by simp [places, ha]⟩
+
+/-- Two pointers that `ptrRel` compares lie in one object, or one past its end (§6.5.8p5). -/
+theorem ptrRel_in {m : Mem} {p q : Pointer} {ab : Nat × Nat} (h : m.ptrRel p q = .ok ab) :
+    ∃ id b s, p.prov = .alloc id ∧ q.prov = .alloc id ∧ m.places[id]? = some (b, s) ∧
+      b ≤ p.addr ∧ p.addr ≤ b + s ∧ b ≤ q.addr ∧ q.addr ≤ b + s := by
+  unfold ptrRel at h
+  cases hp : m.objectOf p with
+  | error e => rw [hp] at h; cases h
+  | ok x =>
+  cases hq : m.objectOf q with
+  | error e => rw [hp, hq] at h; cases h
+  | ok y =>
+  obtain ⟨i, a⟩ := x
+  obtain ⟨j, a'⟩ := y
+  rw [hp, hq] at h
+  simp only [bind, Except.bind] at h
+  obtain ⟨h1, h2⟩ := objectOf_place hp
+  split at h
+  · cases h
+  rename_i hij
+  split at h
+  · cases h
+  rename_i hc
+  have hij : i = j := Classical.not_not.mp hij
+  subst hij
+  exact ⟨i, a.base, a.size, h1, (objectOf_place hq).1, h2, by omega⟩
 
 theorem Extends.paged {m m' : Mem} (h : Extends m m') (hb : m.Paged) : m'.Paged := by
   intro q hq
   obtain ⟨r, e⟩ := h.places
   rw [← e] at hq
   rcases List.mem_append.1 hq with hq | hq
-  · exact hb q hq
+  · rw [h.limit, h.floor]; exact hb q hq
   · have := h.fresh q (by rw [← e, List.drop_left]; exact hq)
     omega
 

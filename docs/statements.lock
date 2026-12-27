@@ -1160,7 +1160,7 @@ type:
 kind: theorem
 universes: []
 axioms: Classical.choice, Quot.sound, propext
-type-digest: 4c5e2cf212e222a48466e298e4c618bdb4186d11f642fbd4b0d2e350454e7439
+type-digest: a281bc5f625e0e2878f2a96eb5d5a9265d3c4dc250feada6f27579ca93df542a
 type:
     ∀ {dm : safecc.C.DataModel} {st : safecc.Front.Sem.FpStore} {o : safecc.Front.Sem.FOp} {m m' : safecc.C.Mem}
       {v : safecc.Front.Sem.FVal},
@@ -1175,7 +1175,7 @@ type:
                 Eq (List.instGetElem?NatLtLength.getElem? m.allocs i) Option.none → Eq a.live Bool.false)
             (Eq m'
               { allocs := m'.allocs, limit := m.limit, events := m.events, place := m.place, frames := m.frames,
-                floor := m.floor }))
+                floor := m.floor, devs := m.devs }))
 
 ## safecc.Front.Sem.fpRun_live
 kind: theorem
@@ -5396,7 +5396,7 @@ kind: def
 universes: []
 axioms: 
 type-digest: ef55de20fc8de0924cf04919cee642416ec01c42b41b6a499ea0b6a7a46ada5c
-body-digest: c0c1a752d55a55d05eb32898db321bcdc11dc00d90a28a77dd41fbcfa6adce57
+body-digest: baeec10f089c0d99524dac978f123683efe090c58b5160959ada4efee0e92354
 type:
     safecc.C.Mem → safecc.C.Mem → Prop
 body:
@@ -5405,7 +5405,7 @@ body:
         And
           (Eq m'
             { allocs := instHAppendOfAppend.hAppend m.allocs dead, limit := m.limit, events := m.events, place := m.place,
-              frames := m.frames, floor := m.floor })
+              frames := m.frames, floor := m.floor, devs := m.devs })
           (∀ (a : safecc.C.Allocation),
             List.instMembership.mem dead a →
               And (Eq a.live Bool.false)
@@ -5574,7 +5574,7 @@ kind: def
 universes: []
 axioms: 
 type-digest: d46ff62b57e8673e9a180826c095a730b47e3bc7f00a8991ecb3f5c882cc0ff8
-body-digest: d71f169f8862143ce50ef7d44695bd180024083caefcb258e813a980f6a862c7
+body-digest: 2f8699d96af658e7a0890d4e17407bf0ac14e06b6c4cc451a04da0ce35f8560e
 type:
     safecc.C.Mem → List safecc.C.Allocation → safecc.C.Mem
 body:
@@ -5587,7 +5587,7 @@ body:
                 { kind := safecc.C.AllocKind.object, base := a.base, size := a.size, live := Bool.false,
                   readOnly := a.readOnly, exposed := a.exposed, bytes := a.bytes })
               as),
-        limit := m.limit, events := m.events, place := m.place, frames := m.frames, floor := m.floor }
+        limit := m.limit, events := m.events, place := m.place, frames := m.frames, floor := m.floor, devs := m.devs }
 
 ## safecc.Front.Sem.fpRun
 kind: def
@@ -5642,7 +5642,7 @@ kind: def
 universes: []
 axioms: Classical.choice, Quot.sound, propext
 type-digest: 9c1be8e0492e2aa380b8115ec6f2b12268df04f6d11452955e9b842d3d609682
-body-digest: 3462b7687b6cb5d1ef78e2be5a92571f50c2c26ac996a780aecf49ec62a0a19d
+body-digest: 51d1596c405e864bed86c24ccd7d96aa663e708c7a8aa72da2aaf95dc3e49ccc
 type:
     safecc.C.Ctx safecc.C.Stmt →
       String →
@@ -5663,7 +5663,7 @@ body:
                       { fst := w,
                         snd :=
                           { allocs := instHAppendOfAppend.hAppend m.allocs as, limit := m.limit, events := m.events,
-                            place := m.place, frames := m.frames, floor := m.floor } }))
+                            place := m.place, frames := m.frames, floor := m.floor, devs := m.devs } }))
               (∀ (a : safecc.C.Allocation),
                 List.instMembership.mem as a →
                   And (Eq a.live Bool.false)
@@ -5759,7 +5759,7 @@ kind: def
 universes: []
 axioms: Classical.choice, Quot.sound, propext
 type-digest: dd0268821158a56b1e6716099b3480950a5de63770d4b11b6c992642709a787c
-body-digest: 5bf587dfa76542d75aaa750b5e9f2c0cdd0aee9b01b59a2cf229a2d54b638f68
+body-digest: b46cd9e51ff7ad0d41e68af30930ee975e611bba4ed4ec6dc0f8fb7cf532b125
 type:
     safecc.C.DataModel →
       safecc.Front.Sem.PEnv →
@@ -5784,7 +5784,8 @@ body:
         (fun (q : safecc.C.Quals) (t' : safecc.C.CType) => do
           let old ← safecc.Front.Sem.readPtr dm m p
           let new ←
-            m.ptrAdd old (ite (Eq aop safecc.C.DataModel.ArithOp.sub) (Int.instNegInt.neg y.toInt) y.toInt)
+            safecc.C.Mem.move (instHMul.hMul 8 dm.sizeofPointer) m old
+                (ite (Eq aop safecc.C.DataModel.ArithOp.sub) (Int.instNegInt.neg y.toInt) y.toInt)
                 (safecc.Front.Sem.szOf dm σ.tags t')
           let m' ← safecc.Front.Sem.pstore dm σ m (safecc.C.CType.pointer q t') p (safecc.Front.Sem.SV.ptr new)
           Except.instMonad.pure { fst := safecc.Front.Sem.SV.ptr (ite (Eq post Bool.true) old new), snd := m' })
@@ -6755,7 +6756,7 @@ kind: def
 universes: []
 axioms: Classical.choice, Quot.sound, propext
 type-digest: 6f90df2416f97d2abb7d8143f36b7595461a07fb812094d6c6466ae053d7c4ee
-body-digest: 39bb249068ea7ed285c7b55f2adac003d5ddfc2166751497db8158a202547983
+body-digest: 9cf89d9439ee1513f36adcf4f8351952f450909f025773122495d117580c0285
 body-aux: safecc.Front.Sem.LProg.Returns.match_1
 type:
     safecc.C.DataModel →
@@ -6781,11 +6782,11 @@ body:
                       (safecc.Front.Sem.LCall dm P call "main" f
                         (List.cons (safecc.Front.Sem.SV.int 0) (List.cons (safecc.Front.Sem.SV.ptr argv) List.nil))
                         { allocs := m.allocs, limit := m.limit, events := m.events, place := m.place,
-                          frames := instHAdd.hAdd m.frames P.startFrame, floor := m.floor }
+                          frames := instHAdd.hAdd m.frames P.startFrame, floor := m.floor, devs := m.devs }
                         (Option.some v) m1)
                       (Eq m'
                         { allocs := m1.allocs, limit := m1.limit, events := m1.events, place := m1.place,
-                          frames := instHSub.hSub m1.frames P.startFrame, floor := m1.floor })))
+                          frames := instHSub.hSub m1.frames P.startFrame, floor := m1.floor, devs := m1.devs })))
 
 ## safecc.Front.Sem.LProg.RunsFrom
 kind: def
@@ -6843,7 +6844,7 @@ kind: def
 universes: []
 axioms: Classical.choice, Quot.sound, propext
 type-digest: 2d4b57347786d10bb02404439ca0864d243ea1f3cd588344d9fb85fe64ce706b
-body-digest: caabaf91e7727310d143757f4c5ef0c1cfe53fc45c564a73b629627bb51c4215
+body-digest: c68758c368da39df0b367d85ade5674a6eb7dd14723a63d8a7ccf77941147080
 body-aux: safecc.Front.Sem.evalCall.match_1, safecc.Front.Sem.evalCall.match_3
 type:
     safecc.C.DataModel →
@@ -6869,7 +6870,7 @@ body:
             Except safecc.Front.Sem.Why (Prod (Option safecc.Front.Sem.SV) safecc.C.Mem))
           (safecc.Front.Sem.lalloc dm f.σ.tags
             { allocs := m.allocs, limit := m.limit, events := m.events, place := m.place,
-              frames := instHAdd.hAdd m.frames f.frame, floor := m.floor }
+              frames := instHAdd.hAdd m.frames f.frame, floor := m.floor, devs := m.devs }
             (List.map (fun (x : Prod String safecc.C.CType) => x.snd) f.params))
           (fun (_ : Unit) => Except.error (safecc.Front.Sem.Why.err safecc.Front.Sem.Err.room))
           fun (m1 : safecc.C.Mem) (ps : List safecc.C.Pointer) =>
@@ -6892,7 +6893,7 @@ body:
                       snd :=
                         safecc.Front.Sem.lkillM ps
                           { allocs := m3.allocs, limit := m3.limit, events := m3.events, place := m3.place,
-                            frames := instHSub.hSub m3.frames f.frame, floor := m3.floor } })
+                            frames := instHSub.hSub m3.frames f.frame, floor := m3.floor, devs := m3.devs } })
                   (Except.error (safecc.Front.Sem.Why.halt safecc.Front.Sem.Halt.stuck)))
               (fun (m3 : safecc.C.Mem) =>
                 ite (Eq f.ret safecc.C.CType.void)
@@ -6901,7 +6902,7 @@ body:
                       snd :=
                         safecc.Front.Sem.lkillM ps
                           { allocs := m3.allocs, limit := m3.limit, events := m3.events, place := m3.place,
-                            frames := instHSub.hSub m3.frames f.frame, floor := m3.floor } })
+                            frames := instHSub.hSub m3.frames f.frame, floor := m3.floor, devs := m3.devs } })
                   (Except.error (safecc.Front.Sem.Why.halt safecc.Front.Sem.Halt.stuck)))
               (fun (m3 : safecc.C.Mem) =>
                 ite (Eq g "main")
@@ -6911,14 +6912,14 @@ body:
                         snd :=
                           safecc.Front.Sem.lkillM ps
                             { allocs := m3.allocs, limit := m3.limit, events := m3.events, place := m3.place,
-                              frames := instHSub.hSub m3.frames f.frame, floor := m3.floor } })
+                              frames := instHSub.hSub m3.frames f.frame, floor := m3.floor, devs := m3.devs } })
                     (Except.error (safecc.Front.Sem.Why.halt safecc.Front.Sem.Halt.stuck)))
                   (Except.ok
                     { fst := Option.none,
                       snd :=
                         safecc.Front.Sem.lkillM ps
                           { allocs := m3.allocs, limit := m3.limit, events := m3.events, place := m3.place,
-                            frames := instHSub.hSub m3.frames f.frame, floor := m3.floor } }))
+                            frames := instHSub.hSub m3.frames f.frame, floor := m3.floor, devs := m3.devs } }))
               (fun (u : safecc.C.UB) => Except.error (safecc.Front.Sem.Why.err (safecc.Front.Sem.Err.ub u)))
               (fun (_ : Unit) => Except.error (safecc.Front.Sem.Why.err safecc.Front.Sem.Err.unseq))
               (fun (_ : Unit) => Except.error (safecc.Front.Sem.Why.err safecc.Front.Sem.Err.room))
@@ -6958,7 +6959,7 @@ kind: def
 universes: []
 axioms: Classical.choice, Quot.sound, propext
 type-digest: fcbdb42cec102db91fc2fb9c4670ceba9dcdc8195aa6c177d23d1e5d6bec53c5
-body-digest: 99c24c16cbc540c4ec05fc97669d3fd8b35427ab23ac099eee086e84241ee379
+body-digest: db8db9d4bfd36f2bcad9681a4504015f114278414fa549ec758035c0fa367d18
 body-aux: safecc.Front.Sem.evalMain.match_1, safecc.Front.Sem.evalMain.match_3
 type:
     safecc.C.DataModel →
@@ -6991,13 +6992,13 @@ body:
             (safecc.Front.Sem.evalCall dm P (safecc.Front.Sem.evalCalls dm P bad fuel d) fuel "main" f
               (List.cons (safecc.Front.Sem.SV.int 0) (List.cons (safecc.Front.Sem.SV.ptr argv) List.nil))
               { allocs := m.allocs, limit := m.limit, events := m.events, place := m.place,
-                frames := instHAdd.hAdd m.frames P.startFrame, floor := m.floor })
+                frames := instHAdd.hAdd m.frames P.startFrame, floor := m.floor, devs := m.devs })
             (fun (v : safecc.Front.Sem.SV) (m1 : safecc.C.Mem) =>
               Except.ok
                 { fst := v,
                   snd :=
                     { allocs := m1.allocs, limit := m1.limit, events := m1.events, place := m1.place,
-                      frames := instHSub.hSub m1.frames P.startFrame, floor := m1.floor } })
+                      frames := instHSub.hSub m1.frames P.startFrame, floor := m1.floor, devs := m1.devs } })
             (fun (snd : safecc.C.Mem) => Except.error (safecc.Front.Sem.Why.halt safecc.Front.Sem.Halt.stuck))
             fun (e : safecc.Front.Sem.Why) => Except.error e
 
@@ -7192,12 +7193,13 @@ kind: def
 universes: []
 axioms: 
 type-digest: 55f96826868448cd9e9141d4c4950c38978408690177f03474782b70f064f9a0
-body-digest: 204c465d9cd42d6276ff1de088ce3f2c1f47664c69232539458eebf6edca72ac
+body-digest: 7460da5a52934bd43abbfb1bb5d143dba5ed252602d201d253a0b700a0905f80
 type:
     Nat → safecc.C.Platform → safecc.C.Mem
 body:
     fun (xlen : Nat) (pf : safecc.C.Platform) =>
-      { allocs := List.nil, limit := pf.limit (instHPow.hPow 2 xlen), place := pf.place, floor := pf.floor }
+      { allocs := List.nil, limit := pf.limit (instHPow.hPow 2 xlen), place := pf.place, floor := pf.floor,
+        devs := pf.devices }
 
 ## safecc.Front.Sem.allocObjs
 kind: def

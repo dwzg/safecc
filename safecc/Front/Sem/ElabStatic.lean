@@ -1136,28 +1136,17 @@ theorem lstep_elem {r : Mem → Except Err (SV × Mem × BFoot)} {t : CType} {i 
   split at h
   · cases h
   simp only [SV.toInt_int, padd] at h
-  cases hpa : m1.ptrAdd v1.toPtr (i : Int) (szOf dm σ.tags t) with
+  cases hpa : m1.move (8 * dm.sizeofPointer) v1.toPtr (i : Int) (szOf dm σ.tags t) with
   | error u => simp [hpa, lift, Except.mapError, Functor.map, Except.map] at h
   | ok q =>
     simp only [hpa, lift, Except.mapError, Functor.map, Except.map, pure, Except.pure,
       Except.ok.injEq] at h
     subst h
     refine ⟨rfl, ?_⟩
-    unfold Mem.ptrAdd at hpa
-    simp only [bind, Except.bind] at hpa
-    split at hpa
-    · cases hpa
-    · rename_i v _
-      obtain ⟨_, a⟩ := v
-      dsimp only at hpa
-      split at hpa
-      · cases hpa
-      split at hpa
-      · cases hpa
-      simp only [pure, Except.pure, Except.ok.injEq] at hpa
-      subst hpa
-      simp only [SV.toPtr, Pointer.mk.injEq, true_and]
-      omega
+    obtain ⟨h1, h2⟩ := Mem.move_addr hpa
+    obtain ⟨qp, qa⟩ := q
+    simp only [SV.toPtr, Pointer.mk.injEq] at h1 h2 ⊢
+    exact ⟨h1, by omega⟩
 
 theorem lstep_mem {r : Mem → Except Err (SV × Mem × BFoot)} {o : Nat} {m : Mem}
     {x : SV × Mem × BFoot} (h : lstep dm σ r (.mem o) m = .ok x) :

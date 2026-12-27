@@ -172,6 +172,8 @@ structure Mem where
   /-- The start of the address range available to allocations: the lowest
   address of the platform's memory (`Platform.floor`). -/
   floor : Nat := 0
+  /-- The regions of the registers of devices, each by its start and its size (`Platform.devices`). -/
+  devs : List (Nat × Nat) := []
   deriving Inhabited
 
 instance : Repr Mem where
@@ -389,11 +391,156 @@ def ptrDiff (m : Mem) (p q : Pointer) (elemSize : Nat) : Except UB Int := do
     else return d / elemSize
 
 /-- Relational comparison of pointers (§6.5.8p5): only for pointers into
-the same object. Returns the address comparison. -/
+the same object, or one past its end. Returns the address comparison. -/
 def ptrRel (m : Mem) (p q : Pointer) : Except UB (Nat × Nat) := do
-  let (i, _) ← m.objectOf p
+  let (i, a) ← m.objectOf p
   let (j, _) ← m.objectOf q
-  if i ≠ j then .error .cmpDifferentObjects else return (p.addr, q.addr)
+  if i ≠ j then .error .cmpDifferentObjects
+  else if p.addr < a.base ∨ a.base + a.size < p.addr ∨ q.addr < a.base ∨ a.base + a.size < q.addr then
+    .error .cmpDifferentObjects
+  else return (p.addr, q.addr)
+
+/-! ### Pointers to the registers of devices
+
+A region of device registers is no object that a program defines, so that C leaves arithmetic and comparison of pointers into
+it undefined (§6.5.6p8, p9, §6.5.8p5), as it leaves the pointer itself to the implementation (§6.3.2.3p5). Here they have a
+meaning, one of those that the standard permits (§3.4.3p2): a region is like an array object. A pointer moves inside it or to
+one past its end, and two pointers into it have a difference and an order. TS 6010 leaves this undefined (draft N3005,
+B.2.3), and gives the offset of a member (§6.5.2.3), which it only adds. Whether something can be accessed at the address,
+the access decides (`Interp.inDevice`). The rule looks at addresses alone: no object lies in a region
+(`regions`). -/
+
+/-- Whether `a` and `b` are addresses in one of the regions `ds`, each given by its start and its size, or one past its end.
+The first page (4096 bytes) counts for none: a pointer there is taken for a null pointer with an offset. -/
+def oneRegion (ds : List (Nat × Nat)) (a : Nat) (b : Int) : Bool :=
+  4096 ≤ a && decide (4096 ≤ b) && ds.any fun d => d.1 ≤ a && a ≤ d.1 + d.2 && decide ((d.1 : Int) ≤ b ∧ b ≤ d.1 + d.2)
+
+/-- Whether an address `a` in a region moves by `d` bytes there: it arrives in the region, at an address of `w` bits, and
+`w` bits with a sign hold the distance both ways, as inside an object (`ptrdiff_t`). -/
+def regionStep (w : Nat) (ds : List (Nat × Nat)) (a : Nat) (d : Int) : Bool :=
+  oneRegion ds a (a + d) && decide ((a : Int) + d < (2 : Int) ^ w ∧ -(2 : Int) ^ (w - 1) < d ∧ d < (2 : Int) ^ (w - 1))
+
+/-- The regions of devices (`devs`) that keep a page of distance from the memory in which objects lie, or start at its end:
+no object lies in one (`Paged.off`). A compiled program has only such ones (`safecc.Compiler.compile`). -/
+def regions (m : Mem) : List (Nat × Nat) := m.devs.filter fun d => d.1 + d.2 + 4096 ≤ m.floor || m.limit ≤ d.1
+
+/-- `p + n` for a pointer to elements of `elemSize` bytes (§6.5.6p8), where addresses have `w` bits: inside a region of
+a device (`Mem.regions`), or inside an object (`ptrAdd`). -/
+def move (w : Nat) (m : Mem) (p : Pointer) (n : Int) (elemSize : Nat) : Except UB Pointer :=
+  if regionStep w m.regions p.addr (n * elemSize) then .ok { p with addr := ((p.addr : Int) + n * elemSize).toNat }
+  else m.ptrAdd p n elemSize
+
+/-- `p - q` in elements (§6.5.6p9), for pointers into one region, whose distance must be a whole number of elements, or
+into one object (`ptrDiff`). -/
+def dist (m : Mem) (p q : Pointer) (elemSize : Nat) : Except UB Int :=
+  let d : Int := (p.addr : Int) - q.addr
+  if oneRegion m.regions p.addr q.addr && decide (elemSize ≠ 0 ∧ d % elemSize = 0) then .ok (d / elemSize)
+  else m.ptrDiff p q elemSize
+
+/-- The addresses that a relational comparison compares (§6.5.8p5), for pointers into one region or into one object
+(`ptrRel`). -/
+def order (m : Mem) (p q : Pointer) : Except UB (Nat × Nat) :=
+  if oneRegion m.regions p.addr q.addr then .ok (p.addr, q.addr) else m.ptrRel p q
+
+theorem ptrAdd_sum {m : Mem} {p q : Pointer} {n : Int} {s : Nat} (h : m.ptrAdd p n s = .ok q) :
+    q = { p with addr := ((p.addr : Int) + n * s).toNat } ∧ 0 ≤ (p.addr : Int) + n * s := by
+  unfold ptrAdd at h
+  simp only [bind, Except.bind] at h
+  repeat' split at h
+  all_goals first | cases h | skip
+  exact ⟨rfl, by omega⟩
+
+theorem ptrDiff_quot {m : Mem} {p q : Pointer} {s : Nat} {d : Int} (h : m.ptrDiff p q s = .ok d) :
+    s ≠ 0 ∧ ((p.addr : Int) - q.addr) % s = 0 ∧ d = ((p.addr : Int) - q.addr) / s := by
+  unfold ptrDiff at h
+  simp only [bind, Except.bind] at h
+  repeat' split at h
+  all_goals first | cases h | skip
+  rename_i h1 h2 h3
+  exact ⟨h2, Classical.not_not.mp h3, rfl⟩
+
+theorem ptrRel_addrs {m : Mem} {p q : Pointer} {ab : Nat × Nat} (h : m.ptrRel p q = .ok ab) : ab = (p.addr, q.addr) := by
+  unfold ptrRel at h
+  simp only [bind, Except.bind] at h
+  repeat' split at h
+  all_goals first | cases h | skip
+  rfl
+
+theorem oneRegion_page {ds : List (Nat × Nat)} {a : Nat} {b : Int} (h : oneRegion ds a b = true) : 4096 ≤ a ∧ 4096 ≤ b := by
+  simp only [oneRegion, Bool.and_eq_true, decide_eq_true_eq] at h
+  exact h.1
+
+theorem regionStep_ok {w : Nat} {ds : List (Nat × Nat)} {a : Nat} {d : Int} (h : regionStep w ds a d = true) :
+    4096 ≤ a ∧ 4096 ≤ (a : Int) + d ∧ (a : Int) + d < (2 : Int) ^ w ∧ -(2 : Int) ^ (w - 1) < d ∧ d < (2 : Int) ^ (w - 1) := by
+  simp only [regionStep, Bool.and_eq_true, decide_eq_true_eq] at h
+  exact ⟨(oneRegion_page h.1).1, (oneRegion_page h.1).2, h.2⟩
+
+/-- A pointer into an object moves as `ptrAdd` says. -/
+theorem move_of {w : Nat} {m : Mem} {p q : Pointer} {n : Int} {s : Nat}
+    (h : m.ptrAdd p n s = .ok q) : m.move w p n s = .ok q := by
+  unfold move
+  split
+  · rw [(ptrAdd_sum h).1]
+  · exact h
+
+theorem move_ok {w : Nat} {m : Mem} {p q : Pointer} {n : Int} {s : Nat}
+    (h : m.move w p n s = .ok q) :
+    (regionStep w m.regions p.addr (n * s) = true ∧ q = { p with addr := ((p.addr : Int) + n * s).toNat }) ∨ m.ptrAdd p n s = .ok q := by
+  unfold move at h
+  split at h
+  · cases h; exact .inl ⟨‹_›, rfl⟩
+  · exact .inr h
+
+/-- Wherever a pointer moves, its address is the sum, and it keeps its provenance. -/
+theorem move_addr {w : Nat} {m : Mem} {p q : Pointer} {n : Int} {s : Nat}
+    (h : m.move w p n s = .ok q) : q.prov = p.prov ∧ (q.addr : Int) = p.addr + n * s := by
+  rcases move_ok h with ⟨hb, rfl⟩ | h
+  · exact ⟨rfl, Int.toNat_of_nonneg (by have := regionStep_ok hb; omega)⟩
+  · obtain ⟨rfl, h0⟩ := ptrAdd_sum h
+    exact ⟨rfl, Int.toNat_of_nonneg h0⟩
+
+/-- An error of `move` is one of `ptrAdd`. -/
+theorem move_error {w : Nat} {m : Mem} {p : Pointer} {n : Int} {s : Nat} {u : UB}
+    (h : m.move w p n s = .error u) : m.ptrAdd p n s = .error u := by
+  unfold move at h
+  split at h
+  · cases h
+  · exact h
+
+/-- The difference of pointers into one object is the one that `ptrDiff` gives. -/
+theorem dist_of {m : Mem} {p q : Pointer} {s : Nat} {d : Int} (h : m.ptrDiff p q s = .ok d) :
+    m.dist p q s = .ok d := by
+  unfold dist
+  dsimp only
+  split
+  · rw [(ptrDiff_quot h).2.2]
+  · exact h
+
+theorem dist_ok {m : Mem} {p q : Pointer} {s : Nat} {d : Int} (h : m.dist p q s = .ok d) :
+    s ≠ 0 ∧ ((p.addr : Int) - q.addr) % s = 0 ∧ d = ((p.addr : Int) - q.addr) / s := by
+  unfold dist at h
+  dsimp only at h
+  split at h
+  · rename_i hc
+    simp only [Bool.and_eq_true, decide_eq_true_eq] at hc
+    cases h
+    exact ⟨hc.2.1, hc.2.2, rfl⟩
+  · exact ptrDiff_quot h
+
+/-- Pointers into one object compare as `ptrRel` says. -/
+theorem order_of {m : Mem} {p q : Pointer} {ab : Nat × Nat} (h : m.ptrRel p q = .ok ab) :
+    m.order p q = .ok ab := by
+  unfold order
+  split
+  · rw [ptrRel_addrs h]
+  · exact h
+
+theorem order_ok {m : Mem} {p q : Pointer} {ab : Nat × Nat} (h : m.order p q = .ok ab) :
+    ab = (p.addr, q.addr) := by
+  unfold order at h
+  split at h
+  · cases h; rfl
+  · exact ptrRel_addrs h
 
 /-- Equality of pointers (§6.5.9p6) compares addresses (TS 6010). A pointer
 to a dead object has an indeterminate value, and using it is UB (§6.2.4p2). -/

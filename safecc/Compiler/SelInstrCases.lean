@@ -761,21 +761,15 @@ theorem sel_ptrAdd {d a b : Temp} {elem : CType} {s : Temp}
   obtain ⟨hq, hm⟩ := liftUB_ok hq1
   subst hm
   obtain ⟨rfl, rfl⟩ := pure_ok h5
-  obtain ⟨rfl, h0, hlt⟩ := ptrAdd_ok hb hq
+  rw [hdm.ptr] at hq
+  obtain rfl := move_ok hb hl hq
   have hsz : Select.sizeOf ctx.dm ctx.tenv elem = sz := by
     unfold Select.sizeOf; rw [hsa]; rfl
   unfold SelOk
   simp only [Select.selInstr, hsz, exec_alui, exec_alu, hx, set_same, set_ne _ _ hda, hwb, hra,
     aluVal_ne_add (show Sel.AluOp.mul ≠ .add by decide), hrb, aluVal_ptr_add, bits_int, Sel.AluOp.eval, Nat.mod_mod, isWord_int, isWord_ptr]
-  have hr : (p.addr : Int) + n * sz < (2 : Int) ^ X := by
-    have := Int.ofNat_le.mpr hl
-    have e : ((2 ^ X : Nat) : Int) = (2 : Int) ^ X := by simp
-    omega
-  rw [ptrAdd_addr h0 hr]
-  exact ⟨_, rfl, RM.set (RM.set_void hrm hsv _) (VM.ptr (by
-    have e : ((2 ^ X : Nat) : Int) = (2 : Int) ^ X := by simp
-    dsimp only
-    omega))⟩
+  rw [move_addr]
+  exact ⟨_, rfl, RM.set (RM.set_void hrm hsv _) (VM.ptr (move_lt _))⟩
 
 theorem sel_ptrDiff {d a b : Temp} {elem : CType} {s : Temp}
     (hdm : DMOK ctx.dm X) (hrm : RM ctx.dm X tmp regs)
@@ -812,7 +806,7 @@ theorem sel_ptrDiff {d a b : Temp} {elem : CType} {s : Temp}
     obtain ⟨z, m6, hz1, h6⟩ := bind_ok h5
     obtain ⟨hz, hm⟩ := liftUB_ok hz1
     subst hm
-    obtain ⟨hsz0, hdv, rfl⟩ := ptrDiff_ok hz
+    obtain ⟨hsz0, hdv, rfl⟩ := Mem.dist_ok hz
     split at h6
     · rename_i hzr
       obtain ⟨rfl, rfl⟩ := pure_ok h6
@@ -965,23 +959,18 @@ theorem sel_ptrAssignAdd {d a old b : Temp} {elem : CType} {post : Bool} {s : Te
   obtain ⟨u, m7, hst, h7⟩ := bind_ok h6
   obtain ⟨rfl, rfl⟩ := pure_ok h7
   cases u
-  obtain ⟨rfl, h0, hlt⟩ := ptrAdd_ok hb hq
+  rw [hdm.ptr] at hq
+  obtain rfl := move_ok hb hl hq
   have hsz : Select.sizeOf ctx.dm ctx.tenv elem = sz := by
     unfold Select.sizeOf; rw [hsa']; rfl
-  have hr : (po.addr : Int) + n * sz < (2 : Int) ^ X := by
-    have := Int.ofNat_le.mpr hl
-    have e : ((2 ^ X : Nat) : Int) = (2 : Int) ^ X := by simp
-    omega
-  have hqa : ((po.addr : Int) + n * sz).toNat < 2 ^ X := by
-    have e : ((2 ^ X : Nat) : Int) = (2 : Int) ^ X := by simp
-    omega
+  have hqa : (((po.addr : Int) + n * sz) % (2 : Int) ^ X).toNat < 2 ^ X := move_lt _
   have hst' := storeVal_vm hdm (show Select.fitsTy X ctx.dm (.pointer {} elem) = true from rfl)
     (VM.ptr hqa) hst
   unfold SelOk
   simp only [Select.selInstr, hsz, exec_alui, exec_alu, hx, set_same, set_ne _ _ hso, hwb, hro,
     aluVal_ne_add (show Sel.AluOp.mul ≠ .add by decide), hrb, aluVal_ptr_add, bits_int, Sel.AluOp.eval, Nat.mod_mod, set_set,
-    ptrAdd_addr h0 hr, isWord_int, isWord_ptr]
-  rw [← set_same regs s (Val.ptr { po with addr := ((po.addr : Int) + n * sz).toNat }),
+    move_addr, isWord_int, isWord_ptr]
+  rw [← set_same regs s (Val.ptr { po with addr := (((po.addr : Int) + n * sz) % (2 : Int) ^ X).toNat }),
     ← offset_zero (c := Kit.mapCtx g ctx) (p := p) (by rw [hx]; exact hpa)] at hst'
   rw [exec_store (by rw [set_ne _ _ hsa]; exact hra) hst', exec_mv]
   refine ⟨_, rfl, RM.set (RM.set_void hrm hsv _) ?_⟩

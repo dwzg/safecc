@@ -559,12 +559,29 @@ theorem startup_place {dm : DataModel} {cs : List CompositeDef} {gs : List Globa
       · cases hal)
     (fun hm hst => (Compiler.StackProof.storeBytes_place hst).trans hm) (fun _ hm => hm) h
 
+/-- Start-up gives the memory the platform's regions of devices. -/
+theorem startup_devs {dm : DataModel} {cs : List CompositeDef} {gs : List GlobalVar} {fs : List Ident} {pf : Platform}
+    {r : Startup} (h : startup dm 32 cs gs fs pf = .ok r) : r.mem.devs = pf.devices :=
+  Compiler.StackProof.startup_inv (fun m => m.devs = pf.devices) (fun _ => rfl)
+    (fun hm hal => by
+      unfold Mem.alloc at hal
+      dsimp only at hal
+      split at hal
+      · cases hal; exact hm
+      · cases hal)
+    (fun hm hst => by
+      unfold Mem.storeBytes at hst
+      simp only [bind, Except.bind] at hst
+      repeat' split at hst
+      all_goals first | (cases hst; done) | (cases hst; exact hm)) (fun _ hm => hm) h
+
 /-- The memory of start-up is related to itself, also if there is more
-below it. -/
+below it, where the same regions of devices are below both. -/
 theorem startup_mr {dm : DataModel} {cs : List CompositeDef} {gs : List GlobalVar} {fs : List Ident} {pf : Platform}
     {r : Startup} {top code : Nat} (hp : pf.place = .stack top code)
     (h1 : StartMem pf r.funIds (r.globals ++ r.funPtrs) r.mem) (h : startup dm 32 cs gs fs pf = .ok r) {F : Nat}
-    (hF : F ≤ pf.floor) : MR {} id r.mem (withFloor F r.mem) := by
+    (hF : F ≤ pf.floor) (hreg : ∀ d ∈ pf.devices, d.1 + d.2 + 4096 ≤ pf.floor ↔ d.1 + d.2 + 4096 ≤ F) :
+    MR {} id r.mem (withFloor F r.mem) := by
   have h2 := (Compiler.Erase.startup_si h).1
   have h3 := Compiler.StackProof.startup_ai ⟨_, hp⟩ h
   have hself : ∀ a ∈ r.mem.allocs, BsR id r.mem.allocs.length a.bytes a.bytes := fun a ha => by
@@ -585,6 +602,11 @@ theorem startup_mr {dm : DataModel} {cs : List CompositeDef} {gs : List GlobalVa
     dead := fun j b hj _ => .inl ⟨j, (List.getElem?_eq_some_iff.1 hj).1, rfl⟩
     loc := fun x hx => by cases hx
     limit := rfl, events := rfl, place := rfl, frames := rfl
+    regions := by
+      unfold Mem.regions withFloor
+      dsimp only
+      rw [startup_devs h, Compiler.StackProof.startup_floor h]
+      exact List.filter_congr fun d hd => by simp only [hreg d hd]
     floor := by rw [Compiler.StackProof.startup_floor h]; exact hF
     wf := h2.wf, sep := h2.sep, stack := ⟨top, h3.place⟩
     lim32 := by rw [h1.limit]; exact Compiler.SelStart.limit_le _ _
@@ -749,6 +771,7 @@ theorem start_rel_of {t : Target} (hdm : t.dataModel = .ilp32) (hx : t.xlen = 32
     {top code : Nat} (hp : pf.place = .stack top code) (hU : ∃ fl fr, pfU = { pf with floor := fl, frameRoom := fr })
     (hfl : pf.floor ≤ pfU.floor) (hroom : pfU.frameRoom ≤ pf.frameRoom)
     (hlim : pfU.limit (2 ^ 32) = pf.limit (2 ^ 32))
+    (hreg : ∀ d ∈ pf.devices, d.1 + d.2 + 4096 ≤ pfU.floor ↔ d.1 + d.2 + 4096 ≤ pf.floor)
     (hc : p.composites.all (fun d => d.members.all fun m => tyOk m.ty) = true)
     (hg : p.globals.all (fun g => tyOk g.ty && objOk .ilp32 (Compiler.Select.tenvOf .ilp32 p.composites) g.ty) = true)
     (hf : p.funs.all (okFn .ilp32 (Compiler.Select.tenvOf .ilp32 p.composites) p.main) = true)
@@ -817,7 +840,7 @@ theorem start_rel_of {t : Target} (hdm : t.dataModel = .ilp32) (hx : t.xlen = 32
     intro e
     rw [e] at h2; exact absurd h2 (Nat.not_lt_zero _)
   · exact {
-      mr := startup_mr hpU hsm hr hfl
+      mr := startup_mr hpU hsm hr hfl (by obtain ⟨_, _, rfl⟩ := hU; exact hreg)
       base := hb
       funs := fun id fd h => ⟨rfl, hsm.funs id (lookup_zip_mem h).1⟩
       live := fun id a n h _ => hsm.live a (List.mem_of_getElem? h)
@@ -835,7 +858,8 @@ related as the simulation asks (`CtxR`, `R`). -/
 theorem start_rel {t : Target} (hdm : t.dataModel = .ilp32) (hx : t.xlen = 32) {p : Program} {pfU pf : Platform}
     {top code : Nat} (hp : pf.place = .stack top code) (hU : ∃ fl fr, pfU = { pf with floor := fl, frameRoom := fr })
     (hfl : pf.floor ≤ pfU.floor) (hroom : pfU.frameRoom ≤ pf.frameRoom)
-    (hlim : pfU.limit (2 ^ 32) = pf.limit (2 ^ 32)) (hok : okProg .ilp32 p = true)
+    (hlim : pfU.limit (2 ^ 32) = pf.limit (2 ^ 32))
+    (hreg : ∀ d ∈ pf.devices, d.1 + d.2 + 4096 ≤ pfU.floor ↔ d.1 + d.2 + 4096 ≤ pf.floor) (hok : okProg .ilp32 p = true)
     (ht : ∀ d ∈ p.composites, d.tag ≠ tag) (hn : ((lowered .ilp32 chk p).funs.map (·.name)).Nodup)
     {ctxU : Ctx Stmt} {m : Mem} {q : Pointer} (h : startProgram t (lowered .ilp32 chk p) pfU = .ok (ctxU, m, q))
     (htoo : StartsToo (lowered .ilp32 chk p) pfU pf) :
@@ -859,7 +883,7 @@ theorem start_rel {t : Target} (hdm : t.dataModel = .ilp32) (hx : t.xlen = 32) {
   simp only [okProg, Bool.and_eq_true] at hok
   generalize lowered .ilp32 chk p = P at *
   generalize withDummies chk p = Q at *
-  exact start_rel_of hdm hx hp hU hfl hroom hlim hok.1.1 hok.1.2 hok.2 ht hn p1 p2 p3 p4 q1 q2 q3 q4 h htoo
+  exact start_rel_of hdm hx hp hU hfl hroom hlim hreg hok.1.1 hok.1.2 hok.2 ht hn p1 p2 p3 p4 q1 q2 q3 q4 h htoo
 
 /-- **The lowered program does what the program does**: when `main` of the
 program, with functions in front that it does not call, returns an

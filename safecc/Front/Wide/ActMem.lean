@@ -73,7 +73,7 @@ theorem ptrAssignAddVal_rel (hc : CtxR chk used gs ctx ctx') {t : CType} (ht : t
       | error e => rfl
       | ok z =>
         simp only [get, getThe, MonadStateOf.get, StateT.get, pure, Except.pure]
-        cases z.2.ptrAdd old y.1 z.1.1 <;> rfl
+        cases z.2.move (8 * c.dm.sizeofPointer) old y.1 z.1.1 <;> rfl
   rw [e] at h ⊢
   obtain ⟨r1, m2, h1, h⟩ := bind_ok h
   obtain ⟨rfl, ⟨new, rfl⟩, g1⟩ := ptrAddVal_rel hc ht hr ho hw hx hv h1

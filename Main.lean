@@ -209,14 +209,13 @@ def showEvent : C.Event → String
   | .vwrite a s v => s!"write {a} {s} {v}"
 
 /-- What to add to the report of the undefined behaviour `u`, in a program with devices:
-an address in a device is no pointer into an object, so that arithmetic on it is
-undefined (C17 6.5.6p8). -/
+a pointer moves in the region of a device or to its end (`C.Mem.move`), and one that points neither to an object nor to
+a device does not move (C17 6.5.6p8). -/
 def ubNote (pf : C.Platform) : C.UB → String
   | .arithNoObject =>
     if pf.devices.isEmpty then "" else
-      ": arithmetic on a pointer to a device, as for an element of an array there, or for \
-bit-fields behind the first unit of a run (a `: 0` before them starts a new one); \
-an address computed as an integer is fine: *(volatile unsigned *)(BASE + 4 * i)"
+      ": arithmetic on a pointer that was made from an integer has a meaning inside the region of a device (--device) \
+and one past its end; an address computed as an integer is fine anywhere: *(volatile unsigned *)(BASE + 4 * i)"
   | _ => ""
 
 /-- Run the program of the files in the interpreter of the C semantics

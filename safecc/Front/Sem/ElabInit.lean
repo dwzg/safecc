@@ -156,7 +156,7 @@ theorem LvAtQ.elem (hs : PSane dm) (hc : ctx.dm = dm) (hct : TExt σ.tags ctx.te
   intro r hr
   rw [List.foldl_append]
   obtain ⟨a, hsz, -⟩ := objTy_size hs σ.tags hpos elem hot
-  exact QL.deref (q := {}) (QR.ptrAdd (σ := σ) (by rw [hc]; exact sizeAlign_ext hct _ hsz) (QR.decay (h r hr))
+  exact QL.deref (q := {}) (QR.ptrAdd (σ := σ) hc (by rw [hc]; exact sizeAlign_ext hct _ hsz) (QR.decay (h r hr))
     (QR.const hc ⟨Int.le_trans (minValue_le_zero _) (Int.natCast_nonneg j), hj⟩))
 
 /-- A member of a structure or union (§6.5.2.3p3). -/
@@ -192,7 +192,7 @@ theorem LvAtE.elem (hs : PSane dm) (hc : ctx.dm = dm) (hct : TExt σ.tags ctx.te
   intro R hR
   rw [List.foldl_append]
   obtain ⟨a, hsz, -⟩ := objTy_size hs σ.tags hpos elem hot
-  refine (LEv.deref (q := {}) (REv.ptrAdd (σ := σ) (k := ptrdiffKind dm)
+  refine (LEv.deref (q := {}) (REv.ptrAdd (σ := σ) (k := ptrdiffKind dm) hc
     (by rw [hc]; exact sizeAlign_ext hct _ hsz) (REv.decay (h R hR))
     (REv.const hc ⟨Int.le_trans (minValue_le_zero _) (Int.natCast_nonneg j), hj⟩))).mono
     fun m _ v hv => ?_

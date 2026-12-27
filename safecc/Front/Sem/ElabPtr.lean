@@ -53,6 +53,8 @@ structure PSane (dm : DataModel) : Prop where
   i16 : dm.sizeofShort = 2
   /-- No integer type is wider than `long long`. -/
   wide : ∀ i, dm.width i ≤ 64
+  /-- `ptrdiff_t` has the width of a pointer. -/
+  diff : dm.width (pdKind dm) = 8 * dm.sizeofPointer
 
 /-- `ptrdiff_t` is no character type (§7.19p2). -/
 theorem pdKind_notChar (dm : DataModel) : (pdKind dm).isChar = false := by
@@ -66,14 +68,14 @@ macro_rules | `(tactic| nchar) => `(tactic| exact pdKind_notChar _)
 theorem psane_lp64 : PSane DataModel.lp64 :=
   ⟨sane_lp64, by decide, fun x h => by
     have e : pdKind DataModel.lp64 = .long := by decide
-    rwa [e] at h, by decide, by decide, rfl, rfl, rfl, fun i => by cases i <;> decide⟩
+    rwa [e] at h, by decide, by decide, rfl, rfl, rfl, fun i => by cases i <;> decide, by decide⟩
 
 theorem psane_ilp32 : PSane DataModel.ilp32 :=
   ⟨sane_ilp32, by decide, fun x h => by
     have e : pdKind DataModel.ilp32 = .int := by decide
     rw [e] at h
     simpa [DataModel.inRange, DataModel.minValue, DataModel.maxValue, DataModel.isSigned,
-      DataModel.width, DataModel.ilp32, DataModel.sizeOf] using h, by decide, by decide, rfl, rfl, rfl, fun i => by cases i <;> decide⟩
+      DataModel.width, DataModel.ilp32, DataModel.sizeOf] using h, by decide, by decide, rfl, rfl, rfl, fun i => by cases i <;> decide, by decide⟩
 
 /-- The functions of the core program are where its pointers to them say:
 each is an allocation of the memory, at the address of the pointer
@@ -291,6 +293,22 @@ theorem ptrAdd_bound {ctx : Ctx Stmt} {m : Mem} {p q : Pointer} {n : Int} {sz : 
   · have : n * sz ≤ n * 1 := Int.mul_le_mul_of_nonpos_left hn hs1
     rw [Int.mul_one] at this
     omega
+
+/-- `ptrAdd_bound` for a pointer that may point to no object (`Mem.move`). -/
+theorem move_bound (hs : PSane dm) {ctx : Ctx Stmt} {m : Mem} {p q : Pointer} {n : Int} {sz : Nat} (hm : Small dm ctx m)
+    (hsz : 0 < sz) (h : m.move (8 * dm.sizeofPointer) p n sz = .ok q) :
+    n ≤ dm.maxValue (pdKind dm) ∧ -n ≤ dm.maxValue (pdKind dm) := by
+  rcases Mem.move_ok h with ⟨hb, -⟩ | h
+  · obtain ⟨-, -, -, h1, h2⟩ := Mem.regionStep_ok hb
+    unfold DataModel.maxValue
+    simp only [hs.signed, ite_true, hs.diff]
+    have hs1 : (1 : Int) ≤ sz := by omega
+    rcases Int.le_total 0 n with hn | hn
+    · have := Int.mul_le_mul_of_nonneg_left hs1 hn
+      omega
+    · have := Int.mul_le_mul_of_nonpos_left hn hs1
+      omega
+  · exact ptrAdd_bound hm hsz h
 
 /-! ## The core expressions -/
 
@@ -1056,12 +1074,13 @@ theorem REv.comma {t1 t2 : CType} {e1 e2 : Expr} {r1 r2 : Mem → Except UB SV}
   rw [evalRv]
   ev_simp [hp1, hp2]
 
-theorem REv.ptrAdd {q : Quals} {t : CType} {k : IntKind} {a : Nat}
+theorem REv.ptrAdd (hc : ctx.dm = dm) {q : Quals} {t : CType} {k : IntKind} {a : Nat}
     (hsz : sizeAlign ctx.dm ctx.tenv t = some (szOf dm σ.tags t, a)) {e1 e2 : Expr}
     {r1 r2 : Mem → Except UB SV}
     (h1 : REv dm ctx env e1 (.pointer q t) r1) (h2 : REv dm ctx env e2 (.int k) r2) :
     REv dm ctx env (.ptrAdd t e1 e2) (.pointer q t)
       (fun m => (r1 m).bind fun v1 => (numR r2 m).bind fun v2 => padd dm σ m t v1.toPtr v2.toInt) := by
+  subst hc
   obtain ⟨N1, hN1⟩ := h1
   obtain ⟨N2, hN2⟩ := h2
   refine ⟨max N1 N2 + 1, fun f hf m hm v hv => ?_⟩
@@ -1073,7 +1092,7 @@ theorem REv.ptrAdd {q : Quals} {t : CType} {k : IntKind} {a : Nat}
   obtain ⟨p, rfl⟩ := hf1.ptr
   obtain ⟨x, rfl, -, -, hx2, -⟩ := hf2.num hw2
   unfold padd at hv
-  cases hq : m.ptrAdd p x (szOf dm σ.tags t) with
+  cases hq : m.move (8 * ctx.dm.sizeofPointer) p x (szOf ctx.dm σ.tags t) with
   | error u => simp [SV.toInt, SV.toPtr, hq, Functor.map, Except.map] at hv
   | ok p' =>
     simp only [SV.toInt, SV.toPtr, hq, Functor.map, Except.map, Except.ok.injEq] at hv
@@ -1114,7 +1133,7 @@ theorem REv.ptrCmp (hs : Sane dm) {op : DataModel.CmpOp} {q q' : Quals} {t t' : 
       refine ⟨inRange_bit hs _, ?_⟩
       ev_simp [hp1, hp2, toVal, SV.toInt, SV.toPtr, Interp.ptrCmpVal, Interp.asPtr, he, intVal, bit]
   all_goals
-    cases he : m.ptrRel p p2 with
+    cases he : m.order p p2 with
     | error u => simp [he, Functor.map, Except.map] at hv
     | ok ab =>
       simp only [he, Functor.map, Except.map, Except.ok.injEq] at hv
@@ -1125,7 +1144,7 @@ theorem REv.ptrCmp (hs : Sane dm) {op : DataModel.CmpOp} {q q' : Quals} {t t' : 
 /-- `pdiff` gives a value of `ptrdiff_t`. -/
 theorem pdiff_ok {m : Mem} {t : CType} {p q : Pointer} {v : SV} (h : pdiff dm σ m t p q = .ok v) :
     ∃ d, v = .int d ∧ dm.inRange (pdKind dm) ((p.addr : Int) - q.addr) ∧
-      dm.inRange (pdKind dm) (szOf dm σ.tags t) ∧ m.ptrDiff p q (szOf dm σ.tags t) = .ok d ∧
+      dm.inRange (pdKind dm) (szOf dm σ.tags t) ∧ m.dist p q (szOf dm σ.tags t) = .ok d ∧
       dm.inRange (pdKind dm) d := by
   unfold pdiff at h
   simp only [bind, Except.bind, throw, throwThe, MonadExceptOf.throw] at h
@@ -1133,7 +1152,7 @@ theorem pdiff_ok {m : Mem} {t : CType} {p q : Pointer} {v : SV} (h : pdiff dm σ
   · cases h
   rename_i hr
   simp only [Decidable.not_not] at hr
-  cases hd : m.ptrDiff p q (szOf dm σ.tags t) with
+  cases hd : m.dist p q (szOf dm σ.tags t) with
   | error u => simp [hd] at h
   | ok d =>
     simp only [hd] at h
@@ -1195,16 +1214,16 @@ theorem REv.ptrSub (hs : PSane dm) (hc : ctx.dm = dm) {q : Quals} {t : CType} {k
     REv dm ctx env (.ptrAdd t e1 (.unop .neg (pdKind dm) (Elab.toKind (pdKind dm) v2)))
       (.pointer q t)
       (fun m => (r1 m).bind fun v1 => (numR r2 m).bind fun w => padd dm σ m t v1.toPtr (-w.toInt)) := by
-  refine (REv.ptrAdd hsz h1 (REv.neg hs.sane hc (REv.toKind hs.sane hc ht h2 (pdKind_notChar dm)) (pdKind_notChar dm))).mono
+  refine (REv.ptrAdd hc hsz h1 (REv.neg hs.sane hc (REv.toKind hs.sane hc ht h2 (pdKind_notChar dm)) (pdKind_notChar dm))).mono
     fun m hm v hv => ?_
   obtain ⟨w1, hw1, hv'⟩ := bind_ok.1 hv
   obtain ⟨w2, hw2, hv'⟩ := bind_ok.1 hv'
   have hpa := hv'
   unfold padd at hpa
-  cases hq : m.ptrAdd w1.toPtr (-w2.toInt) (szOf dm σ.tags t) with
+  cases hq : m.move (8 * dm.sizeofPointer) w1.toPtr (-w2.toInt) (szOf dm σ.tags t) with
   | error u => simp [hq, Functor.map, Except.map] at hpa
   | ok p' =>
-    obtain ⟨b1, b2⟩ := ptrAdd_bound hm hpos hq
+    obtain ⟨b1, b2⟩ := move_bound hs hm hpos hq
     have hsg := hs.signed
     have hw := hs.sane.width (pdKind dm)
     have hpow : (1 : Int) ≤ 2 ^ (dm.width (pdKind dm) - 1) := Int.pow_pos (by decide)
@@ -3115,7 +3134,7 @@ theorem elab_ptr (hs : PSane dm) (hc : ctx.dm = dm) :
         cases he
         obtain ⟨sz, hsz, -⟩ := objTy_size hs σ.tags ha.pos t hot
         refine ⟨hk, rfl, rfl, rfl, rfl, rfl, hqv, ?_⟩
-        refine (LEv.deref (REv.ptrAdd (by rw [hc]; exact sizeAlign_ext ha.ctenv _ hsz) evA.numP evI)).mono fun m _ w hw => ?_
+        refine (LEv.deref (REv.ptrAdd hc (by rw [hc]; exact sizeAlign_ext ha.ctenv _ hsz) evA.numP evI)).mono fun m _ w hw => ?_
         simp only [ev, pval_def, pvalN_def] at hw
         simp only [hpa, Option.map_some, hva] at hw
         exact hw
@@ -3132,7 +3151,7 @@ theorem elab_ptr (hs : PSane dm) (hc : ctx.dm = dm) :
         cases he
         obtain ⟨sz, hsz, -⟩ := objTy_size hs σ.tags ha.pos t hot
         refine ⟨hk, rfl, rfl, rfl, rfl, rfl, hqv, ?_⟩
-        refine (LEv.deref (REv.ptrAdd (by rw [hc]; exact sizeAlign_ext ha.ctenv _ hsz) evI.numP evA)).mono fun m _ w hw => ?_
+        refine (LEv.deref (REv.ptrAdd hc (by rw [hc]; exact sizeAlign_ext ha.ctenv _ hsz) evI.numP evA)).mono fun m _ w hw => ?_
         simp only [ev, pval_def, pvalN_def] at hw
         simp only [hpa, hpi, Option.map_some, hva, hvi] at hw
         obtain ⟨x, hx, hw⟩ := mbind_ok.1 hw
@@ -3243,7 +3262,7 @@ theorem elab_ptr (hs : PSane dm) (hc : ctx.dm = dm) :
           simp only [Bool.false_eq_true, ite_false, Except.ok.injEq, Prod.mk.injEq] at he
           obtain ⟨rfl, rfl⟩ := he
           refine ⟨hk, rfl, rfl, rfl, tA,
-            (REv.ptrAdd (by rw [hc]; exact sizeAlign_ext ha.ctenv _ hsz) evA.numP evB).mono fun m _ w hw => ?_⟩
+            (REv.ptrAdd hc (by rw [hc]; exact sizeAlign_ext ha.ctenv _ hsz) evA.numP evB).mono fun m _ w hw => ?_⟩
           simp only [ev, pval_def, pvalN_def] at hw
           simp only [hpa, hpb, Option.map_some, Option.getD_some, hva, hvb, ite_true] at hw
           obtain ⟨x, hx, hw⟩ := mbind_ok.1 hw
@@ -3275,7 +3294,7 @@ theorem elab_ptr (hs : PSane dm) (hc : ctx.dm = dm) :
         simp only [Bool.false_eq_true, ite_false, Except.ok.injEq, Prod.mk.injEq] at he
         obtain ⟨rfl, rfl⟩ := he
         refine ⟨hk, rfl, rfl, rfl, tB,
-          (REv.ptrAdd (by rw [hc]; exact sizeAlign_ext ha.ctenv _ hsz) evB.numP evA).mono fun m _ w hw => ?_⟩
+          (REv.ptrAdd hc (by rw [hc]; exact sizeAlign_ext ha.ctenv _ hsz) evB.numP evA).mono fun m _ w hw => ?_⟩
         simp only [ev, pval_def, pvalN_def] at hw
         simp only [hpa, hpb, Option.map_some, Option.getD_some, hva, hvb] at hw
         obtain ⟨x, hx, hw⟩ := mbind_ok.1 hw

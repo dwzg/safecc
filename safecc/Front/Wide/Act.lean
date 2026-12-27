@@ -991,15 +991,50 @@ theorem ptrRel_rel {f : AllocId → AllocId} {m m' : Mem} (h : MR X f m m') {p p
     | error e => rw [ho, ho'] at hd; cases hd
     | ok y =>
       rw [ho, ho'] at hd
-      obtain ⟨g1, b, g2, -⟩ := objectOf_rel h h1 ho
+      obtain ⟨g1, b, g2, hab⟩ := objectOf_rel h h1 ho
       obtain ⟨g3, c, g4, -⟩ := objectOf_rel h h2 ho'
       rw [g2, g4]
       simp only at hd ⊢
       split at hd
       · cases hd
       rename_i hij
-      rw [ite_eq_right (fun hne => hij fun e => hne (by rw [e])), h1.addr, h2.addr]
+      rw [ite_eq_right (fun hne => hij fun e => hne (by rw [e])), h1.addr, h2.addr, hab.base, hab.size]
       exact hd
+
+/-- A pointer into a region of a device moves alike before and after the lowering, whatever its provenance (`Mem.move`). -/
+theorem move_rel {f : AllocId → AllocId} {m m' : Mem} (h : MR X f m m') {p q r : Pointer}
+    (hq : PtrR f m.allocs.length p q) {n : Int} {s : Nat} (ho : m.move 32 p n s = .ok r) :
+    ∃ r', m'.move 32 q n s = .ok r' ∧ PtrR f m.allocs.length r r' := by
+  unfold Mem.move at ho ⊢
+  rw [h.regions, hq.addr]
+  split at ho
+  · rename_i hc
+    rw [ite_eq_left hc]
+    cases ho
+    have := Mem.regionStep_ok hc
+    exact ⟨_, rfl, by show Int.toNat _ < _; omega, rfl, hq.prov⟩
+  · rename_i hc
+    rw [ite_eq_right hc]
+    exact ptrAdd_rel h hq ho
+
+theorem dist_rel {f : AllocId → AllocId} {m m' : Mem} (h : MR X f m m') {p p' q q' : Pointer}
+    (h1 : PtrR f m.allocs.length p p') (h2 : PtrR f m.allocs.length q q') {s : Nat}
+    {d : Int} (hd : m.dist p q s = .ok d) : m'.dist p' q' s = .ok d := by
+  unfold Mem.dist at hd ⊢
+  dsimp only at hd ⊢
+  rw [h.regions, h1.addr, h2.addr]
+  split at hd
+  · rename_i hc; rw [ite_eq_left hc]; exact hd
+  · rename_i hc; rw [ite_eq_right hc]; exact ptrDiff_rel h h1 h2 hd
+
+theorem order_rel {f : AllocId → AllocId} {m m' : Mem} (h : MR X f m m') {p p' q q' : Pointer}
+    (h1 : PtrR f m.allocs.length p p') (h2 : PtrR f m.allocs.length q q')
+    {r : Nat × Nat} (hd : m.order p q = .ok r) : m'.order p' q' = .ok r := by
+  unfold Mem.order at hd ⊢
+  rw [h.regions, h1.addr, h2.addr]
+  split at hd
+  · rename_i hc; rw [ite_eq_left hc]; exact hd
+  · rename_i hc; rw [ite_eq_right hc]; exact ptrRel_rel h h1 h2 hd
 
 /-- Pointers that compare do so by their addresses (§6.5.9p6). -/
 theorem ptrEq_ok {m : Mem} {p q : Pointer} {b : Bool} (h : m.ptrEq p q = .ok b) : b = (p.addr == q.addr) := by

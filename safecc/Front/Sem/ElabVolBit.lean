@@ -187,7 +187,7 @@ theorem QL.unit (hs : Sane dm) (hc : ctx.dm = dm) {uk : IntKind} {o : Nat} (ho :
     rwa [e] at hv
   · have h0' : (o == 0) = false := by simpa using h0
     simp only [h0', Bool.false_eq_true, ↓reduceIte]
-    have h2 := QR.ptrAdd (σ := σ) (a := 1) (by rw [hc, hu]; simp [szOf, hu]) h1 (QR.const hc ho)
+    have h2 := QR.ptrAdd (σ := σ) (a := 1) hc (by rw [hc, hu]; simp [szOf, hu]) h1 (QR.const hc ho)
     refine (QL.deref (QR.ptrCast (q := {}) (E := σ.tags) hc hE h2 (.pointer {} (.int .uchar)))).mono fun m hm v m' fp hv => ?_
     obtain ⟨u, h4, h5⟩ := qmap_ok hv
     unfold unitAddr at h5

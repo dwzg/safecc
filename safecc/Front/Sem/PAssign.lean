@@ -166,7 +166,7 @@ def pupdate (m : Mem) (q : Quals) (t : CType) (p : Pointer) (post : Bool)
     (y : Mem → Except UB Int) : Except UB (SV × Mem) := do
   let n ← y m
   let old ← readPtr dm m p
-  let new ← m.ptrAdd old n (szOf dm σ.tags t)
+  let new ← m.move (8 * dm.sizeofPointer) old n (szOf dm σ.tags t)
   let m' ← pstore dm σ m (.pointer q t) p (.ptr new)
   pure (.ptr (if post then old else new), m')
 

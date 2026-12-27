@@ -205,7 +205,7 @@ def startupFast (dm : DataModel) (xlen : Nat) (composites : List CompositeDef)
       "device regions must lie at or above address 4096 and on one side of the floor")
   -- allocations stay between the floor and the lowest device region above it
   let mut m := Mem.empty xlen pf.place
-  m := { m with limit := pf.limit m.limit, floor := pf.floor }
+  m := { m with limit := pf.limit m.limit, floor := pf.floor, devs := pf.devices }
   let mut globals : List (Ident × Pointer) := []
   let mut ids : List (Ident × AllocId) := []
   for g in globalVars do
@@ -592,7 +592,7 @@ def startupStack (dm : DataModel) (xlen : Nat) (composites : List CompositeDef)
       "device regions must lie at or above address 4096 and on one side of the floor")
   else
   let e := Mem.empty xlen (Placement.stack top pf.code)
-  let m : Mem := { e with limit := pf.limit e.limit, floor := pf.floor }
+  let m : Mem := { e with limit := pf.limit e.limit, floor := pf.floor, devs := pf.devices }
   let s ← globalVars.foldlM (fun s g => objStep dm tenv m g s)
     ((Allocs.empty : Allocs top pf.code), [], [])
   let s1 ← funNames.foldlM (fun s f => funStep m f s) (s.1, [], [])
@@ -650,7 +650,7 @@ theorem startup_stack (dm : DataModel) (xlen : Nat) (cs : List CompositeDef)
   simp only [hd, Bool.false_eq_true, ↓reduceIte]
   let m : Mem := { Mem.empty xlen (Placement.stack top pf.code) with
     limit := pf.limit (Mem.empty xlen (Placement.stack top pf.code)).limit
-    floor := pf.floor }
+    floor := pf.floor, devs := pf.devices }
   have hp : m.place = .stack top pf.code := rfl
   -- the objects
   refine Eq.trans (loop_foldlM

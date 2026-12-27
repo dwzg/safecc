@@ -199,7 +199,7 @@ theorem REv.byte (hs : PSane dm) (hc : ctx.dm = dm) {lv : Expr} {r : Mem → Exc
     split
     · exact Int.neg_nonpos_of_nonneg (Int.pow_nonneg (by decide))
     · exact Int.le_refl 0
-  have h1 := REv.cast hs.sane hc (REv.load_int (k := .uchar) hs.sane hc (LEv.deref (REv.ptrAdd (q := {}) (k := ptrdiffKind dm) hsz (REv.decay h)
+  have h1 := REv.cast hs.sane hc (REv.load_int (k := .uchar) hs.sane hc (LEv.deref (REv.ptrAdd (q := {}) (k := ptrdiffKind dm) hc hsz (REv.decay h)
     (REv.const hc ⟨Int.le_trans hmin (Int.natCast_nonneg j), hj⟩)))) (.int .uchar) (k := k)
   refine h1.mono fun m _ v hv => ?_
   obtain ⟨w, hw, hv⟩ := bind_ok.1 hv
@@ -212,6 +212,7 @@ theorem REv.byte (hs : PSane dm) (hc : ctx.dm = dm) {lv : Expr} {r : Mem → Exc
     have hsz1 : szOf dm σ0.tags (.int .uchar) = 1 := rfl
     obtain ⟨u, hu, hn, -⟩ := readSV_num hb
     have hj' : numR (fun _ => .ok (.int (j : Int))) m = .ok (.int j) := rfl
+    have hp := Mem.move_of (w := 8 * dm.sizeofPointer) hp
     simp only [hw, Except.bind, hj', padd, hsz1, hp, SV.toInt_int, SV.toPtr_ptr, Functor.map, Except.map, hu,
       SV.convTo_ofNum hk hn]
 

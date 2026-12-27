@@ -76,6 +76,13 @@ theorem LMemOk.at {m : Mem} (hm : LMemOk dm ptrs tab fns m) {y : String} {sz al 
     a.kind = .object ∧ a.readOnly = false ∧ (ptrs y).addr % max al 1 = 0 ∧
     (ptrs y).addr + sz < 2 ^ (8 * dm.sizeofPointer) := hm.2.2 y sz al h
 
+theorem padd_of {m : Mem} {t : CType} {p : Pointer} {n : Int} {v : SV}
+    (h : (SV.ptr <$> m.ptrAdd p n (szOf dm σ.tags t) : Except UB SV) = .ok v) : padd dm σ m t p n = .ok v := by
+  unfold padd
+  cases hq : m.ptrAdd p n (szOf dm σ.tags t) with
+  | error e => rw [hq] at h; cases h
+  | ok q => rw [hq] at h; rw [Mem.move_of hq]; exact h
+
 theorem lcadd_ok {m : Mem} (hm : LMemOk dm ptrs tab fns m) {t : CType} {v w : LCV} {n : Int}
     {sv : SV} (h : lcadd dm σ.tags tab t v n = some w) (hv : LCRel ptrs tab v sv) :
     ∃ sv', padd dm σ m t sv.toPtr n = .ok sv' ∧ LCRel ptrs tab w sv' := by
@@ -89,7 +96,8 @@ theorem lcadd_ok {m : Mem} (hm : LMemOk dm ptrs tab fns m) {t : CType} {v w : LC
       cases h
       obtain ⟨id, a, hp, ha, hb', hsz, hl, hk, -⟩ := hm.at hy
       refine ⟨_, ?_, sz, al, hy, by omega, rfl⟩
-      simp only [padd, Mem.ptrAdd, Mem.objectOf, SV.toPtr, hp, ha, hl, hk, bind, Except.bind,
+      refine padd_of ?_
+      simp only [Mem.ptrAdd, Mem.objectOf, SV.toPtr, hp, ha, hl, hk, bind, Except.bind,
         Functor.map, Except.map, pure, Except.pure]
       have e1 : ¬ ((ptrs y).addr + off < a.base ∨ a.base + a.size < (ptrs y).addr + off) := by omega
       have e2 : ¬ (((ptrs y).addr + off : Nat) + n * (szOf dm σ.tags t : Int) < (a.base : Int) ∨

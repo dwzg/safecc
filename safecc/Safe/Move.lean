@@ -419,6 +419,7 @@ theorem Near.ptrAddVal {m : Mem} {q q' : Pointer} (h : Near m q q') {U : CType} 
   have e : ((qa : Int) + c * s).toNat = qa' := by omega
   have hp : m.ptrAdd ⟨.alloc id, qa⟩ c s = .ok ⟨.alloc id, qa'⟩ := by
     simp only [Mem.ptrAdd, ho, bind, Except.bind, h0, h0', ↓reduceIte, e, pure, Except.pure]
+  have hp := Mem.move_of (w := 8 * ctx.dm.sizeofPointer) hp
   simp [Interp.ptrAddVal, asInt, sizeAlignOf, hU, hp, liftUB, bind, StateT.bind, Except.bind, get,
     getThe, MonadStateOf.get, StateT.get, pure, StateT.pure, Except.pure]
 
@@ -430,7 +431,12 @@ theorem Near.ptrCmpVal {m : Mem} {q q' : Pointer} (h : Near m q q') (op : DataMo
   have h1 := ptrEq_live h.live h.symm.live
   obtain ⟨id, a, h2, h3⟩ := h.objectOf
   have h4 : m.ptrRel q q' = .ok (q.addr, q'.addr) := by
+    obtain ⟨id', a', g1, g2, g3, g4, g5, g6, g7, g8, g9⟩ := h
+    have e : a' = a := by simp [Mem.objectOf, g4, g1, g2, g3] at h2; exact h2.2
+    subst e
     simp [Mem.ptrRel, h2, h3, bind, Except.bind, pure, Except.pure]
+    omega
+  have h4 := Mem.order_of h4
   cases op <;>
     simp [Interp.ptrCmpVal, asPtr, h1, h4, liftUB, bind, StateT.bind, Except.bind, get, getThe,
       MonadStateOf.get, StateT.get, pure, StateT.pure, Except.pure, intVal, DataModel.cmp,
@@ -3524,6 +3530,10 @@ theorem ptrAdd_benign {m : Mem} {q : Pointer} {x : Int} {s : Nat} {u : UB} (h : 
       · cases h
 
 omit [PtrInv] in
+theorem move_benign {w : Nat} {m : Mem} {q : Pointer} {x : Int} {s : Nat} {u : UB} (h : m.move w q x s = .error u) :
+    arith u = false := ptrAdd_benign (Mem.move_error h)
+
+omit [PtrInv] in
 theorem mvStill_addInt {dm : DataModel} {tenv : TypeEnv} {Γ : Scope} {te : CType} {e g : Expr} {V : MV}
     (h : mvStill dm tenv Γ (.ptrAdd te e g) = some V) : (stillInt dm Γ g).isSome = true ∧ V.U = te := by
   unfold mvStill at h
@@ -3552,7 +3562,7 @@ omit [PtrInv] in
 theorem ptrAddVal_int {U : CType} {q : Pointer} {k : IntKind} {x : Int} {m : Mem} :
     ptrAddVal ctx U q (.int k x) m = (match sizeAlign ctx.dm ctx.tenv U with
       | none => .error (.stuck (toString "type " ++ toString U ++ toString " has no size"))
-      | some (s, _) => match m.ptrAdd q x s with
+      | some (s, _) => match m.move (8 * ctx.dm.sizeofPointer) q x s with
         | .ok q' => .ok (.ptr q', m)
         | .error u => .error (.ub u)) := by
   cases hU : sizeAlign ctx.dm ctx.tenv U with
@@ -3560,19 +3570,36 @@ theorem ptrAddVal_int {U : CType} {q : Pointer} {k : IntKind} {x : Int} {m : Mem
     simp [ptrAddVal, asInt, sizeAlignOf, hU, stuck, bind, StateT.bind, Except.bind, throw, throwThe,
       MonadExceptOf.throw, StateT.lift, pure, StateT.pure, Except.pure]
   | some r =>
-    cases hp : m.ptrAdd q x r.1 <;>
+    cases hp : m.move (8 * ctx.dm.sizeofPointer) q x r.1 <;>
     simp [ptrAddVal, asInt, sizeAlignOf, hU, hp, liftUB, bind, StateT.bind, Except.bind, get, throw, throwThe,
       MonadExceptOf.throw, StateT.lift, getThe, MonadStateOf.get, StateT.get, pure, StateT.pure, Except.pure]
+
+/-- A pointer that the check knows points to an object, unless it is null (`PtOK`). -/
+theorem PtOK.alloc {dm : DataModel} {tenv : TypeEnv} {n : Nat} {m : Mem} {env : Env} {j : Nat} {U : CType} {c : Bool} {s : Nat}
+    {q : Pointer} {fs : List Fact} (h : PtOK dm tenv Θ n m env j U c s q fs) :
+    q = Pointer.null ∨ ∃ id, q.prov = .alloc id := by
+  rcases h.valid with h | ⟨id, _, _, _, _, h, _⟩ | ⟨_, _, id, _, _, _, _, _, h, _⟩
+  · exact .inl h
+  · exact .inr ⟨id, h⟩
+  · exact .inr ⟨id, h⟩
+
+omit [PtrInv] in
+/-- A null pointer does not move. -/
+theorem move_null {w : Nat} {m : Mem} {q : Pointer} {x : Int} {s : Nat} (h : m.move w Pointer.null x s = .ok q) : False := by
+  rcases Mem.move_ok h with ⟨h, -⟩ | h
+  · have := (Mem.regionStep_ok h).1; simp [Pointer.null] at this
+  · obtain ⟨_, h, -⟩ := ptrAdd_ok h; cases h
 
 /-- The value of the integer in `e + g`, where the check knows the sum and the value of
 `e`, and the sum. -/
 theorem still_sum (hpos : ∀ k, 0 < ctx.dm.sizeOf k) {env : Env} {m : Mem} {Γ : Scope}
     (hv : Vars ctx.dm ctx.tenv Θ N m Γ (env ++ ctx.globals)) {te : CType} {e g : Expr} {V : MV}
     (hV : mvStill ctx.dm ctx.tenv Γ (.ptrAdd te e g) = some V) (h : StillOK ctx Θ N m Γ env (.ptrAdd te e g) V)
-    {qp : Pointer} {F : Nat} (he : evalRv ctx env F e m = .ok (.ptr qp, m)) (fuel : Nat) :
+    {qp : Pointer} {F : Nat} (he : evalRv ctx env F e m = .ok (.ptr qp, m)) (hqp : qp = Pointer.null ∨ ∃ id, qp.prov = .alloc id) (fuel : Nat) :
     OkM (evalRv ctx env fuel g m) (fun v m' => m' = m ∧ ∃ kx x s al, v = .int kx x ∧
       sizeAlign ctx.dm ctx.tenv te = some (s, al) ∧ (∀ k c, g = .intConst k c → x = c) ∧
-      ∃ qv, m.ptrAdd qp x s = .ok qv ∧ MVOK ctx Θ N m Γ (env ++ ctx.globals) V qv) := by
+      ∃ qv, m.move (8 * ctx.dm.sizeofPointer) qp x s = .ok qv ∧ (∃ id, qp.prov = .alloc id) ∧
+        MVOK ctx Θ N m Γ (env ++ ctx.globals) V qv) := by
   obtain ⟨hst, rfl⟩ := mvStill_addInt hV
   obtain ⟨kg, hkg⟩ := Option.isSome_iff_exists.1 hst
   refine (OkM.and_ok (stillInt_ok hpos hv g hkg fuel) fun v m' he => he).mono ?_
@@ -3599,16 +3626,17 @@ theorem still_sum (hpos : ∀ k, 0 < ctx.dm.sizeOf k) {env : Env} {m : Mem} {Γ 
     obtain ⟨s, al⟩ := r
     rw [hU] at hr
     dsimp only at hr
-    cases hp : m'.ptrAdd qp x s with
+    cases hp : m'.move (8 * ctx.dm.sizeofPointer) qp x s with
     | error u =>
       rw [hp] at hr
       have h1 : arith u = true := hr
-      rw [ptrAdd_benign hp] at h1; cases h1
+      rw [move_benign hp] at h1; cases h1
     | ok q' =>
       rw [hp] at hr
       obtain ⟨-, qv, e, h1, -⟩ := hr
       cases e
-      exact ⟨rfl, kg, x, s, al, rfl, rfl, fun k c e => by subst e; cases evalRv_const_inv hg; rfl, q', hp, h1⟩
+      exact ⟨rfl, kg, x, s, al, rfl, rfl, fun k c e => by subst e; cases evalRv_const_inv hg; rfl, q', hp,
+        hqp.resolve_left fun e => by subst e; exact move_null hp, h1⟩
 
 /-- The facts of a pointer that stay where it is stored in the object at the position
 `k` (`Fact.keep`). -/
@@ -3691,8 +3719,8 @@ theorem mvMove_ok (hpos : ∀ k, 0 < ctx.dm.sizeOf k) (hptr : 0 < ctx.dm.sizeofP
       rintro _ _ ⟨e1, e2⟩
       rw [e1, e2]
       refine OkM.bind (still_sum hpos hg.vars hV (mvStill_ok hpos hptr Γ _ hV hg.vars hg.mvs)
-        (evalRv_ptrVar_eq hptr h1 hcell h7 q te) F) ?_
-      rintro _ _ ⟨e3, kx, x, s', al', rfl, hU', hxc, qv, hadd, hq⟩
+        (evalRv_ptrVar_eq hptr h1 hcell h7 q te) h8.alloc F) ?_
+      rintro _ _ ⟨e3, kx, x, s', al', rfl, hU', hxc, qv, hadd, ⟨ip, e1⟩, hq⟩
       rw [e3]
       rw [hU] at hU'; cases hU'
       have hld : loadPtr ctx te px m = .ok (qp, m) := by
@@ -3730,7 +3758,7 @@ theorem mvMove_ok (hpos : ∀ k, 0 < ctx.dm.sizeOf k) (hptr : 0 < ctx.dm.sizeofP
               rw [hU] at hU'; cases hU'
               obtain ⟨f0, hf0, hsh⟩ := List.mem_filterMap.1 hf'
               refine FactOK.shift hptr hg.vars hu hle h2 h4.prov (hhs f0 hf0) h7 hP2 (x := cc) ?_ ?_ hsh
-              · have := ptrAdd_at hadd
+              · have := Mem.move_addr hadd
                 rwa [hxc _ _ rfl] at this
               · exact (passes_ok hpass h8.facts).mono_ro fun e => hro.resolve_left fun e' => by rw [e] at e'; cases e'
             · exact hst0 hhs f' hf'
@@ -3753,7 +3781,7 @@ theorem mvMove_ok (hpos : ∀ k, 0 < ctx.dm.sizeOf k) (hptr : 0 < ctx.dm.sizeofP
       have hlen : k < (env ++ ctx.globals).length := by
         have := (List.getElem?_eq_some_iff.1 h2).1
         rwa [List.length_reverse] at this
-      obtain ⟨ip, e1, e2⟩ := ptrAdd_ok hadd
+      have e2 := (Mem.move_addr hadd).1.trans e1
       cases post with
       | false =>
         refine ⟨⟨s, hpt2.mono_j (Nat.le_of_lt hlen)⟩, fun _ e => ?_, fun y hy => ?_⟩
@@ -4277,6 +4305,7 @@ theorem mvDiff_ok (hpos : ∀ k, 0 < ctx.dm.sizeOf k) (hptr : 0 < ctx.dm.sizeofP
       have : s ≠ 0 := by omega
       simp [Mem.ptrDiff, g2, g3, bind, Except.bind, pure, Except.pure, this, hdm, hdv]
     refine OkM.act (OkA.of_eq (a := .int .long d) ?_ ⟨⟨_, rfl⟩, rfl⟩)
+    have hdiff := Mem.dist_of hdiff
     simp [ptrDiffVal, asPtr, sizeAlignOf, hU, hr1, hr2, hr3, hdiff, liftUB, bind, StateT.bind, Except.bind, get,
       getThe, MonadStateOf.get, StateT.get, pure, StateT.pure, Except.pure]
 

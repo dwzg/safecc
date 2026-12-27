@@ -185,7 +185,11 @@ behaviour in the preprocessor or declare a name that belongs to the implementati
 the elaborator accepts too, and which the compiler rejects by a check of its own.
 
 \paragraph{Looser: undefined behaviour given a meaning.} These make the
-theorems stronger, not weaker. Bounds are checked per allocation, not per
+theorems stronger, not weaker. A region of device registers is taken for an array: a pointer moves in it and to
+one past its end, and two pointers into it have a difference and an order, though the standard (§6.5.6p8, p9, §6.5.8p5) and
+TS~6010 define this for objects only. Vendors' headers need it for every array of registers. The rule looks at the address and not at
+the provenance, since the lowering of 64-bit integers on RV32 can give a pointer a provenance that it did not have; it is sound because
+no object lies in a region (\lean{Mem.Paged.off}). Bounds are checked per allocation, not per
 subobject (§6.5.6p8). An automatic \lean{const} object can be written
 through a cast (§6.7.3p6). A dangling pointer value can still be read
 and copied (§6.2.4p2). There is no effective-type rule (§6.5p7). A bit-field
@@ -245,9 +249,9 @@ theorem says nothing, although the program is valid C.
 \item Pointer subtraction is undefined when the distance does not fit
   \lean{ptrdiff_t}, an implementation limit written into the source
   semantics, as GCC and Clang have it.
-\item Arithmetic on a pointer that was made from an integer and points to no object is undefined (§6.5.6p8), also if its
-  result is the address of a register. So \lean{REG->p[3]} has no meaning for an array of registers, where
-  compilers and vendors' headers agree on one; \lean{*(volatile unsigned *)(BASE + 12)} has.
+\item Arithmetic on a pointer that was made from an integer and points neither to an object nor to a register is undefined
+  (§6.5.6p8), and so is a step that leaves the region of a device; the address computed as an integer has no such limit, as in
+  \lean{*(volatile unsigned *)(BASE + 12)}.
 \end{itemize}
 
 \paragraph{Restating the implementation.} In several places the surface

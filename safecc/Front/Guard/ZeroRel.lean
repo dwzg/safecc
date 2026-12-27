@@ -286,6 +286,33 @@ theorem MR.ptrRel (h : MR X m m') {p q : Pointer} {d : Nat × Nat} (hp : m.ptrRe
   rw [h5]; show (m'.objectOf q >>= _) = _
   rw [h6]; exact h4
 
+theorem MR.regions (h : MR X m m') : m'.regions = m.regions := by
+  have := congrArg Mem.regions h.eq
+  exact this
+
+theorem MR.move (h : MR X m m') {w : Nat} {p r : Pointer} {n : Int} {s : Nat} (hp : m.move w p n s = .ok r) :
+    m'.move w p n s = .ok r := by
+  unfold Mem.move at hp ⊢
+  rw [h.regions]
+  split
+  · rename_i hb; rw [ite_eq_left hb] at hp; exact hp
+  · rename_i hb; rw [ite_eq_right hb] at hp; exact h.ptrAdd hp
+
+theorem MR.dist (h : MR X m m') {p q : Pointer} {s : Nat} {d : Int} (hp : m.dist p q s = .ok d) : m'.dist p q s = .ok d := by
+  unfold Mem.dist at hp ⊢
+  dsimp only at hp ⊢
+  rw [h.regions]
+  split
+  · rename_i hb; rw [ite_eq_left hb] at hp; exact hp
+  · rename_i hb; rw [ite_eq_right hb] at hp; exact h.ptrDiff hp
+
+theorem MR.order (h : MR X m m') {p q : Pointer} {d : Nat × Nat} (hp : m.order p q = .ok d) : m'.order p q = .ok d := by
+  unfold Mem.order at hp ⊢
+  rw [h.regions]
+  split
+  · rename_i hb; rw [ite_eq_left hb] at hp; exact hp
+  · rename_i hb; rw [ite_eq_right hb] at hp; exact h.ptrRel hp
+
 theorem MR.ptrEq (h : MR X m m') (p q : Pointer) : m'.ptrEq p q = m.ptrEq p q := by
   have : ∀ r : Pointer, (match r.prov with
       | .empty => Except.ok ()
@@ -762,9 +789,9 @@ theorem ref_ptrCmpVal {op : DataModel.CmpOp} {p : Pointer} {v w : Value} (h : VR
   refine .bind (ref_asPtr h) fun a b h => ?_
   subst h
   refine .bind .get fun m m' hm => ?_
-  have hr : Ref X VR (do let (x, y) ← Interp.liftUB (m.ptrRel p a); return .int .int (DataModel.cmp op x y) : Act Value)
-      (do let (x, y) ← Interp.liftUB (m'.ptrRel p a); return .int .int (DataModel.cmp op x y)) :=
-    .bind (Q := Eq) (.liftUB fun d h => ⟨d, hm.ptrRel h, rfl⟩) fun a b h => by subst h; exact .pure (.refl _)
+  have hr : Ref X VR (do let (x, y) ← Interp.liftUB (m.order p a); return .int .int (DataModel.cmp op x y) : Act Value)
+      (do let (x, y) ← Interp.liftUB (m'.order p a); return .int .int (DataModel.cmp op x y)) :=
+    .bind (Q := Eq) (.liftUB fun d h => ⟨d, hm.order h, rfl⟩) fun a b h => by subst h; exact .pure (.refl _)
   cases op with
   | eq => dsimp only; rw [hm.ptrEq]; exact .bind .liftSame fun a b h => by subst h; exact .pure (.refl _)
   | ne => dsimp only; rw [hm.ptrEq]; exact .bind .liftSame fun a b h => by subst h; exact .pure (.refl _)
@@ -778,7 +805,7 @@ theorem ref_ptrAddVal {t : CType} {p : Pointer} {v w : Value} (h : VR v w) :
   refine .bind ref_sizeAlignOf fun r r' hr => ?_
   obtain ⟨rfl, -⟩ := hr
   refine .bind .get fun m m' hm => ?_
-  exact .bind (Q := Eq) (.liftUB fun d h => ⟨d, hm.ptrAdd h, rfl⟩) fun a b h => by subst h; exact .pure (.refl _)
+  exact .bind (Q := Eq) (.liftUB fun d h => ⟨d, hm.move h, rfl⟩) fun a b h => by subst h; exact .pure (.refl _)
 
 theorem ref_ptrDiffVal {t : CType} {p : Pointer} {v w : Value} (h : VR v w) :
     Ref X VR (ptrDiffVal ctx t p v) (ptrDiffVal (other ctx F) t p w) := by
@@ -791,7 +818,7 @@ theorem ref_ptrDiffVal {t : CType} {p : Pointer} {v w : Value} (h : VR v w) :
   split
   · exact .throwBind
   · refine .bind .get fun m m' hm => ?_
-    refine .bind (Q := Eq) (.liftUB fun d h => ⟨d, hm.ptrDiff h, rfl⟩) fun a b h => ?_
+    refine .bind (Q := Eq) (.liftUB fun d h => ⟨d, hm.dist h, rfl⟩) fun a b h => ?_
     subst h; split
     · exact .pure (.refl _)
     · exact .throw _
@@ -833,7 +860,7 @@ theorem ref_ptrAssignAddVal {t : CType} {post : Bool} {p old : Pointer} {v w : V
   refine .bind ref_sizeAlignOf fun r r' hr => ?_
   obtain ⟨rfl, -⟩ := hr
   refine .bind .get fun m m' hm => ?_
-  refine .bind (Q := Eq) (.liftUB fun d h => ⟨d, hm.ptrAdd h, rfl⟩) fun a b h => ?_
+  refine .bind (Q := Eq) (.liftUB fun d h => ⟨d, hm.move h, rfl⟩) fun a b h => ?_
   subst h
   exact .bind (ref_storeVal (.refl _)) fun _ _ _ => .pure (.refl _)
 

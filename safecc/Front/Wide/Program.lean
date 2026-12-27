@@ -130,7 +130,7 @@ theorem forTarget_run {t : Target} (ht : t ∈ Target.all) {p p' : Program} (h :
     rw [hd] at hok
     rw [e]
     obtain ⟨ctx0, ctx1, h3, h3', hgl, hq, -, -, -, -, -, h4, h5⟩ := start_rel hd hx hp ⟨pf.floor, pf.frameRoom, rfl⟩
-      (Nat.le_refl _) (Nat.le_refl _) rfl hok h1 h2 hs (startsToo_self _ _)
+      (Nat.le_refl _) (Nat.le_refl _) rfl (fun _ _ => Iff.rfl) hok h1 h2 hs (startsToo_self _ _)
     refine ⟨ctx0, h3, hgl, fun hr hl => ?_⟩
     obtain ⟨N, ⟨-, e, he, h5⟩ | ⟨m2, h5, h6⟩⟩ := runMain_low (L := True) h3 h3' hq h4 h5 inferInstance hr
     · exact absurd he (hl hc N e (h5 N (Nat.le_refl N)))
@@ -200,7 +200,10 @@ theorem low_room {chk : Bool} {t : Target} (hd : t.dataModel = .ilp32) (hx : t.x
     rw [e]
     obtain ⟨ctx0, ctx1, h3, h3', hgl, hq, hlk, -, -, -, ⟨r, E, rfl, rfl, rfl⟩, h4, h5⟩ :=
       start_rel hd hx hp ⟨_, _, rfl⟩ (pfU := aside n pf) (by show pf.floor ≤ max 4096 pf.floor + n.1; omega)
-        (Nat.sub_le _ _) hlim hok h1 h2 hs (fun r hr => startup_lower (by omega) (fun d hd => by
+        (Nat.sub_le _ _) hlim (fun d hd => by
+          have := hdev d hd
+          show _ ≤ max 4096 pf.floor + n.1 ↔ _
+          omega) hok h1 h2 hs (fun r hr => startup_lower (by omega) (fun d hd => by
           have := hdev d hd
           omega) hlim hr)
     exact ⟨_, _, h3, hgl, h3', hq, h4, h5, setAside hn hfr hp htl hlow rfl rfl hlk⟩

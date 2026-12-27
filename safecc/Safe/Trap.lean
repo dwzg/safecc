@@ -188,6 +188,25 @@ theorem plainE_ptrDiff (m : Mem) (p q : Pointer) (s : Nat) : PlainE (m.ptrDiff p
 theorem plainE_ptrRel (m : Mem) (p q : Pointer) : PlainE (m.ptrRel p q) := by
   unfold Mem.ptrRel; plain
 
+theorem plainE_move (w : Nat) (m : Mem) (p : Pointer) (n : Int) (s : Nat) : PlainE (m.move w p n s) := by
+  unfold Mem.move
+  split
+  · plain
+  · exact plainE_ptrAdd ..
+
+theorem plainE_dist (m : Mem) (p q : Pointer) (s : Nat) : PlainE (m.dist p q s) := by
+  unfold Mem.dist
+  dsimp only
+  split
+  · plain
+  · exact plainE_ptrDiff ..
+
+theorem plainE_order (m : Mem) (p q : Pointer) : PlainE (m.order p q) := by
+  unfold Mem.order
+  split
+  · plain
+  · exact plainE_ptrRel ..
+
 theorem plainE_ptrEq (m : Mem) (p q : Pointer) : PlainE (m.ptrEq p q) := by
   unfold Mem.ptrEq; plain
 
@@ -198,6 +217,9 @@ macro_rules | `(tactic| plain_step) => `(tactic| with_reducible exact plainE_dec
 macro_rules | `(tactic| plain_step) => `(tactic| with_reducible exact plainE_ptrAdd _ _ _ _)
 macro_rules | `(tactic| plain_step) => `(tactic| with_reducible exact plainE_ptrDiff _ _ _ _)
 macro_rules | `(tactic| plain_step) => `(tactic| with_reducible exact plainE_ptrRel _ _ _)
+macro_rules | `(tactic| plain_step) => `(tactic| with_reducible exact plainE_move _ _ _ _ _)
+macro_rules | `(tactic| plain_step) => `(tactic| with_reducible exact plainE_dist _ _ _ _)
+macro_rules | `(tactic| plain_step) => `(tactic| with_reducible exact plainE_order _ _ _)
 macro_rules | `(tactic| plain_step) => `(tactic| with_reducible exact plainE_ptrEq _ _ _)
 
 theorem plainE_decodeIntVal (dm : DataModel) (k : IntKind) (bs : List MemByte) :

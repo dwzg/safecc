@@ -283,6 +283,7 @@ structure Rep {B : Type} (ctx : Ctx B) (m0 : Mem) (fr : Nat) (env : Env) (σ : S
   events : m.events = m0.events
   place : m.place = m0.place
   floor : m.floor = m0.floor
+  devs : m.devs = m0.devs
   frames : m.frames = fr
   old : ∀ i, i < m0.allocs.length → m.allocs[i]? = m0.allocs[i]?
   le : m0.allocs.length ≤ m.allocs.length
@@ -297,6 +298,7 @@ theorem Rep.start {m : Mem} (hb : m.limit ≤ 4294967296) : Rep ctx m m.frames [
   events := rfl
   place := rfl
   floor := rfl
+  devs := rfl
   frames := rfl
   old _ _ := rfl
   le := Nat.le_refl _
@@ -333,8 +335,8 @@ theorem Rep.done {m m' : Mem} (h : Rep ctx m m.frames [] [] m') : Dead m m' := b
       · rw [List.getElem?_append_right (by omega), List.getElem?_drop]
         congr 1; omega
     rw [← ha]
-    obtain ⟨al, li, es, pl, fs, fl⟩ := m'
-    exact (Mem.mk.injEq ..).mpr ⟨rfl, h.limit, h.events, h.place, h.frames, h.floor⟩
+    obtain ⟨al, li, es, pl, fs, fl, dv⟩ := m'
+    exact (Mem.mk.injEq ..).mpr ⟨rfl, h.limit, h.events, h.place, h.frames, h.floor, h.devs⟩
   · obtain ⟨i, hi, e⟩ := List.mem_iff_getElem.1 ha
     have : m'.allocs[m.allocs.length + i]? = some a := by
       rw [← List.getElem?_drop, List.getElem?_eq_getElem hi, e]
@@ -424,7 +426,7 @@ theorem Rep.alloc {m0 m : Mem} {fr : Nat} {env : Env} {σ : Store} (h : Rep ctx 
         fun h => by rw [List.getElem?_append_left (List.getElem?_eq_some_iff.1 h).1]; exact h
       have hl := h.limit; have hbs := h.base
       refine { base := h.base, limit := h.limit, events := h.events, place := h.place
-               floor := h.floor, frames := h.frames
+               floor := h.floor, devs := h.devs, frames := h.frames
                old := fun i hi => ?_, le := ?_, cells := ⟨rfl, ?_, h.cells.mono fun p _ c hc => ?_⟩
                inj := ?_, new := fun jd b' hj hb' => ?_ }
       · show (m.allocs ++ [a])[i]? = _
@@ -486,7 +488,7 @@ theorem Rep.kill {m0 m : Mem} {fr : Nat} {env : Env} {σ : Store} {x y : Ident} 
   have hself : (m.kill id).allocs[id]? = some { a with live := false } := by
     simp [Mem.kill, h3]
   refine { base := h.base, limit := h.limit, events := h.events, place := h.place
-           floor := h.floor, frames := h.frames
+           floor := h.floor, devs := h.devs, frames := h.frames
            old := fun i hi => (hget i (by omega)).trans (h.old i hi)
            le := by simpa [Mem.kill] using h.le
            cells := hc.mono fun q hq d hd => ?_

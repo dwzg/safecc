@@ -2114,7 +2114,7 @@ placement of objects, its lowest address and the end of the addresses
 below its devices (`Platform.limit`), between which objects lie
 (§6.2.4p2 leaves where to the implementation). -/
 def emptyMem (xlen : Nat) (pf : Platform) : Mem :=
-  { allocs := [], limit := pf.limit (2 ^ xlen), place := pf.place, floor := pf.floor }
+  { allocs := [], limit := pf.limit (2 ^ xlen), place := pf.place, floor := pf.floor, devs := pf.devices }
 
 /-- The objects `objs` with static storage duration allocated in `m`, in
 order, each an allocation of its own of the size of its type, aligned for

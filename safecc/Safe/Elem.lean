@@ -122,6 +122,7 @@ theorem ptrAddVal_past {m : Mem} {T : CType} {b : Nat → Bool} {ro : Bool} {id 
     omega
   have hp : m.ptrAdd ⟨.alloc id, a.base + o⟩ (i : Int) s = .ok ⟨.alloc id, a.base + (o + i * s)⟩ := by
     simp only [Mem.ptrAdd, ho, bind, Except.bind, h0, h1, ↓reduceIte, e, pure, Except.pure]
+  have hp := Mem.move_of (w := 8 * ctx.dm.sizeofPointer) hp
   simp [ptrAddVal, asInt, sizeAlignOf, hsz, hp, liftUB, bind, StateT.bind, Except.bind, get,
     getThe, MonadStateOf.get, StateT.get, pure, StateT.pure, Except.pure]
 
@@ -1998,6 +1999,7 @@ theorem ptrAddVal_upto {Θ : Typing} {n : Nat} {m : Mem} {U : CType} {c : Bool} 
   have hp : m.ptrAdd ⟨.alloc id0, a.base + o0⟩ (i : Int) s =
       .ok ⟨.alloc id0, a.base + o0 + i * s⟩ := by
     simp only [Mem.ptrAdd, ho, bind, Except.bind, h0', h1', ↓reduceIte, e, pure, Except.pure]
+  have hp := Mem.move_of (w := 8 * ctx.dm.sizeofPointer) hp
   simp [ptrAddVal, asInt, sizeAlignOf, hsz, hp, liftUB, bind, StateT.bind, Except.bind, get,
     getThe, MonadStateOf.get, StateT.get, pure, StateT.pure, Except.pure]
 
@@ -2037,6 +2039,7 @@ theorem ptrAddVal_elem {Θ : Typing} {n : Nat} {m : Mem} {U : CType} {c : Bool} 
   have hp : m.ptrAdd ⟨.alloc id0, a.base + o0⟩ (i : Int) s =
       .ok ⟨.alloc id0, a.base + o0 + i * s⟩ := by
     simp only [Mem.ptrAdd, ho, bind, Except.bind, h0', h1', ↓reduceIte, e, pure, Except.pure]
+  have hp := Mem.move_of (w := 8 * ctx.dm.sizeofPointer) hp
   simp [ptrAddVal, asInt, sizeAlignOf, hsz, hp, liftUB, bind, StateT.bind, Except.bind, get,
     getThe, MonadStateOf.get, StateT.get, pure, StateT.pure, Except.pure]
 

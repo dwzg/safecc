@@ -1048,17 +1048,18 @@ theorem QR.cmp (hs : Sane dm) {op : DataModel.CmpOp} {k : IntKind} {e1 e2 : Expr
   refine ⟨x, by ev_simp [toVal, SV.toInt, Interp.asIntOf, Interp.asInt], inRange_cmp hs _ _ _, ?_⟩
   ev_simp [toVal, SV.toInt, Interp.cmpVal, Interp.asIntOf, Interp.asInt]
 
-theorem QR.ptrAdd {q : Quals} {t : CType} {k : IntKind} {a : Nat}
+theorem QR.ptrAdd (hc : ctx.dm = dm) {q : Quals} {t : CType} {k : IntKind} {a : Nat}
     (hsz : sizeAlign ctx.dm ctx.tenv t = some (szOf dm σ.tags t, a)) {e1 e2 : Expr}
     {r1 r2 : Mem → Except Err (SV × Mem × BFoot)}
     (h1 : QR dm ctx env e1 (.pointer q t) r1) (h2 : QR dm ctx env e2 (.int k) r2) :
     QR dm ctx env (.ptrAdd t e1 e2) (.pointer q t)
       (qbin r1 (qnum r2) fun m v1 v2 => padd dm σ m t v1.toPtr v2.toInt) := by
+  subst hc
   refine QR.step2N (fun f m => by rw [evalRv]) h1 h2 fun v1 u2 v2 w m1 m2 _ hf1 hf2 hu hv => ?_
   obtain ⟨p, rfl⟩ := hf1.ptr
   obtain ⟨x, rfl, -, -, hx, -⟩ := hf2.num hu
   unfold padd at hv
-  cases hq : m2.ptrAdd p x (szOf dm σ.tags t) with
+  cases hq : m2.move (8 * ctx.dm.sizeofPointer) p x (szOf ctx.dm σ.tags t) with
   | error u => simp [SV.toInt, SV.toPtr, hq, Functor.map, Except.map] at hv
   | ok p' =>
     simp only [SV.toInt, SV.toPtr, hq, Functor.map, Except.map, Except.ok.injEq] at hv
@@ -1088,7 +1089,7 @@ theorem QR.ptrCmp (hs : Sane dm) {op : DataModel.CmpOp} {q q' : Quals} {t t' : C
       refine ⟨inRange_bit hs _, ?_⟩
       ev_simp [toVal, SV.toInt, SV.toPtr, Interp.ptrCmpVal, Interp.asPtr, he, intVal, bit]
   all_goals
-    cases he : m2.ptrRel p p2 with
+    cases he : m2.order p p2 with
     | error u => simp [he, Functor.map, Except.map] at hv
     | ok ab =>
       simp only [he, Functor.map, Except.map, Except.ok.injEq] at hv
@@ -2931,7 +2932,7 @@ theorem QL.flexMember (hs : Sane dm) (hc : ctx.dm = dm) {t T : CType} {o : Nat}
   have hu : ∀ E, sizeAlign dm E (.int .uchar) = some (1, 1) := fun E => by simp [sizeAlign, DataModel.sizeOf]
   have h1 := QR.ptrCast (q := {}) (E := σ.tags) (t := .int .uchar) hc (by rw [hu, hu])
     (QR.addrOf (q := {}) (t := T) h) (.pointer {} T)
-  have h2 := QR.ptrAdd (σ := σ) (a := 1) (by rw [hc, hu]; simp [szOf, hu]) h1 (QR.const hc ho)
+  have h2 := QR.ptrAdd (σ := σ) (a := 1) hc (by rw [hc, hu]; simp [szOf, hu]) h1 (QR.const hc ho)
   have h3 := QR.ptrCast (q := {}) (E := σ.tags) hc hE h2 (.pointer {} (.int .uchar))
   refine (QL.deref h3).mono fun m hm v m' fp hv => ?_
   obtain ⟨u, h4, h5⟩ := qmap_ok hv
@@ -3576,17 +3577,17 @@ theorem QR.ptrSub (hs : PSane dm) (hc : ctx.dm = dm) {q : Quals} {t : CType} {k 
     QR dm ctx env (.ptrAdd t e1 (.unop .neg (pdKind dm) (Elab.toKind (pdKind dm) v2)))
       (.pointer q t)
       (qbin r1 (qnum r2) fun m v1 w => padd dm σ m t v1.toPtr (-w.toInt)) := by
-  refine (QR.ptrAdd hsz h1 (QR.neg hs.sane hc (QR.toKind hs.sane hc ht h2))).mono
+  refine (QR.ptrAdd hc hsz h1 (QR.neg hs.sane hc (QR.toKind hs.sane hc ht h2))).mono
     fun m hm v m' fp hv => ?_
   obtain ⟨w1, m1, f1, w2, f2, hw1, hw2, hv', hcl, rfl⟩ := qbin_ok hv
   have hpa := hv'
   unfold padd at hpa
-  cases hq : m'.ptrAdd w1.toPtr (-w2.toInt) (szOf dm σ.tags t) with
+  cases hq : m'.move (8 * dm.sizeofPointer) w1.toPtr (-w2.toInt) (szOf dm σ.tags t) with
   | error u => simp [hq, Functor.map, Except.map] at hpa
   | ok p' =>
     obtain ⟨u2, hu2, hn2⟩ := qnum_ok hw2
     have hm' : Small dm ctx m' := h2.small (h1.small hm hw1) hu2
-    obtain ⟨b1, b2⟩ := ptrAdd_bound hm' hpos hq
+    obtain ⟨b1, b2⟩ := move_bound hs hm' hpos hq
     have hsg := hs.signed
     have hw := hs.sane.width (pdKind dm)
     have hpow : (1 : Int) ≤ 2 ^ (dm.width (pdKind dm) - 1) := Int.pow_pos (by decide)
@@ -3839,12 +3840,12 @@ theorem QR.ptrAssignAdd (hc : ctx.dm = dm) {q : Quals} {t : CType} {k : IntKind}
     (h2 : QR dm ctx env ce2 (.int k) r2) :
     QR dm ctx env (.ptrAssignAdd t post ce1 ce2) (.pointer q t) (qstore dm σ (.pointer q t) true r1 (qnum r2) fun m2 p v => do
       let old ← readPtr dm m2 p
-      let new ← m2.ptrAdd old v.toInt (szOf dm σ.tags t)
+      let new ← m2.move (8 * dm.sizeofPointer) old v.toInt (szOf dm σ.tags t)
       let m' ← pstore dm σ m2 (.pointer q t) p (.ptr new)
       pure (.ptr (if post then old else new), m')) := by
   refine (QR.stepB (cmp := true) (g := fun m2 p u => u.num.bind fun v => do
       let old ← readPtr dm m2 p
-      let new ← m2.ptrAdd old v.toInt (szOf dm σ.tags t)
+      let new ← m2.move (8 * dm.sizeofPointer) old v.toInt (szOf dm σ.tags t)
       let m' ← pstore dm σ m2 (.pointer q t) p (.ptr new)
       pure (.ptr (if post then old else new), m')) (fun f m => by rw [evalRv]) h1 h2
     fun b u w m2 m3 hm2 hfv hr => ?_).mono fun m _ w m' fp hw => qstore_num hw
@@ -3877,7 +3878,7 @@ theorem QR.ptrAssignSub (hs : PSane dm) (hc : ctx.dm = dm) {q : Quals} {t : CTyp
     QR dm ctx env (.ptrAssignAdd t post ce1 (.unop .neg (pdKind dm) (Elab.toKind (pdKind dm) v2)))
       (.pointer q t) (qstore dm σ (.pointer q t) true r1 (qnum r2) fun m2 p v => do
         let old ← readPtr dm m2 p
-        let new ← m2.ptrAdd old (-v.toInt) (szOf dm σ.tags t)
+        let new ← m2.move (8 * dm.sizeofPointer) old (-v.toInt) (szOf dm σ.tags t)
         let m' ← pstore dm σ m2 (.pointer q t) p (.ptr new)
         pure (.ptr (if post then old else new), m')) := by
   refine (QR.ptrAssignAdd (q := q) (post := post) hc hsz h1
@@ -3888,7 +3889,7 @@ theorem QR.ptrAssignSub (hs : PSane dm) (hc : ctx.dm = dm) {q : Quals} {t : CTyp
   obtain ⟨new, hnew, hx⟩ := mbind_ok.1 hx
   obtain ⟨u, hu, -⟩ := qnum_ok hw
   have hm2 : Small dm ctx m2 := h2.small (h1.small hm hp) hu
-  obtain ⟨b1, b2⟩ := ptrAdd_bound hm2 hpos hnew
+  obtain ⟨b1, b2⟩ := move_bound hs hm2 hpos hnew
   have hsg := hs.signed
   have hwd := hs.sane.width (pdKind dm)
   have hr : dm.inRange (pdKind dm) w.toInt := by

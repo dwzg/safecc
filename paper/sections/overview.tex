@@ -262,9 +262,9 @@ UART->ier |= 1;
 while (!(UART->lsr & 0x20)) ;
 UART->thr = c;
 \end{Verbatim}
-with a structure of volatile members at a constant address, or through a pointer that is kept, passed or in a table. Not covered are
-arrays of registers and what else needs arithmetic on such a pointer, which the semantics leaves
-undefined, and 64-bit registers on RV32.
+with a structure of volatile members at a constant address, or through a pointer that is kept, passed or in a table. So are
+arrays of registers, by index or by a pointer that walks through them, since a region of a device is taken for an array
+(\cref{sec:looser}). Not covered are 64-bit registers on RV32.
 
 \paragraph{What it does not say.} The hypothesis on \lean{main} is about
 executions in which it returns. A program that diverges or has undefined

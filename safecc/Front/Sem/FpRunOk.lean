@@ -315,12 +315,13 @@ structure Ext (n0 : Nat) (m m' : Mem) : Prop where
   events : m'.events = m.events
   place : m'.place = m.place
   floor : m'.floor = m.floor
+  devs : m'.devs = m.devs
 
-theorem Ext.refl (n0 : Nat) (m : Mem) : Ext n0 m m := ⟨Nat.le_refl _, fun _ _ => rfl, rfl, rfl, rfl, rfl⟩
+theorem Ext.refl (n0 : Nat) (m : Mem) : Ext n0 m m := ⟨Nat.le_refl _, fun _ _ => rfl, rfl, rfl, rfl, rfl, rfl⟩
 
 theorem Ext.trans {m1 m2 m3 : Mem} (h : Ext n0 m1 m2) (h' : Ext n0 m2 m3) : Ext n0 m1 m3 :=
   ⟨Nat.le_trans h.len h'.len, fun i hi => (h'.old i hi).trans (h.old i hi), h'.limit.trans h.limit,
-    h'.events.trans h.events, h'.place.trans h.place, h'.floor.trans h.floor⟩
+    h'.events.trans h.events, h'.place.trans h.place, h'.floor.trans h.floor, h'.devs.trans h.devs⟩
 
 /-- What the step `x` gives, the action `y` of the core semantics gives. -/
 def AR (n0 : Nat) (x : F Mem α) (y : Act α) : Prop :=
@@ -490,7 +491,7 @@ theorem loadF_ok (t : CType) (p : Pointer) : AR n0 (loadF memOps ctx t p) (Inter
   cases t <;> exact hw
 
 theorem Ext.set {m : Mem} {id : Nat} {a : Allocation} (h : n0 ≤ id) : Ext n0 m { m with allocs := m.allocs.set id a } :=
-  ⟨by simp, fun i hi => by simp [List.getElem?_set, show id ≠ i by omega], rfl, rfl, rfl, rfl⟩
+  ⟨by simp, fun i hi => by simp [List.getElem?_set, show id ≠ i by omega], rfl, rfl, rfl, rfl, rfl⟩
 
 theorem store_ext {m m' : Mem} {p : Pointer} {bs : List MemByte} {a : Nat} (hp : isNew n0 p = true)
     (h : m.storeBytes p bs a = .ok m') : Ext n0 m m' := by
@@ -541,7 +542,7 @@ theorem alloc_ext {m m' : Mem} {k : AllocKind} {s a id : Nat} {ro : Bool} {bs : 
   dsimp only at h
   split at h
   · cases h
-    exact ⟨by simp, fun i hi => by simp [List.getElem?_append, show i < m.allocs.length by omega], rfl, rfl, rfl, rfl⟩
+    exact ⟨by simp, fun i hi => by simp [List.getElem?_append, show i < m.allocs.length by omega], rfl, rfl, rfl, rfl, rfl⟩
   · cases h
 
 theorem allocF_ok : ∀ (ds : List (Ident × CType)) (r : Env × List AllocId),
@@ -591,7 +592,7 @@ theorem killF_ok : ∀ (ids : List AllocId) (m m' : Mem), killF memOps n0 ids m 
     cases hk
     obtain ⟨h1, h2⟩ := killF_ok ids _ m' h
     refine ⟨h1, Ext.trans ?_ h2⟩
-    exact ⟨by simp [Mem.kill], fun i hi' => by simp [Mem.kill, List.getElem?_modify, Nat.ne_of_gt (Nat.lt_of_lt_of_le hi' hi)], rfl, rfl, rfl, rfl⟩
+    exact ⟨by simp [Mem.kill], fun i hi' => by simp [Mem.kill, List.getElem?_modify, Nat.ne_of_gt (Nat.lt_of_lt_of_le hi' hi)], rfl, rfl, rfl, rfl, rfl⟩
 
 theorem argsF_ok (env : Env) : ∀ l : List ((Ident × CType) × Value),
     AR n0 (argsF memOps ctx n0 env l) (forIn l PUnit.unit fun x _ => (match env.lookup x.1.1 with
@@ -655,7 +656,7 @@ theorem enterF_ok (fty : CType) (fv : Value) (args : List Value) :
   obtain ⟨a2, x2⟩ := argsF_ok r1.1 (f.params.zip args) _ _ _ (Nat.le_trans hn x1.len) e2
   cases h
   have x0 : Ext n0 m { m with frames := m.frames + ctx.platform.frame f.name } :=
-    ⟨Nat.le_refl _, fun _ _ => rfl, rfl, rfl, rfl, rfl⟩
+    ⟨Nat.le_refl _, fun _ _ => rfl, rfl, rfl, rfl, rfl, rfl⟩
   refine ⟨?_, x0.trans (x1.trans x2)⟩
   have hlf : Interp.lookupFun ctx p m = .ok (f, { m with frames := m.frames + ctx.platform.frame f.name }) := by
     unfold Interp.lookupFun
@@ -698,7 +699,7 @@ theorem leaveF_ok (f : FunDef) (ids : List AllocId) (out : Outcome) :
   obtain ⟨rfl, x1⟩ := killF_ok _ _ _ hk
   simp only [memOps] at x1 h
   have x0 : Ext n0 m { m with frames := m.frames - ctx.platform.frame f.name } :=
-    ⟨Nat.le_refl _, fun _ _ => rfl, rfl, rfl, rfl, rfl⟩
+    ⟨Nat.le_refl _, fun _ _ => rfl, rfl, rfl, rfl, rfl, rfl⟩
   have key : ∀ {y : Act Value}, y (ids.foldl Mem.kill { m with frames := m.frames - ctx.platform.frame f.name }) = .ok (v, m') →
       ((Interp.popFrame ctx f : Act Unit) >>= fun _ => Interp.killAll ids >>= fun _ => y) m = .ok (v, m') := fun h => h
   unfold Interp.leaveFun
@@ -789,7 +790,7 @@ theorem sounds : ∀ fuel, Sounds ctx n0 fuel
         obtain ⟨q, hq, he⟩ := Option.map_eq_some_iff.1 h
         cases he
         refine ⟨?_, Ext.refl _ _, trivial⟩
-        act_simp [act, Interp.ptrAddVal, (anyInt_ok hn m).2, hs, toOption_some hq]
+        act_simp [act, Interp.ptrAddVal, (anyInt_ok hn m).2, hs, Mem.move_of (toOption_some hq)]
       case nullPtr => exact SR.ret _ trivial
       case ptrCmp op _ _ =>
         cases op <;> try exact SR.fail
@@ -964,8 +965,8 @@ theorem run_ok {fuel : Nat} {ctx : Ctx Stmt} {o : FOp} {m m' : Mem} (h : run mem
       conv => lhs; rw [← List.take_append_drop m.allocs.length m'.allocs, this]
     have e : m' = { m with allocs := m.allocs ++ m'.allocs.drop m.allocs.length } := by
       rw [← hal]
-      show (⟨m'.allocs, m'.limit, m'.events, m'.place, m'.frames, m'.floor⟩ : Mem) = _
-      rw [hx.limit, hx.events, hx.place, hx.floor, h2]
+      show (⟨m'.allocs, m'.limit, m'.events, m'.place, m'.frames, m'.floor, m'.devs⟩ : Mem) = _
+      rw [hx.limit, hx.events, hx.place, hx.floor, hx.devs, h2]
     have hd : ∀ a ∈ m'.allocs.drop m.allocs.length, a.live = false ∧ a.kind = .object ∧
         (a.size : Int) ≤ ctx.dm.maxValue (Front.ptrKind ctx.dm) ∧ a.base + a.size ≤ m.limit ∧ a.bytes.length = a.size := by
       intro a ha

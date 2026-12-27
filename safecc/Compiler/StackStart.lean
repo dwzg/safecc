@@ -154,7 +154,7 @@ allocation, stores and making objects read-only keep (§5.1.2, §6.7.9p10). -/
 theorem startup_inv {dm : safecc.C.DataModel} {xlen : Nat} {cs : List safecc.C.CompositeDef}
     {gs : List safecc.C.GlobalVar} {fs : List Ident} {pf : Platform} {r : safecc.C.Startup}
     (P : Mem → Prop)
-    (h0 : ∀ l, P { Mem.empty xlen pf.place with limit := l, floor := pf.floor })
+    (h0 : ∀ l, P { Mem.empty xlen pf.place with limit := l, floor := pf.floor, devs := pf.devices })
     (ha : ∀ {m m' : Mem} {kind : safecc.C.AllocKind} {s a : Nat} {ro : Bool}
       {init : List MemByte} {id : AllocId}, P m → m.alloc kind s a ro init = some (m', id) → P m')
     (hs : ∀ {m m' : Mem} {p : Pointer} {bs : List MemByte} {al : Nat},

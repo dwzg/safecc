@@ -907,7 +907,7 @@ theorem LEv.elem (hc : ctx.dm = dm) {lv : Expr} {r : Mem → Except UB SV}
     split
     · exact Int.neg_nonpos_of_nonneg (Int.pow_nonneg (by decide))
     · exact Int.le_refl 0
-  have h1 := LEv.deref (REv.ptrAdd (q := {}) (k := ptrdiffKind dm) hsz (REv.decay h)
+  have h1 := LEv.deref (REv.ptrAdd (q := {}) (k := ptrdiffKind dm) hc hsz (REv.decay h)
     (REv.const hc ⟨Int.le_trans hmin (Int.natCast_nonneg j), hj⟩))
   refine h1.mono fun m _ v hv => ?_
   obtain ⟨w, hw, hv⟩ := bind_ok.1 hv
@@ -917,6 +917,7 @@ theorem LEv.elem (hc : ctx.dm = dm) {lv : Expr} {r : Mem → Except UB SV}
     simp only [hp, Except.map, Except.ok.injEq] at hv
     subst hv
     have hsz1 : szOf dm σ0.tags (.int .uchar) = 1 := rfl
+    have hp := Mem.move_of (w := 8 * dm.sizeofPointer) hp
     simp [hw, Except.bind, padd, hsz1, hp, SV.toInt, Functor.map, Except.map]
 
 /-- A store keeps the sizes of the allocations and the functions where
@@ -1595,6 +1596,7 @@ def shape (a : Allocation) : Allocation := { a with bytes := [] }
 at the accesses `rd` the bytes too. -/
 structure Reads (m M : Mem) (rd : List Span) : Prop where
   shape : M.allocs.map Sem.shape = m.allocs.map Sem.shape
+  regions : M.regions = m.regions
   load : ∀ s ∈ rd, ∀ (p : Pointer) (n al : Nat), p.prov = s.1.prov → s.1.addr ≤ p.addr →
     p.addr + n ≤ s.1.addr + s.2 → M.loadBytes p n al = m.loadBytes p n al
 
@@ -1606,20 +1608,20 @@ theorem shape_eq {a b : Allocation} (h : Sem.shape a = Sem.shape b) :
   obtain ⟨h1, h2, h3, h4, -, h5, -⟩ := h
   exact ⟨h2, h3, h4, h1, h5⟩
 
-theorem Reads.refl (m : Mem) (rd : List Span) : Reads m m rd := ⟨rfl, fun _ _ _ _ _ _ _ _ => rfl⟩
+theorem Reads.refl (m : Mem) (rd : List Span) : Reads m m rd := ⟨rfl, rfl, fun _ _ _ _ _ _ _ _ => rfl⟩
 
 theorem Reads.trans {m m1 m2 : Mem} {rd : List Span} (h1 : Reads m m1 rd) (h2 : Reads m1 m2 rd) :
     Reads m m2 rd :=
-  ⟨h2.shape.trans h1.shape,
+  ⟨h2.shape.trans h1.shape, h2.regions.trans h1.regions,
     fun s hs p n al a b c => (h2.load s hs p n al a b c).trans (h1.load s hs p n al a b c)⟩
 
 theorem Reads.mono {m M : Mem} {rd rd' : List Span} (h : Reads m M rd) (hs : ∀ s ∈ rd', s ∈ rd) :
-    Reads m M rd' := ⟨h.shape, fun s hs' => h.load s (hs s hs')⟩
+    Reads m M rd' := ⟨h.shape, h.regions, fun s hs' => h.load s (hs s hs')⟩
 
 /-- An access to a volatile object is recorded in the memory, which reads as
 before. -/
 theorem Reads.emit (m : Mem) (ev : Event) (rd : List Span) : Reads m (emitEv m ev) rd :=
-  ⟨rfl, fun _ _ _ _ _ _ _ _ => rfl⟩
+  ⟨rfl, rfl, fun _ _ _ _ _ _ _ _ => rfl⟩
 
 theorem Reads.get {m M : Mem} {rd : List Span} (h : Reads m M rd) (id : Nat) :
     (M.allocs[id]?).map Sem.shape = (m.allocs[id]?).map Sem.shape := by
@@ -1702,6 +1704,14 @@ theorem Reads.ptrDiff {m M : Mem} {rd : List Span} (h : Reads m M rd) (p q : Poi
   rcases h.objectOf p with ⟨u, h1, h2⟩ | ⟨i, a, b, h1, h2, -, -⟩
   · rw [h1, h2]; rfl
   · rcases h.objectOf q with ⟨u, h3, h4⟩ | ⟨j, a', b', h3, h4, -, -⟩ <;> rw [h1, h2, h3, h4] <;> rfl
+
+theorem Reads.move {m M : Mem} {rd : List Span} (h : Reads m M rd) (w : Nat) (p : Pointer) (n : Int) (s : Nat) :
+    M.move w p n s = m.move w p n s := by
+  unfold Mem.move; rw [h.ptrAdd, h.regions]
+
+theorem Reads.dist {m M : Mem} {rd : List Span} (h : Reads m M rd) (p q : Pointer) (s : Nat) :
+    M.dist p q s = m.dist p q s := by
+  unfold Mem.dist; rw [h.ptrDiff, h.regions]
 
 theorem Reads.fnAt {m M : Mem} {rd : List Span} (h : Reads m M rd) (g : String) : fnAt M g = fnAt m g := by
   have key : ∀ (as bs : List Allocation) (i : Nat), as.map Sem.shape = bs.map Sem.shape →
@@ -1799,7 +1809,7 @@ theorem Reads.bfRead {m M : Mem} {rd : List Span} {p : Pointer} {b : BitF} (h : 
 theorem Reads.write {m m' : Mem} {k : IntKind} {ps : Pointer} {z : Int} {rd : List Span}
     (h : writeInt dm m k ps z = .ok m') (hne : rd.any (fun s => s.1.prov == ps.prov) = false) :
     Reads m m' rd := by
-  refine ⟨?_, fun s hs p n al hp _ _ => load_store_prov h ?_⟩
+  refine ⟨?_, by obtain ⟨_, _, _, -, -, -, rfl⟩ := storeBytes_ok h; rfl, fun s hs p n al hp _ _ => load_store_prov h ?_⟩
   · obtain ⟨id, off, a, -, ha, -, rfl⟩ := storeBytes_ok h
     refine List.ext_getElem? fun i => ?_
     simp only [List.getElem?_map, List.getElem?_set]
@@ -1819,10 +1829,10 @@ theorem Reads.bfStore {q : Pointer} {bit w U : Nat} {rd : List Span}
       Reads m m' rd := by
   intro n m m' hn hw h
   have hd : ∀ (n : Nat) {m m' : Mem}, bfStoreBytes dm q bit w U m n = .ok m' →
-      m'.allocs.map Sem.shape = m.allocs.map Sem.shape := by
+      m'.allocs.map Sem.shape = m.allocs.map Sem.shape ∧ m'.regions = m.regions := by
     intro n
     induction n with
-    | zero => intro m m' h; cases h; rfl
+    | zero => intro m m' h; cases h; exact ⟨rfl, rfl⟩
     | succ n ih =>
       intro m m' h
       simp only [bfStoreBytes] at h
@@ -1833,8 +1843,9 @@ theorem Reads.bfStore {q : Pointer} {bit w U : Nat} {rd : List Span}
         obtain ⟨m2, h2, h⟩ := mbind_ok.1 h
         obtain ⟨-, -, h⟩ := mbind_ok.1 h
         cases h
-        exact (Reads.write (rd := []) h2 rfl).shape.trans (ih h1)
-  refine ⟨hd n h, fun s hs p k al hp h1 h2 => ?_⟩
+        have h3 := Reads.write (rd := []) h2 rfl
+        exact ⟨h3.shape.trans (ih h1).1, h3.regions.trans (ih h1).2⟩
+  refine ⟨(hd n h).1, (hd n h).2, fun s hs p k al hp h1 h2 => ?_⟩
   have ha : Apart p k ⟨q.prov, q.addr + bit / 8⟩ (bfCount bit w) := by
     have hh' := hh
     simp only [hits, List.any_cons, List.any_nil, Bool.or_false] at hh'

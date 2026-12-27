@@ -76,15 +76,15 @@ theorem erase_get (R : AllocId → Bool) (m : Mem) (i : AllocId) :
 /-- Two memories are equal if their fields and allocations are. -/
 theorem mem_ext {m m' : Mem} (ha : ∀ i : AllocId, m.allocs[i]? = m'.allocs[i]?)
     (hn : m.place = m'.place) (hl : m.limit = m'.limit) (he : m.events = m'.events)
-    (hf : m.frames = m'.frames) (hfl : m.floor = m'.floor) : m = m' := by
+    (hf : m.frames = m'.frames) (hfl : m.floor = m'.floor) (hd : m.devs = m'.devs) : m = m' := by
   cases m; cases m'
-  simp only at hn hl he ha hf hfl
-  subst hn hl he hf hfl
+  simp only at hn hl he ha hf hfl hd
+  subst hn hl he hf hfl hd
   rw [List.ext_getElem? ha]
 
 /-- Nothing to erase. -/
 theorem erase_none (m : Mem) : erase (fun _ => false) m = m := by
-  refine mem_ext ?_ (by rfl) (by rfl) (by rfl) (by rfl) (by rfl)
+  refine mem_ext ?_ (by rfl) (by rfl) (by rfl) (by rfl) (by rfl) (by rfl)
   intro i
   rw [erase_get]
   cases m.allocs[i]? <;> simp [eraseA]
@@ -132,6 +132,15 @@ theorem ptrRel_erase (R m) (p q : Pointer) :
   rw [objectOf_erase, objectOf_erase]
   cases m.objectOf p <;> cases m.objectOf q <;> simp [Except.map, bind, Except.bind]
 
+theorem move_erase (R m) (w : Nat) (p : Pointer) (n : Int) (s : Nat) : (erase R m).move w p n s = m.move w p n s := by
+  unfold Mem.move; rw [ptrAdd_erase]; rfl
+
+theorem dist_erase (R m) (p q : Pointer) (s : Nat) : (erase R m).dist p q s = m.dist p q s := by
+  unfold Mem.dist; rw [ptrDiff_erase]; rfl
+
+theorem order_erase (R m) (p q : Pointer) : (erase R m).order p q = m.order p q := by
+  unfold Mem.order; rw [ptrRel_erase]; rfl
+
 theorem ptrEq_erase (R m) (p q : Pointer) :
     (erase R m).ptrEq p q = m.ptrEq p q := by
   unfold Mem.ptrEq
@@ -178,7 +187,7 @@ theorem decodePtr_erase (R m) (bs : List MemByte) :
 
 theorem expose_erase (R m) (ids : List AllocId) :
     (erase R m).expose ids = erase R (m.expose ids) := by
-  refine mem_ext ?_ (by rfl) (by rfl) (by rfl) (by rfl) (by rfl)
+  refine mem_ext ?_ (by rfl) (by rfl) (by rfl) (by rfl) (by rfl) (by rfl)
   intro i
   simp only [Mem.expose, erase, List.getElem?_map, List.getElem?_mapIdx, List.getElem?_zipIdx]
   cases m.allocs[i]? with
@@ -194,7 +203,7 @@ theorem ptrToInt_erase (R m) (p : Pointer) :
   cases p.prov <;> simp [expose_erase]
 
 theorem kill_erase (R m) (id : AllocId) : (erase R m).kill id = erase R (m.kill id) := by
-  refine mem_ext ?_ (by rfl) (by rfl) (by rfl) (by rfl) (by rfl)
+  refine mem_ext ?_ (by rfl) (by rfl) (by rfl) (by rfl) (by rfl) (by rfl)
   intro i
   simp only [Mem.kill, erase, List.getElem?_mapIdx, List.getElem?_modify]
   by_cases h : id = i
@@ -213,7 +222,7 @@ theorem alloc_erase (R m) (kind : AllocKind) (size align : Nat) (ro : Bool) (ini
   simp only [erase_place, erase_slots, erase_fits, erase_length]
   split
   · simp only [Option.map_some, Option.some.injEq, Prod.mk.injEq, and_true]
-    refine mem_ext ?_ (by rfl) (by rfl) (by rfl) (by rfl) (by rfl)
+    refine mem_ext ?_ (by rfl) (by rfl) (by rfl) (by rfl) (by rfl) (by rfl)
     intro i
     simp only [erase, List.getElem?_mapIdx, List.getElem?_append, List.length_mapIdx]
     split
@@ -285,7 +294,7 @@ theorem storeBytes_erase {R m} {p : Pointer} (hp : Outside R p) (bs : List MemBy
       split
       · rfl
       · simp only [Except.map, Except.ok.injEq]
-        refine mem_ext ?_ (by rfl) (by rfl) (by rfl) (by rfl) (by rfl)
+        refine mem_ext ?_ (by rfl) (by rfl) (by rfl) (by rfl) (by rfl) (by rfl)
         intro i
         simp only [erase, List.getElem?_set, List.getElem?_mapIdx, List.length_mapIdx]
         by_cases hi : id = i

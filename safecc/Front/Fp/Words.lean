@@ -283,7 +283,7 @@ theorem store_half (hd : DmOk ctx.dm) (hm : Rep ctx m0 fr ρ H m) {i : Nat}
     simp [q5]
   have hm' : m' = Mem.mk (m.allocs.set id
       ({ a with bytes := Mem.writeAt a.bytes (8 * h) (Mem.encodeInt 8 x) } : Allocation))
-      m.limit m.events m.place m.frames m.floor := by
+      m.limit m.events m.place m.frames m.floor m.devs := by
     unfold Mem.storeBytes at g1
     simp only [bind, Except.bind, hck, ha, q8, Bool.false_eq_true, ite_false, Except.ok.injEq] at g1
     rw [← g1]

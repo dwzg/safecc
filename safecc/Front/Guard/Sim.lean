@@ -259,24 +259,30 @@ theorem sizeAlignOf_ok {t : CType} {m m1 : Mem} {r : Nat × Nat} (h : sizeAlignO
 
 variable (ctx) in
 /-- Nothing can be read or written at `p`: it has no object, or it lies `j`
-bytes at most after address 0 or after the end of its object, or anywhere after the end. -/
+bytes at most after address 0 or after the end of its object, or anywhere after the end, or at most so many bytes after
+an address a page before its object, as in a region of a device (`Mem.Paged.off`). -/
 def Dead (m : Mem) (j : Nat) (p : Pointer) : Prop :=
   p.prov = .empty ∨ (p.addr ≤ j ∧ p.addr < 4096) ∨
     (∃ id b s i q, p.prov = .alloc id ∧ m.places[id]? = some (b, s) ∧ i ≤ j ∧ i < 4096 ∧
       2 * s < 2 ^ (8 * ctx.dm.sizeofPointer) ∧ p.addr + q * 2 ^ (8 * ctx.dm.sizeofPointer) = b + s + i) ∨
-    ∃ id b s, p.prov = .alloc id ∧ m.places[id]? = some (b, s) ∧ b + s ≤ p.addr ∧
+    (∃ id b s, p.prov = .alloc id ∧ m.places[id]? = some (b, s) ∧ b + s ≤ p.addr ∧
+      p.addr < 2 ^ (8 * ctx.dm.sizeofPointer)) ∨
+    ∃ id b s i, p.prov = .alloc id ∧ m.places[id]? = some (b, s) ∧ i ≤ j ∧ i < 4096 ∧ p.addr + 4096 ≤ b + i ∧
       p.addr < 2 ^ (8 * ctx.dm.sizeofPointer)
 
 theorem Dead.mono {m m' : Mem} {j : Nat} {p : Pointer} (h : Dead ctx m j p) (he : Mem.Extends m m') :
     Dead ctx m' j p := by
-  rcases h with h | h | ⟨id, b, s, i, q, h1, h2, h3⟩ | ⟨id, b, s, h1, h2, h3⟩
+  rcases h with h | h | ⟨id, b, s, i, q, h1, h2, h3⟩ | ⟨id, b, s, h1, h2, h3⟩ | ⟨id, b, s, i, h1, h2, h3⟩
   · exact .inl h
   · exact .inr (.inl h)
   · obtain ⟨r, e⟩ := he.places
     refine .inr (.inr (.inl ⟨id, b, s, i, q, h1, ?_, h3⟩))
     rw [← e, List.getElem?_append_left (List.getElem?_eq_some_iff.1 h2).1]; exact h2
   · obtain ⟨r, e⟩ := he.places
-    refine .inr (.inr (.inr ⟨id, b, s, h1, ?_, h3⟩))
+    refine .inr (.inr (.inr (.inl ⟨id, b, s, h1, ?_, h3⟩)))
+    rw [← e, List.getElem?_append_left (List.getElem?_eq_some_iff.1 h2).1]; exact h2
+  · obtain ⟨r, e⟩ := he.places
+    refine .inr (.inr (.inr (.inr ⟨id, b, s, i, h1, ?_, h3⟩)))
     rw [← e, List.getElem?_append_left (List.getElem?_eq_some_iff.1 h2).1]; exact h2
 
 theorem Dead.check (hM : 8192 ≤ 2 ^ (8 * ctx.dm.sizeofPointer)) {m : Mem} {j : Nat} {p : Pointer} (h : Dead ctx m j p)
@@ -291,9 +297,10 @@ theorem Dead.check (hM : 8192 ≤ 2 ^ (8 * ctx.dm.sizeofPointer)) {m : Mem} {j :
     | none => simp only [ha] at hc; cases hc
     | some a =>
       have h2 : m.places[id]? = some (a.base, a.size) := by simp [Mem.places, ha]
-      have hb : 4096 ≤ a.base := hp (a.base, a.size) (List.mem_of_getElem? h2)
+      have hb : 4096 ≤ a.base := (hp (a.base, a.size) (List.mem_of_getElem? h2)).1
       have h10 : p.addr < a.base ∨ a.base + a.size < p.addr + n := by
-        rcases h with h | h | ⟨id', b, s, i, q, h1, h3, h4, h5, h6, h7⟩ | ⟨id', b, s, h1, h3, h4, -⟩
+        rcases h with h | h | ⟨id', b, s, i, q, h1, h3, h4, h5, h6, h7⟩ | ⟨id', b, s, h1, h3, h4, -⟩ |
+          ⟨id', b, s, i, h1, h3, h4, h5, h6, -⟩
         · rw [hv] at h; cases h
         · exact .inl (by omega)
         · rw [hv] at h1; cases h1
@@ -307,6 +314,9 @@ theorem Dead.check (hM : 8192 ≤ 2 ^ (8 * ctx.dm.sizeofPointer)) {m : Mem} {j :
         · rw [hv] at h1; cases h1
           rw [h2] at h3; cases h3
           exact .inr (by omega)
+        · rw [hv] at h1; cases h1
+          rw [h2] at h3; cases h3
+          exact .inl (by omega)
       simp only [ha] at hc
       split at hc
       · cases hc
@@ -376,15 +386,27 @@ theorem Dead.store (hM : 8192 ≤ 2 ^ (8 * ctx.dm.sizeofPointer))
 theorem Dead.member (hM : 8192 ≤ 2 ^ (8 * ctx.dm.sizeofPointer)) {m : Mem} {j o : Nat} {p : Pointer} (h : Dead ctx m j p)
     (hj : j + o < 4096) :
     Dead ctx m (j + o) { p with addr := (p.addr + o) % 2 ^ (8 * ctx.dm.sizeofPointer) } := by
-  rcases h with h | h | ⟨id, b, s, i, q, h1, h2, h3, h4, h5, h6⟩ | ⟨id, b, s, h1, h2, h3, h4⟩
+  rcases h with h | h | ⟨id, b, s, i, q, h1, h2, h3, h4, h5, h6⟩ | ⟨id, b, s, h1, h2, h3, h4⟩ |
+      ⟨id, b, s, i, h1, h2, h3, h4, h6, h7⟩
   · exact .inl h
   · refine .inr (.inl ?_)
     dsimp only
     rw [Nat.mod_eq_of_lt (by omega)]
     omega
   rotate_left
+  rotate_left
   · by_cases h5 : p.addr + o < 2 ^ (8 * ctx.dm.sizeofPointer)
-    · refine .inr (.inr (.inr ⟨id, b, s, h1, h2, ?_⟩))
+    · refine .inr (.inr (.inr (.inr ⟨id, b, s, i + o, h1, h2, by omega, by omega, ?_⟩)))
+      dsimp only
+      rw [Nat.mod_eq_of_lt h5]
+      exact ⟨by omega, h5⟩
+    · refine .inr (.inl ?_)
+      dsimp only
+      rw [Nat.mod_eq_sub_mod (by omega), Nat.mod_eq_of_lt (by omega)]
+      omega
+  rotate_left
+  · by_cases h5 : p.addr + o < 2 ^ (8 * ctx.dm.sizeofPointer)
+    · refine .inr (.inr (.inr (.inl ⟨id, b, s, h1, h2, ?_⟩)))
       dsimp only
       rw [Nat.mod_eq_of_lt h5]
       exact ⟨by omega, h5⟩
@@ -1239,7 +1261,7 @@ theorem callFun_null {n : Nat} {t : CType} {p : Pointer} {vs : List Value} {m : 
           split at h6
           · rename_i hb
             have h2 : m.places[id]? = some (a.base, a.size) := by simp [Mem.places, ha]
-            have h7 : 4096 ≤ a.base := hm _ (List.mem_of_getElem? h2)
+            have h7 : 4096 ≤ a.base := (hm _ (List.mem_of_getElem? h2)).1
             have hb := beq_iff_eq.1 hb
             omega
           · cases h6
@@ -1336,7 +1358,7 @@ theorem Rel.checkSub_sim (H : Setup loose G ctx F) {n : Nat} (IH : SimAll loose 
     obtain ⟨q, m7, h22, h23⟩ := bind_ok h21
     cases h23
     have h31 := (liftUB_ok h22).2
-    have h22 := (liftUB_ok h22).1
+    have h22 := Mem.move_inv (liftUB_ok h22).1 hg2.paged (List.mem_of_getElem? hpl) (.inl ⟨by omega, by omega⟩)
     refine ⟨q, rfl, .inr (.inr (.inl ⟨id, p.addr, z, 0, 0, ?_⟩))⟩
     have hs := H.sizes _ _ _ h18
     have hzs : z = N * s := by
@@ -1507,7 +1529,8 @@ theorem Rel.checkForm_sim (H : Setup loose G ctx F) {n : Nat} (IH : SimAll loose
     have hz : sizeAlign ctx.dm ctx.tenv (.array t N) = some (N * s, al) := by
       rw [sizeAlign, ite_eq_right (by omega), h18]
     obtain ⟨id, hid, hpl⟩ := hg2.env x _ p hx hp _ _ hz
-    obtain ⟨id', a2, a3, a4, -, -, a5, a6, a7, a8, a9⟩ := ptrAdd_inv h22
+    obtain ⟨id', a2, a3, a4, -, -, a5, a6, a7, a8, a9⟩ := ptrAdd_inv
+      (Mem.move_inv h22 hg2.paged (List.mem_of_getElem? hpl) (.inl ⟨by omega, by omega⟩))
     rw [hid] at a3; cases a3
     rw [hpl] at a4
     simp only [Option.some.injEq, Prod.mk.injEq] at a4
@@ -1552,11 +1575,13 @@ section
 variable {loose : Bool} {G : Scope} {ctx : Ctx Stmt} {F : List (AllocId × FunDef)} {Γ : Scope} {env : C.Env}
 
 theorem Dead.cap {m : Mem} {j : Nat} {p : Pointer} (h : Dead ctx m j p) : Dead ctx m 4095 p := by
-  rcases h with h | h | ⟨id, b, s, i, q, h1, h2, h3, h4, h5⟩ | h
+  rcases h with h | h | ⟨id, b, s, i, q, h1, h2, h3, h4, h5⟩ | h | h
   · exact .inl h
   · exact .inr (.inl ⟨by omega, h.2⟩)
   · exact .inr (.inr (.inl ⟨id, b, s, i, q, h1, h2, by omega, h4, h5⟩))
-  · exact .inr (.inr (.inr h))
+  · exact .inr (.inr (.inr (.inl h)))
+  · obtain ⟨id, b, s, i, h1, h2, h3, h4, h5⟩ := h
+    exact .inr (.inr (.inr (.inr ⟨id, b, s, i, h1, h2, by omega, h4, h5⟩)))
 
 /-- A pointer that is moved on by a number of elements that is not negative,
 where nothing could be accessed at it (§6.5.6p8). -/
@@ -1575,6 +1600,24 @@ theorem Dead.ptrAdd (hM : 8192 ≤ 2 ^ (8 * ctx.dm.sizeofPointer)) {m m1 : Mem} 
   obtain ⟨h9, h10⟩ := liftUB_ok h7
   subst h10
   refine ⟨rfl, p', rfl, ?_⟩
+  rcases Mem.move_ok h9 with ⟨hrg, rfl⟩ | h9
+  · cases hv : p.prov with
+    | empty => exact .inl rfl
+    | alloc id =>
+    have hst := Mem.regionStep_ok hrg
+    have hpl : ∃ b s, m1.places[id]? = some (b, s) := by
+      rcases h with h | h | ⟨id', b, s, _, _, h1, h3, -⟩ | ⟨id', b, s, h1, h3, -⟩ | ⟨id', b, s, _, h1, h3, -⟩
+      · rw [hv] at h; cases h
+      · omega
+      all_goals rw [hv] at h1; cases h1; exact ⟨b, s, h3⟩
+    obtain ⟨b, sz, hpl⟩ := hpl
+    simp only [Mem.regionStep, Bool.and_eq_true] at hrg
+    have hlt : ((p.addr : Int) + i * s).toNat < 2 ^ (8 * ctx.dm.sizeofPointer) := by
+      have e : ((2 ^ (8 * ctx.dm.sizeofPointer) : Nat) : Int) = (2 : Int) ^ (8 * ctx.dm.sizeofPointer) := by simp
+      omega
+    rcases hp.off (List.mem_of_getElem? hpl) hrg.1 with ⟨-, h6⟩ | ⟨-, h6⟩
+    · exact .inr (.inr (.inr (.inr ⟨id, b, sz, 0, rfl, hpl, by omega, by omega, by dsimp only at h6 ⊢; omega, hlt⟩)))
+    · exact .inr (.inr (.inr (.inl ⟨id, b, sz, rfl, hpl, by dsimp only at h6 ⊢; omega, hlt⟩)))
   unfold Mem.ptrAdd Mem.objectOf at h9
   simp only [bind, Except.bind, pure, Except.pure] at h9
   cases hv : p.prov with
@@ -1585,7 +1628,7 @@ theorem Dead.ptrAdd (hM : 8192 ≤ 2 ^ (8 * ctx.dm.sizeofPointer)) {m m1 : Mem} 
     | none => simp only [ha] at h9; cases h9
     | some a =>
       have hpl : m1.places[id]? = some (a.base, a.size) := by simp [Mem.places, ha]
-      have hb : 4096 ≤ a.base := hp (a.base, a.size) (List.mem_of_getElem? hpl)
+      have hb : 4096 ≤ a.base := (hp (a.base, a.size) (List.mem_of_getElem? hpl)).1
       simp only [ha] at h9
       split at h9
       · cases h9
@@ -1606,7 +1649,8 @@ theorem Dead.ptrAdd (hM : 8192 ≤ 2 ^ (8 * ctx.dm.sizeofPointer)) {m m1 : Mem} 
       have hi : 0 ≤ i * (s : Int) := Int.mul_nonneg h0 (by omega)
       have e : (⟨.alloc id, ((p.addr : Int) + i * s).toNat⟩ : Pointer) = p := by
         have h12 : p.addr = a.base + a.size := by
-          rcases h with h | h | ⟨id', b, s', i', q, h1, h3, h4, h5, h6, h7⟩ | ⟨id', b, s', h1, h3, h4, -⟩
+          rcases h with h | h | ⟨id', b, s', i', q, h1, h3, h4, h5, h6, h7⟩ | ⟨id', b, s', h1, h3, h4, -⟩ |
+            ⟨id', b, s', i', h1, h3, h4, h5, h6, -⟩
           · rw [hv] at h; cases h
           · omega
           · rw [hv] at h1; cases h1
@@ -1617,6 +1661,9 @@ theorem Dead.ptrAdd (hM : 8192 ≤ 2 ^ (8 * ctx.dm.sizeofPointer)) {m m1 : Mem} 
             | succ q =>
               have : X ≤ (q + 1) * X := Nat.le_mul_of_pos_left _ (by omega)
               omega
+          · rw [hv] at h1; cases h1
+            rw [hpl] at h3; cases h3
+            omega
           · rw [hv] at h1; cases h1
             rw [hpl] at h3; cases h3
             omega
@@ -2115,8 +2162,11 @@ theorem ptrAdd_notArith {m : Mem} {p : Pointer} {c : Int} {s : Nat} {u : UB} (h 
     | (cases h; rfl)
     | (rename_i hr; repeat' split at hr) <;> first | (cases hr; cases h; rfl) | (cases hr; done) | (cases h; done)
 
+theorem move_notArith {w : Nat} {m : Mem} {p : Pointer} {c : Int} {s : Nat} {u : UB} (h : m.move w p c s = .error u) :
+    Arith (.ub u) = false := ptrAdd_notArith (Mem.move_error h)
+
 theorem ptrAddVal_eq {t : CType} {p : Pointer} {k : IntKind} {c : Int} {m : Mem} :
-    (∃ s al q, sizeAlign ctx.dm ctx.tenv t = some (s, al) ∧ m.ptrAdd p c s = .ok q ∧
+    (∃ s al q, sizeAlign ctx.dm ctx.tenv t = some (s, al) ∧ m.move (8 * ctx.dm.sizeofPointer) p c s = .ok q ∧
       ptrAddVal ctx t p (.int k c) m = .ok (.ptr q, m)) ∨
     ∃ f : Fault, ptrAddVal ctx t p (.int k c) m = .error f ∧ Arith f.toStop = false := by
   cases hU : sizeAlign ctx.dm ctx.tenv t with
@@ -2126,13 +2176,13 @@ theorem ptrAddVal_eq {t : CType} {p : Pointer} {k : IntKind} {c : Int} {m : Mem}
       MonadExceptOf.throw, StateT.lift, pure, StateT.pure, Except.pure]
   | some r =>
     obtain ⟨s, al⟩ := r
-    cases hp : m.ptrAdd p c s with
+    cases hp : m.move (8 * ctx.dm.sizeofPointer) p c s with
     | ok q =>
       refine .inl ⟨s, al, q, rfl, hp, ?_⟩
       simp [ptrAddVal, asInt, sizeAlignOf, hU, hp, liftUB, bind, StateT.bind, Except.bind, get, getThe,
         MonadStateOf.get, StateT.get, pure, StateT.pure, Except.pure]
     | error u =>
-      refine .inr ⟨.ub u, ?_, ptrAdd_notArith hp⟩
+      refine .inr ⟨.ub u, ?_, move_notArith hp⟩
       simp [ptrAddVal, asInt, sizeAlignOf, hU, hp, liftUB, bind, StateT.bind, Except.bind, get, throw, throwThe,
         MonadExceptOf.throw, StateT.lift, getThe, MonadStateOf.get, StateT.get, pure, StateT.pure, Except.pure]
 
@@ -2205,7 +2255,7 @@ theorem ptrIn_of {n : Nat} {env : C.Env} {m m1 : Mem} {y : Ident} {q : Quals} {t
 theorem stepOf_ok {n : Nat} {env : C.Env} {m m1 : Mem} {b : Expr} {y : Ident} {t : CType} {v : Int} {set post : Bool}
     {w : Value} (h : stepOf ctx.dm b = some (y, t, v, set, post)) (hr : evalRv ctx env n b m = .ok (w, m1)) :
     ∃ p0 P, PtrIn ctx env m y p0 ∧ (v = 0 ∧ set = false ∧ P = p0 ∨
-      ∃ s al, sizeAlign ctx.dm ctx.tenv t = some (s, al) ∧ m.ptrAdd p0 v s = .ok P) ∧
+      ∃ s al, sizeAlign ctx.dm ctx.tenv t = some (s, al) ∧ m.move (8 * ctx.dm.sizeofPointer) p0 v s = .ok P) ∧
       ((set && post) = false → w = .ptr P) := by
   unfold stepOf at h
   split at h
@@ -2279,7 +2329,7 @@ theorem stepOf_ok {n : Nat} {env : C.Env} {m m1 : Mem} {b : Expr} {y : Ident} {t
 theorem ptrOff_sure {env : C.Env} {m : Mem} {l : Expr} {y : Ident} {t : CType} {j : Int} {p0 : Pointer}
     (h : ptrOff l = some (y, t, j)) (hp : PtrIn ctx env m y p0) :
     0 ≤ j ∧ Sure (fun f => evalRv (withFuncs ctx F) env f l) m fun w => ∃ P, w = .ptr P ∧ (j = 0 ∧ P = p0 ∨
-      ∃ s al, sizeAlign ctx.dm ctx.tenv t = some (s, al) ∧ m.ptrAdd p0 j s = .ok P) := by
+      ∃ s al, sizeAlign ctx.dm ctx.tenv t = some (s, al) ∧ m.move (8 * ctx.dm.sizeofPointer) p0 j s = .ok P) := by
   unfold ptrOff at h
   split at h
   · cases h
@@ -2374,7 +2424,7 @@ theorem endOf_sure {Γ : Scope} {env : C.Env} {m : Mem} (hg : Good ctx G Γ env 
       simp [Interp.constVal, hk, act, pure, StateT.pure, Except.pure]
     rcases ptrAddVal_eq (ctx := ctx) (t := u) (p := p) (k := k) (c := n) (m := m) with ⟨s', al2, q', g1, g2, g3⟩ | ⟨f, g1, g2⟩
     · rw [hs] at g1; cases g1
-      obtain ⟨id', a, a1, a2, a3, a4, a5, a6, a7, a8, a9⟩ := ptrAdd_inv g2
+      obtain ⟨id', a, a1, a2, a3, a4, a5, a6, a7, a8, a9⟩ := ptrAdd_inv (Mem.move_inv g2 hg.paged (List.mem_of_getElem? h3) (.inl ⟨by omega, by omega⟩))
       rw [h2] at a1; cases a1
       refine .inl ⟨.ptr q', .succ ?_, q', id, p.addr, rfl, a4, h3, ?_⟩
       · simp only [evalRv]
@@ -2391,12 +2441,19 @@ theorem endOf_sure {Γ : Scope} {env : C.Env} {m : Mem} (hg : Good ctx G Γ env 
     refine .const ?_
     rw [Interp.constVal, ite_eq_right (by simpa using hk)]; rfl
 
+theorem objectOf_notArith {m : Mem} {p : Pointer} {u : UB} (h : m.objectOf p = .error u) : Arith (.ub u) = false := by
+  unfold Mem.objectOf at h
+  repeat' split at h
+  all_goals first | (cases h; rfl) | cases h
+
 /-- A check `l < r` of two pointers. -/
 theorem lt_sure {env : C.Env} {m : Mem} {l r : Expr} {P Q : Value → Prop}
     (hl : Sure (fun f => evalRv (withFuncs ctx F) env f l) m fun w => (∃ p, w = .ptr p) ∧ P w)
     (hr : Sure (fun f => evalRv (withFuncs ctx F) env f r) m fun w => (∃ p, w = .ptr p) ∧ Q w) :
     (∃ b, Goes (fun f => evalRv (withFuncs ctx F) env f (.ptrCmp .lt l r)) m (.ok (intVal b, m)) ∧ (b = false →
-      ∃ p q id, P (.ptr p) ∧ Q (.ptr q) ∧ p.prov = .alloc id ∧ q.prov = .alloc id ∧ q.addr ≤ p.addr)) ∨
+      ∃ p q, P (.ptr p) ∧ Q (.ptr q) ∧ ((∃ id b s, p.prov = .alloc id ∧ q.prov = .alloc id ∧ m.places[id]? = some (b, s) ∧
+          b ≤ p.addr ∧ p.addr ≤ b + s ∧ b ≤ q.addr ∧ q.addr ≤ b + s) ∨ Mem.oneRegion m.regions p.addr q.addr = true) ∧
+        q.addr ≤ p.addr)) ∨
     ∃ e, Halts e ∧ Arith e = false ∧ Goes (fun f => evalRv (withFuncs ctx F) env f (.ptrCmp .lt l r)) m (.error e) := by
   rcases hl with ⟨w1, h1, ⟨p, rfl⟩, hP⟩ | ⟨e, h1, h2, h3⟩
   rotate_left
@@ -2409,51 +2466,38 @@ theorem lt_sure {env : C.Env} {m : Mem} {l r : Expr} {P Q : Value → Prop}
       Goes (fun f => evalRv (withFuncs ctx F) env f (.ptrCmp .lt l r)) m res := fun h => .succ (by
     simp only [evalRv]
     exact h1.bind (Goes.bind (b := p) (m1 := m) (.const rfl) (h2.bind (.const h))))
-  cases hr : m.ptrRel p q with
+  cases hr : m.order p q with
   | error u =>
     refine .inr ⟨.ub u, halts_ub _, ?_, hall ?_⟩
-    · unfold Mem.ptrRel Mem.objectOf at hr
+    · unfold Mem.order at hr
+      split at hr
+      · cases hr
+      unfold Mem.ptrRel at hr
+      cases hop : m.objectOf p with
+      | error e => rw [hop] at hr; cases hr; exact objectOf_notArith hop
+      | ok x =>
+      cases hoq : m.objectOf q with
+      | error e => rw [hop, hoq] at hr; cases hr; exact objectOf_notArith hoq
+      | ok y =>
+      rw [hop, hoq] at hr
       simp only [bind, Except.bind] at hr
       repeat' split at hr
-      all_goals first
-        | (cases hr; rfl)
-        | (rename_i hs; repeat' split at hs) <;> first | (cases hs; cases hr; rfl) | (cases hs; done) | (cases hr; done)
-    · show act (do let (a, b) ← liftUB (m.ptrRel p q); pure (.int .int (DataModel.cmp .lt a b)) : Act Value) m = _
+      all_goals cases hr
+      all_goals rfl
+    · show act (do let (a, b) ← liftUB (m.order p q); pure (.int .int (DataModel.cmp .lt a b)) : Act Value) m = _
       rw [hr]; rfl
   | ok ab =>
     obtain ⟨a, b⟩ := ab
-    obtain ⟨id, h3, h4, rfl, rfl⟩ : ∃ id, p.prov = .alloc id ∧ q.prov = .alloc id ∧ a = p.addr ∧ b = q.addr := by
-      unfold Mem.ptrRel Mem.objectOf at hr
-      simp only [bind, Except.bind] at hr
+    obtain ⟨hid, rfl, rfl⟩ : ((∃ id b s, p.prov = .alloc id ∧ q.prov = .alloc id ∧ m.places[id]? = some (b, s) ∧
+          b ≤ p.addr ∧ p.addr ≤ b + s ∧ b ≤ q.addr ∧ q.addr ≤ b + s) ∨ Mem.oneRegion m.regions p.addr q.addr = true) ∧
+        a = p.addr ∧ b = q.addr := by
+      refine ⟨?_, by have := Mem.order_ok hr; simp only [Prod.mk.injEq] at this; exact this⟩
+      unfold Mem.order at hr
       split at hr
-      · cases hr
-      rename_i r1 hr1
-      split at hr
-      · cases hr
-      rename_i r2 hr2
-      split at hr
-      · cases hr
-      rename_i he
-      cases hr
-      cases hp : p.prov with
-      | empty => rw [hp] at hr1; cases hr1
-      | alloc i =>
-        cases hq : q.prov with
-        | empty => rw [hq] at hr2; cases hr2
-        | alloc j =>
-          rw [hp] at hr1
-          rw [hq] at hr2
-          dsimp only at hr1 hr2
-          repeat' split at hr1
-          all_goals first | (cases hr1; done) | skip
-          repeat' split at hr2
-          all_goals first | (cases hr2; done) | skip
-          cases hr1; cases hr2
-          have : i = j := by simpa using he
-          subst this
-          exact ⟨i, rfl, rfl, rfl, rfl⟩
-    refine .inl ⟨decide (p.addr < q.addr), hall ?_, fun hb => ⟨p, q, id, hP, hQ, h3, h4, by simpa using hb⟩⟩
-    show act (do let (a, b) ← liftUB (m.ptrRel p q); pure (.int .int (DataModel.cmp .lt a b)) : Act Value) m = _
+      · exact .inr ‹_›
+      · exact .inl (Mem.ptrRel_in hr)
+    refine .inl ⟨decide (p.addr < q.addr), hall ?_, fun hb => ⟨p, q, hP, hQ, hid, by simpa using hb⟩⟩
+    show act (do let (a, b) ← liftUB (m.order p q); pure (.int .int (DataModel.cmp .lt a b)) : Act Value) m = _
     rw [hr]
     show Except.ok _ = _
     by_cases h5 : p.addr < q.addr <;> simp [intVal, DataModel.cmp, DataModel.cmpBool, h5]
@@ -2493,26 +2537,36 @@ theorem sureOk_sure (H : Setup loose G ctx F) {Γ : Scope} {n : Nat} {env : C.En
     cases b0 with
     | true => exact .inl h1
     | false =>
-      obtain ⟨pl, pr, id, ⟨P1, e1, hpl⟩, ⟨P2, id', b1, e2, hpr1, hpr2, hpr3⟩, h3, h4, h5⟩ := h2 rfl
+      obtain ⟨pl, pr, ⟨P1, e1, hpl⟩, ⟨P2, id', b1, e2, hpr1, hpr2, hpr3⟩, hid, h5⟩ := h2 rfl
       cases e1; cases e2
-      rw [h4] at hpr1; cases hpr1
+      obtain ⟨id, b2, s2, h3, h4, k1, k2⟩ | hreg := hid
+      rotate_left
+      · have := hg.paged.off (List.mem_of_getElem? hpr2) hreg
+        dsimp only at this; omega
+      obtain rfl : id = id' := by rw [h4] at hpr1; exact Provenance.alloc.inj hpr1
+      rw [hpr2] at k1
+      simp only [Option.some.injEq, Prod.mk.injEq] at k1
+      obtain ⟨rfl, rfl⟩ := k1
       -- where the pointer is
-      have hj : p0.prov = .alloc id ∧ ((b1 + N * s : Nat) : Int) ≤ p0.addr + j * s := by
+      have hj : p0.prov = .alloc id ∧ ((b1 + N * s : Nat) : Int) ≤ p0.addr + j * s ∧ b1 ≤ p0.addr ∧ p0.addr ≤ b1 + N * s := by
         rcases hpl with ⟨rfl, rfl⟩ | ⟨s', al', g1, g2⟩
-        · exact ⟨h3, by omega⟩
+        · exact ⟨h3, by omega, k2.1, k2.2.1⟩
         · rw [hs] at g1; cases g1
-          obtain ⟨i2, a, a1, -, -, a4, -, -, a7, -⟩ := ptrAdd_inv g2
+          obtain ⟨i2, a, a1, a2, -, a4, a5, a6, a7, -⟩ :=
+            ptrAdd_inv (Mem.move_inv g2 hg.paged (List.mem_of_getElem? hpr2) (.inr ⟨k2.1, k2.2.1⟩))
           rw [h3] at a4; cases a4
-          exact ⟨a1, by omega⟩
+          rw [hpr2] at a2
+          simp only [Option.some.injEq, Prod.mk.injEq] at a2
+          exact ⟨a1, by omega, by omega, by omega⟩
       rcases hP with ⟨rfl, rfl, rfl⟩ | ⟨s', al', g1, g2⟩
       · -- the pointer itself
         obtain ⟨hf, -⟩ | ⟨⟨hu, -⟩, hle⟩ := h
         · cases hf
         have : j = 0 := by omega
         subst this
-        exact .inr (.inr ⟨hu, h1, P, hval rfl, fun j => .inr (.inr (.inr ⟨id, b1, N * s, hj.1, hpr2, by omega, hlt⟩))⟩)
+        exact .inr (.inr ⟨hu, h1, P, hval rfl, fun j => .inr (.inr (.inr (.inl ⟨id, b1, N * s, hj.1, hpr2, by omega, hlt⟩)))⟩)
       · rw [hs] at g1; cases g1
-        obtain ⟨i2, a, a1, a2, -, a4, a5, a6, a7, a8, a9⟩ := ptrAdd_inv g2
+        obtain ⟨i2, a, a1, a2, -, a4, a5, a6, a7, a8, a9⟩ := ptrAdd_inv (Mem.move_inv g2 hg.paged (List.mem_of_getElem? hpr2) (.inl hj.2.2))
         rw [hj.1] at a1; cases a1
         rw [hpr2] at a2
         simp only [Option.some.injEq, Prod.mk.injEq] at a2
@@ -2535,7 +2589,7 @@ theorem sureOk_sure (H : Setup loose G ctx F) {Γ : Scope} {n : Nat} {env : C.En
     rename_i u N hx
     simp only [Bool.and_eq_true, decide_eq_true_eq] at h
     obtain ⟨⟨rfl, rfl, rfl, hN, hw⟩, rfl⟩ := h
-    obtain ⟨s, al, hs, hadd⟩ : ∃ s al, sizeAlign ctx.dm ctx.tenv u = some (s, al) ∧ m.ptrAdd p0 w s = .ok P := by
+    obtain ⟨s, al, hs, hadd⟩ : ∃ s al, sizeAlign ctx.dm ctx.tenv u = some (s, al) ∧ m.move (8 * ctx.dm.sizeofPointer) p0 w s = .ok P := by
       rcases hP with ⟨-, h, -⟩ | h
       · cases h
       · exact h
@@ -2552,10 +2606,14 @@ theorem sureOk_sure (H : Setup loose G ctx F) {Γ : Scope} {n : Nat} {env : C.En
     | true => exact .inl h1
     | false =>
       exfalso
-      obtain ⟨pl, pr, id, ⟨P1, id', e1, g1, g2⟩, e2, h3, h4, h5⟩ := h2 rfl
+      obtain ⟨pl, pr, ⟨P1, id', e1, g1, g2⟩, e2, hid, h5⟩ := h2 rfl
       cases e1; cases e2
+      obtain ⟨id, b2, s2, h3, h4, k1, k2⟩ | hreg := hid
+      rotate_left
+      · have := hg.paged.off (List.mem_of_getElem? g2) hreg
+        dsimp only at this; omega
       rw [h3] at g1; cases g1
-      obtain ⟨i2, a, a1, a2, -, a4, a5, a6, a7, a8, a9⟩ := ptrAdd_inv hadd
+      obtain ⟨i2, a, a1, a2, -, a4, a5, a6, a7, a8, a9⟩ := ptrAdd_inv (Mem.move_inv hadd hg.paged (List.mem_of_getElem? k1) (.inl ⟨k2.2.2.1, k2.2.2.2⟩))
       rw [h4] at a1; cases a1
       rw [g2] at a2
       simp only [Option.some.injEq, Prod.mk.injEq] at a2

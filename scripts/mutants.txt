@@ -630,11 +630,17 @@ kind spec
 what pointers to different objects may be compared with < (§6.5.8p5)
 follow Mem.ptrRel is shared, and the compiled comparison is of the addresses
 edit safecc/C/Memory.lean
--  if i ≠ j then .error .cmpDifferentObjects else return (p.addr, q.addr)
-+  if i ≠ j ∧ False then .error .cmpDifferentObjects else return (p.addr, q.addr)
+-  if i ≠ j then .error .cmpDifferentObjects
+-  else if p.addr < a.base ∨ a.base + a.size < p.addr ∨ q.addr < a.base ∨ a.base + a.size < q.addr then
+-    .error .cmpDifferentObjects
+-  else return (p.addr, q.addr)
++  if i ≠ j ∨ p.addr < a.base ∨ a.base + a.size < p.addr then return (p.addr, q.addr) else return (p.addr, q.addr)
 edit safecc/Front/Sem/FastMem.lean
--  if i ≠ j then .error .cmpDifferentObjects else return (p.addr, q.addr)
-+  if i ≠ j ∧ False then .error .cmpDifferentObjects else return (p.addr, q.addr)
+-  if i ≠ j then .error .cmpDifferentObjects
+-  else if p.addr < base ∨ base + size < p.addr ∨ q.addr < base ∨ base + size < q.addr then
+-    .error .cmpDifferentObjects
+-  else return (p.addr, q.addr)
++  if i ≠ j ∨ p.addr < base ∨ base + size < p.addr then return (p.addr, q.addr) else return (p.addr, q.addr)
 
 mutant spec-dead-pointer
 kind spec
@@ -755,6 +761,20 @@ follow only the implementation may declare such names (§7.1.3p1), but the elabo
 edit safecc/Safe/Seq.lean
 -  x.startsWith "__safecc_" || x.startsWith ".wide."
 +  x.startsWith "__" || x.startsWith ".wide."
+
+mutant spec-region-end
+kind spec
+what a pointer into a region of a device may go four bytes past its end (§6.5.6p8)
+edit safecc/C/Memory.lean
+-  4096 ≤ a && decide (4096 ≤ b) && ds.any fun d => d.1 ≤ a && a ≤ d.1 + d.2 && decide ((d.1 : Int) ≤ b ∧ b ≤ d.1 + d.2)
++  4096 ≤ a && decide (4096 ≤ b) && ds.any fun d => d.1 ≤ a && a ≤ d.1 + d.2 && decide ((d.1 : Int) ≤ b ∧ b ≤ d.1 + d.2 + 4)
+
+mutant spec-region-two
+kind spec
+what pointers into two regions of devices have a difference and an order (§6.5.6p9, §6.5.8p5)
+edit safecc/C/Memory.lean
+-  4096 ≤ a && decide (4096 ≤ b) && ds.any fun d => d.1 ≤ a && a ≤ d.1 + d.2 && decide ((d.1 : Int) ≤ b ∧ b ≤ d.1 + d.2)
++  4096 ≤ a && decide (4096 ≤ b) && (ds.any fun d => d.1 ≤ a && a ≤ d.1 + d.2) && ds.any fun d => decide ((d.1 : Int) ≤ b ∧ b ≤ d.1 + d.2)
 
 mutant spec-device-size
 kind spec

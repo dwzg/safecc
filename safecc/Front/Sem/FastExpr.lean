@@ -86,13 +86,13 @@ def lconv (m : FMem) : Option Cl → SV → Except UB SV
 
 /-- `Sem.padd`, on an `FMem`. -/
 def padd (m : FMem) (t : CType) (p : Pointer) (n : Int) : Except UB SV :=
-  .ptr <$> m.ptrAdd p n (szOf dm σ.tags t)
+  .ptr <$> m.move (8 * dm.sizeofPointer) p n (szOf dm σ.tags t)
 
 /-- `Sem.pdiff`, on an `FMem`. -/
 def pdiff (m : FMem) (t : CType) (p q : Pointer) : Except UB SV := do
   if ¬(dm.inRange (pdKind dm) ((p.addr : Int) - q.addr) ∧ dm.inRange (pdKind dm) (szOf dm σ.tags t)) then
     throw .ptrDiffOverflow
-  let d ← m.ptrDiff p q (szOf dm σ.tags t)
+  let d ← m.dist p q (szOf dm σ.tags t)
   if dm.inRange (pdKind dm) d then pure (.int d) else throw .ptrDiffOverflow
 
 /-- `Sem.pcmp`, on an `FMem`. -/
@@ -100,7 +100,7 @@ def pcmp (m : FMem) (op : DataModel.CmpOp) (p q : Pointer) : Except UB SV :=
   match op with
   | .eq => (fun b => .int (bit b)) <$> m.ptrEq p q
   | .ne => (fun b => .int (bit !b)) <$> m.ptrEq p q
-  | op => (fun (a, b) => .int (DataModel.cmp op a b)) <$> m.ptrRel p q
+  | op => (fun (a, b) => .int (DataModel.cmp op a b)) <$> m.order p q
 
 /-- `Sem.writeSV`, on an `FMem`. -/
 def writeSV (m : FMem) (k : IntKind) (p : Pointer) (v : SV) : Except UB FMem :=
@@ -273,7 +273,7 @@ def qupd (t : CType) (aop : DataModel.ArithOp) (kr : IntKind) (post : Bool)
     pure (if post then old else .int new, m')
   | .pointer q t' => do
     let old ← readPtr dm m p
-    let new ← m.ptrAdd old (if aop = .sub then -y.toInt else y.toInt) (szOf dm σ.tags t')
+    let new ← m.move (8 * dm.sizeofPointer) old (if aop = .sub then -y.toInt else y.toInt) (szOf dm σ.tags t')
     let m' ← pstore dm σ m (.pointer q t') p (.ptr new)
     pure (.ptr (if post then old else new), m')
   | _ => pure (.int 0, m)

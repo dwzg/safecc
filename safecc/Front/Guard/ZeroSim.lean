@@ -395,7 +395,7 @@ theorem Points.elem {env : C.Env} {lv : Expr} {o s a i : Nat} {e : CType} (hf : 
     refine bind_run (a := (i : Int)) (m1 := m') rfl ?_
     refine bind_run (a := (s, a)) (m1 := m') (by unfold sizeAlignOf; simp only [hs]; rfl) ?_
     refine bind_run (a := m') (m1 := m') rfl ?_
-    exact bind_run (a := ⟨.alloc id, b + (o + i * s)⟩) (m1 := m') (by rw [h2]; rfl) rfl
+    exact bind_run (a := ⟨.alloc id, b + (o + i * s)⟩) (m1 := m') (by rw [Mem.move_of h2]; rfl) rfl
   exact h4.bind (.const rfl)
 
 /-- The assignments that `zeros` gives store zeros. -/

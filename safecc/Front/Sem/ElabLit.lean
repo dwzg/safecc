@@ -277,7 +277,7 @@ theorem Quiet.lat (p : Pointer) (path : List LStep) : Quiet (Sem.lat dm σ p pat
       | elem t i =>
         simp only [lstep]
         exact h.qbin (Quiet.pure _) fun m M rd v w hM => by
-          simp only [padd, hM.ptrAdd]
+          simp only [padd, hM.move]
   exact key path (Quiet.pure _)
 
 /-- A path whose last step is to a member leads to an address of the address space

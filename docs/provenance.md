@@ -134,6 +134,9 @@ Entry format:
 - **Validation:** kernel-checked traces of a polled UART program on both
   semantics (`safecc_tests/Volatile.lean`); a volatile program in the
   gcc/clang corpus; the trace clause of the equivalence theorem.
+- **Pointers into a region** (`Mem.move`, `dist`, `order`, added 2026-12-27): C17 §6.5.6p8, p9 and §6.5.8p5, which
+  define arithmetic and order for objects only, §3.4.3p2 (what an implementation may do with undefined behaviour), and TS 6010 (draft
+  N3005), which leaves them undefined as well. That a region is like an array, and the proof, are this project's own.
 - **Added:** 2026-12-10.
 
 ## Devices in the layout of an executable (`safecc/Compiler/Compile.lean`, `scripts/bare-shim.py`, `tests/Device`)

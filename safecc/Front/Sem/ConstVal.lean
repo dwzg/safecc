@@ -228,7 +228,7 @@ theorem sizeAlignOf_ok {B : Type} {ctx : Ctx B} {t : CType} {m m' : Mem} {r : Na
 theorem ptrAddVal_ok {B : Type} {ctx : Ctx B} {elem : CType} {p : Pointer} {v w : Value}
     {m m' : Mem} (h : ptrAddVal ctx elem p v m = .ok (w, m')) :
     ∃ n s a q, v.num? = some n ∧ sizeAlign ctx.dm ctx.tenv elem = some (s, a) ∧
-      m.ptrAdd p n s = .ok q ∧ w = .ptr q ∧ m' = m := by
+      m.move (8 * ctx.dm.sizeofPointer) p n s = .ok q ∧ w = .ptr q ∧ m' = m := by
   unfold ptrAddVal at h
   simp only [st_bind_ok, st_pure_ok, liftUB_ok, get_ok] at h
   obtain ⟨n, m1, h1, ⟨s, a⟩, m2, h2, m3, m4, ⟨rfl, rfl⟩, q, m5, ⟨hq, rfl⟩, rfl, rfl⟩ := h
@@ -666,7 +666,7 @@ theorem rv_ok (hdm : ctx.dm = dm) (hte : TExt tenv ctx.tenv)
       cases hv
       rw [hdm, sizeAlign_ext hte _ hs] at hs'
       cases hs'
-      obtain ⟨hprov, haddr⟩ := ptrAdd_ok hr
+      obtain ⟨hprov, haddr⟩ := Mem.move_addr hr
       refine ⟨rfl, ?_⟩
       cases bs with
       | none =>

@@ -204,6 +204,7 @@ structure MR (X : Loc) (f : AllocId → AllocId) (m m' : Mem) : Prop where
   loc : ∀ x ∈ X.objs, (∃ e, m'.allocs[x.1]? = some { x.2 with exposed := e }) ∧
     ∀ i, i < m.allocs.length → f i ≠ x.1
   limit : m'.limit = m.limit
+  regions : m'.regions = m.regions
   events : m'.events = m.events
   place : m'.place = m.place
   frames : m'.frames = m.frames + X.fr

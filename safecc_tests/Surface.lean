@@ -139,6 +139,9 @@ int main(void) { struct r *p = (struct r *)0x10001000; p->data = 9; p->mode = 3;
   -- a signed type, `_Bool`-valued tests, a call and a loop whose way depends on the answers
   "static int get(unsigned a) { return *(volatile signed char *)a; }
 int main(void) { int n = 0; unsigned a = 0x10000003; while (get(a) & 3) { n++; if (get(a + 1) < 0) n += 10; } return n * 2 + (get(a) != 0); }\n",
+  -- an array of registers: by index, by a pointer that walks through it, and in a structure
+  "struct g { volatile unsigned r[4]; }; static unsigned sum(volatile unsigned *p, volatile unsigned *e) { unsigned s = 0; while (p < e) s += *p++; return s; }
+int main(void) { volatile unsigned *p = (volatile unsigned *)0x10001000; for (int i = 0; i < 4; i++) p[i] = i; ((struct g *)p)->r[2] += 1; return sum(p, p + 4) & 0x7fff; }\n",
   -- an object of the program next to a register, and a pointer kept at file scope
   "static volatile unsigned *const uart = (volatile unsigned *)0x10001004; static volatile int x = 4;
 int main(void) { x += 1; *uart = x; x = *uart & 15; return x + (*uart & 7); }\n"]
@@ -148,13 +151,35 @@ int main(void) { x += 1; *uart = x; x = *uart & 15; return x + (*uart & 7); }\n"
   | .ok (v, l), .ok (w, k) => v == w && l == k && l.length ≥ 3
   | _, _ => false
 -- what is undefined: another size than the register has, no register, an address that is not aligned, an access that is not
--- volatile, arithmetic on the address (§6.5.3.2p4, §6.3.2.3p7, §6.5.6p8); and two unsequenced accesses to one register (§6.5p2)
+-- volatile, arithmetic on the address that leaves the region or goes past its end by an access (§6.5.3.2p4, §6.3.2.3p7,
+-- §6.5.6p8); and two unsequenced accesses to one register (§6.5p2)
 #guard ["*(volatile unsigned short *)0x10001000", "*(volatile unsigned char *)0x10000100", "*(volatile unsigned *)0x10001002",
-  "*(unsigned *)0x10001000", "((volatile unsigned *)0x10001000)[1]",
+  "*(unsigned *)0x10001000", "((volatile unsigned *)0x10001000)[4]", "((volatile unsigned *)0x10001000)[5]",
+  "((volatile unsigned *)0x10001000)[-1]",
   "*(volatile unsigned *)0x10001000 + *(volatile unsigned *)0x10001000"].all fun e =>
   match drive .rv64 s!"int main(void) \{ return {e}; }\n" with
   | .error e => e.startsWith "undefined"
   | .ok _ => false
+/-- What the expression `e` over the first 32-bit register `p`, and `u` of the other region, gives in both semantics, without an
+access. -/
+def onRegion (t : Target) (e : String) : Option Int :=
+  let src := s!"int main(void) \{ volatile unsigned *p = (volatile unsigned *)0x10001000; volatile unsigned char *u =
+    (volatile unsigned char *)0x10000000; int x = 0; (void)u; (void)x; return {e}; }\n"
+  match drive t src, driveCore t src with
+  | .ok (v, []), .ok (w, []) => if v == w then some v else none
+  | _, _ => none
+
+-- a region of a device is like an array: arithmetic inside it and to one past its end, distance and order (§6.5.6p8, p9, §6.5.8p5)
+#guard [Target.rv64, Target.rv32].all fun t =>
+  [("(unsigned long)(p + 4) - 0x10001000", 16), ("p + 4 - p", 4), ("p - (p + 3)", -3), ("(p + 4) - 4 == p", 1), ("p < p + 1", 1),
+    ("p + 4 <= p", 0), ("&p[2] > &p[1]", 1), ("(++p, p++, p--, p -= 1, (unsigned long)p & 15)", 0), ("(int)(&u[10] - u)", 10)].all
+    fun (e, v) => onRegion t e == some v
+-- it is undefined to leave the region, also where the address computed modulo the address space lies in it, and to compare or
+-- subtract across regions, or with an object; and a distance that is no whole number of elements
+#guard [Target.rv64, Target.rv32].all fun t =>
+  ["p + 5 != p", "p - 1 != p", "p < (volatile unsigned *)u", "(volatile unsigned *)u - p", "(void *)p < (void *)&x",
+    "p + 0x40000000u != p", "p - 0x80000000u != p", "(volatile unsigned *)0x10001002 - p", "(volatile unsigned *)0 + 1 != p"].all
+    fun e => onRegion t e == none
 -- two registers are two objects
 #guard (drive .rv64 "int main(void) { return *(volatile unsigned *)0x10001000 + *(volatile unsigned *)0x10001004; }\n").isOk
 

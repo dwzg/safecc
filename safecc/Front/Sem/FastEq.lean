@@ -99,13 +99,13 @@ theorem lconv_eq (m : FMem) (k : Option Cl) (v : SV) : lconv dm σ m k v = Sem.l
   unfold lconv Sem.lconv; simp only [readVol_eq, readSV_eq, readPtr_eq, readFlt_eq, FMem.loadBytes_eq]; rfl
 
 theorem padd_eq (m : FMem) (t : CType) (p : Pointer) (n : Int) : padd dm σ m t p n = Sem.padd dm σ m.mem t p n := by
-  simp only [padd, Sem.padd, FMem.ptrAdd_eq]
+  simp only [padd, Sem.padd, FMem.move_eq]
 
 theorem pdiff_eq (m : FMem) (t : CType) (p q : Pointer) : pdiff dm σ m t p q = Sem.pdiff dm σ m.mem t p q := by
-  simp only [pdiff, Sem.pdiff, FMem.ptrDiff_eq]
+  simp only [pdiff, Sem.pdiff, FMem.dist_eq]
 
 theorem pcmp_eq (m : FMem) (op : DataModel.CmpOp) (p q : Pointer) : pcmp m op p q = Sem.pcmp m.mem op p q := by
-  unfold pcmp Sem.pcmp; simp only [FMem.ptrEq_eq, FMem.ptrRel_eq]; rfl
+  unfold pcmp Sem.pcmp; simp only [FMem.ptrEq_eq, FMem.order_eq]; rfl
 
 theorem pstore_eq (m : FMem) (t : CType) (p : Pointer) (v : SV) :
     (pstore dm σ m t p v).map FMem.mem = Sem.pstore dm σ m.mem t p v := by
@@ -228,7 +228,7 @@ theorem qupd_eq (t : CType) (aop : DataModel.ArithOp) (kr : IntKind) (post : Boo
   cases t with
   | int k => exact bind0 (readSV_eq ..) fun _ => bind0 rfl fun _ => bind0 rfl fun _ => bindM (writeInt_eq ..) fun _ => rfl
   | pointer q t' =>
-    exact bind0 (readPtr_eq ..) fun _ => bind0 (FMem.ptrAdd_eq ..) fun _ => bindM (pstore_eq ..) fun _ => rfl
+    exact bind0 (readPtr_eq ..) fun _ => bind0 (FMem.move_eq ..) fun _ => bindM (pstore_eq ..) fun _ => rfl
   | _ => rfl
 
 theorem keepInt_eq (st : Option Pointer) (m : FMem) (x : Int) :

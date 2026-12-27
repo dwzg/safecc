@@ -513,13 +513,13 @@ def ptrCmpVal (op : DataModel.CmpOp) (p : Pointer) (v : Value) : Act Value := do
   | .eq => return intVal (← liftUB (m.ptrEq p q))
   | .ne => return intVal !(← liftUB (m.ptrEq p q))
   | op => do
-    let (a, b) ← liftUB (m.ptrRel p q)
+    let (a, b) ← liftUB (m.order p q)
     return .int .int (DataModel.cmp op a b)
 
 def ptrAddVal (ctx : Ctx B) (elem : CType) (p : Pointer) (v : Value) : Act Value := do
   let n ← asInt v
   let (s, _) ← sizeAlignOf ctx elem
-  return .ptr (← liftUB ((← get).ptrAdd p n s))
+  return .ptr (← liftUB ((← get).move (8 * ctx.dm.sizeofPointer) p n s))
 
 def ptrDiffVal (ctx : Ctx B) (elem : CType) (p : Pointer) (v : Value) : Act Value := do
   let q ← asPtr v
@@ -528,7 +528,7 @@ def ptrDiffVal (ctx : Ctx B) (elem : CType) (p : Pointer) (v : Value) : Act Valu
   -- element size must be representable in `ptrdiff_t`
   if !decide (ctx.dm.inRange .long ((p.addr : Int) - q.addr)) || !decide (ctx.dm.inRange .long s) then
     throw (.ub .ptrDiffOverflow)
-  let d ← liftUB ((← get).ptrDiff p q s)
+  let d ← liftUB ((← get).dist p q s)
   if decide (ctx.dm.inRange .long d) then return .int .long d else throw (.ub .ptrDiffOverflow)
 
 /-- Simple assignment: store, then the value is the stored value
@@ -577,7 +577,7 @@ def ptrAssignAddVal (ctx : Ctx B) (elem : CType) (post : Bool) (p old : Pointer)
     Act Value := do
   let n ← asInt v
   let (s, _) ← sizeAlignOf ctx elem
-  let new ← liftUB ((← get).ptrAdd old n s)
+  let new ← liftUB ((← get).move (8 * ctx.dm.sizeofPointer) old n s)
   storeVal ctx (.pointer {} elem) p (.ptr new)
   return .ptr (if post then old else new)
 
@@ -1081,7 +1081,7 @@ def startup (dm : DataModel) (xlen : Nat) (composites : List CompositeDef)
       "device regions must lie at or above address 4096 and on one side of the floor")
   -- allocations stay between the floor and the lowest device region above it
   let mut m := Mem.empty xlen pf.place
-  m := { m with limit := pf.limit m.limit, floor := pf.floor }
+  m := { m with limit := pf.limit m.limit, floor := pf.floor, devs := pf.devices }
   let mut globals : List (Ident × Pointer) := []
   let mut ids : List (Ident × AllocId) := []
   for g in globalVars do
