@@ -385,6 +385,14 @@ name, and that no name of the program is one of the lowering.
 the kernel, up to the exit status of the process, for both forms; for
 `driver_compile_exit_room` that is for all answers of the devices.
 
+A program whose `main` ends in a loop that runs forever has a theorem from
+the characters of the file on (`runFile_loop_spec`), on RV32 with 64-bit
+integers too: `startSource` runs the source on `userPlatform`, as
+`runSource` does, and `Wide.forTarget_behaves` takes safety, divergence and
+events from the core program to the lowered one. `safecc_tests/Loops.lean`
+has a program with a counter of type `unsigned long long`, proved to run
+forever.
+
 ## What is not done
 
 * **Volatile objects of 64 bits**: the proposal below.
@@ -395,8 +403,6 @@ the kernel, up to the exit status of the process, for both forms; for
   when the check of the safe profile runs before the lowering. Then the
   theorems for `--safe` hold on RV32 too, with `okProg` in the place of
   `narrowProg`.
-* **Runs that do not end, end to end.** `lowered_behaves` has them for the
-  core program; the theorems about the C text (`startSource`) leave RV32 out.
 
 ## Proposal: volatile objects of 64 bits on RV32
 

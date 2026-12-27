@@ -123,4 +123,25 @@ theorem lowered_behaves {chk : Bool} {t : Target} (ht : t ∈ Target.all) {p : P
   · subst hchk
     exact (checkedSim h5).preserves (cChecked_eventsGrow ctx1) (main_rel hq h6) hsafe
 
+theorem Behaves.refl {A : LTS} {a : A.S} (h : A.Safe a) : Behaves A A a a := ⟨h, fun _ _ => .rfl, .rfl, fun _ => .rfl⟩
+
+/-- **The program that the compiler takes behaves as the program**, on any target and with no condition on its run: `forTarget_room` for a
+program that need not end. For a program that the lowering does not change the two are the same. -/
+theorem forTarget_behaves {t : Target} (ht : t ∈ Target.all) {p p' : Program} (h : forTarget t p = .ok p')
+    (hw : changes t p = true → okProg t.dataModel p = true) {pf : Platform} {top code : Nat} (hp : pf.place = .stack top code)
+    (htop : top ≤ 2 ^ t.xlen) (hdev : ∀ d ∈ pf.devices, 4096 ≤ d.1 ∧ (top ≤ d.1 ∨ d.1 + d.2 + 4096 ≤ pf.floor))
+    {ctx : Ctx Stmt} {m : Mem} {q : Pointer} (hs : startProgram t p' (userPlatform t p pf) = .ok (ctx, m, q)) :
+    ∃ ctx0 ctx1 m', startProgram t (withAdded t p) (userPlatform t p pf) = .ok (ctx0, m, q) ∧
+      startProgram t p' pf = .ok (ctx1, m', q) ∧
+      ((cLTS ctx0).Safe (mainCall q m) → Behaves (cLTS ctx0) (cLTS ctx1) (mainCall q m) (mainCall q m')) := by
+  rcases forTarget_cases ht h with ⟨hc, rfl⟩ | ⟨hc, hd, -, rfl, h1, h2, -⟩
+  · have e : withAdded t p' = p' := by simp [withAdded, addedFuns, hc, Fp.withFuns]
+    have e2 : userPlatform t p' pf = pf := by simp [userPlatform, hc]
+    rw [e2] at hs ⊢
+    rw [e]
+    exact ⟨ctx, ctx, m, hs, hs, .refl⟩
+  · rw [← hd] at h2 hs ⊢
+    obtain ⟨ctx0, ctx1, m', a1, a2, a3, -⟩ := lowered_behaves (chk := false) ht hc (hw hc) h1 h2 hp htop hdev hs
+    exact ⟨ctx0, ctx1, m', a1, a2, a3⟩
+
 end safecc.Front.Wide

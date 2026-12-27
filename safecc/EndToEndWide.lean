@@ -20,6 +20,58 @@ open safecc.C safecc.C.Interp safecc.Front.Elab safecc.Compiler
 /-- The function that stands for one of the lowering has no floating type. -/
 theorem coreFun_dummy (g : FunDef) : Front.Fp.coreFun (Wide.dummy g) = Wide.dummy g := rfl
 
+/-- The core program with the functions of the lowering in front is the program `P` of the unit before its floating types are replaced, with these
+functions and those for floating types in front; the names of the functions in front are not those of the unit. -/
+theorem driver_core_front {t : Target} {path : String} {tu : Ast.TransUnit} {prog p1 p0 : Program} {used : List String} (ht : t ∈ Target.all)
+    (he : Elab.elabProgram t [(path, tu)] = .ok p1) (hf : Front.forTarget t p1 = .ok prog)
+    (h0 : Elab.elabUnit t.dataModel tu = .ok (p0, used)) :
+    let P := Front.Fp.withFuns ((Wide.addedFuns t p1).map Wide.dummy) (Front.Fp.withFuns (Front.Fp.needed used) p0)
+    ∃ ld, Wide.withAdded t p1 = Elab.Fp.coreProgram P ∧ Front.Fp.ProgOk ld P ∧
+      InFront p0 ((Wide.addedFuns t p1).map Wide.dummy ++ Front.Fp.needed used) := by
+  obtain ⟨hprog, ld, hok⟩ := Front.Fp.elabProgram_eq he
+    (show Elab.elabUnits t.dataModel [(path, tu)] = .ok (p0, used) from h0)
+  obtain ⟨hn1, hn2⟩ := Front.Fp.needed_names used
+  have hdummy : ∀ f ∈ (Wide.addedFuns t p1).map Wide.dummy, ∃ g ∈ Wide.addedFuns t p1, Wide.dummy g = f :=
+    fun f hf => List.mem_map.1 hf
+  intro P
+  -- the program before its floating types are replaced, with the functions in front
+  have hP : Wide.withAdded t p1 = Elab.Fp.coreProgram P := by
+    rw [Front.Fp.coreProgram_withFuns (fun f hf => by
+      obtain ⟨g, -, rfl⟩ := hdummy f hf; exact coreFun_dummy g), ← hprog]
+    rfl
+  have hokP : Front.Fp.ProgOk ld P := hok.withFuns fun f hf => by
+    obtain ⟨g, -, rfl⟩ := hdummy f hf; rfl
+  refine ⟨ld, hP, hokP, ?_⟩
+  -- the functions in front
+  show InFront p0 ((Wide.addedFuns t p1).map Wide.dummy ++ Front.Fp.needed used)
+  have hnames : ((Wide.addedFuns t p1).map Wide.dummy ++ Front.Fp.needed used).map (·.name) =
+      (Wide.addedFuns t p1).map (·.name) ++ (Front.Fp.needed used).map (·.name) := by
+    simp [Wide.dummy, Function.comp_def]
+  have hf1 : p1.funs.map (·.name) = (Front.Fp.needed used).map (·.name) ++ p0.funs.map (·.name) := by
+    rw [hprog]; simp [Elab.Fp.coreProgram, Elab.Fp.mapProgram, Front.Fp.withFuns, Function.comp_def]
+  have hg1 : p1.globals.map (·.name) = p0.globals.map (·.name) := by
+    rw [hprog]; simp [Elab.Fp.coreProgram, Elab.Fp.mapProgram, Front.Fp.withFuns, Function.comp_def]
+  rcases Wide.forTarget_cases ht hf with ⟨hch, -⟩ | ⟨hch, hd, -, -, -, h2, h3⟩
+  · have e : Wide.addedFuns t p1 = [] := by simp [Wide.addedFuns, hch]
+    rw [e, List.map_nil, List.nil_append]
+    exact ⟨hn1, fun y hy => .inl (hn2 y hy)⟩
+  · have e : Wide.addedFuns t p1 = Wide.inFront .ilp32 false p1 := by simp [Wide.addedFuns, hch, hd]
+    have h4 : (Wide.lowered .ilp32 false p1).funs.map (·.name) =
+        (Wide.inFront .ilp32 false p1).map (·.name) ++ p1.funs.map (·.name) := by
+      simp [Wide.lowered, Wide.fn, Function.comp_def]
+    rw [h4, hf1] at h2
+    obtain ⟨a1, -, a3⟩ := List.nodup_append.1 h2
+    refine ⟨?_, fun y hy => ?_⟩
+    · rw [hnames, e]
+      exact List.nodup_append.2 ⟨a1, hn1, fun a ha b hb => a3 a ha b (List.mem_append_left _ hb)⟩
+    · rw [hnames, e] at hy
+      rcases List.mem_append.1 hy with hy | hy
+      · refine .inr ⟨fun h => a3 y hy y (List.mem_append_right _ h) rfl, fun h => ?_⟩
+        rw [← hg1] at h
+        obtain ⟨g, hg, rfl⟩ := List.mem_map.1 h
+        exact h3 g hg hy
+      · exact .inl (hn2 y hy)
+
 /-- **From the source to the core program with the functions of the lowering
 in front**, on any platform `U` with the frame sizes of the surface
 program: when the initializations have succeeded and `main` returns `v` in
@@ -51,49 +103,9 @@ theorem driver_core_run {t : Target} {path : String} {tu : Ast.TransUnit}
   obtain ⟨hps, hdm⟩ := psane_target ht
   have hsz : t.dataModel.sizeofInt = 4 ∧ t.dataModel.sizeofLongLong = 8 := by
     rcases hdm with e | e <;> rw [e] <;> decide
-  obtain ⟨hprog, ld, hok⟩ := Front.Fp.elabProgram_eq he
-    (show Elab.elabUnits t.dataModel [(path, tu)] = .ok (p0, used) from h0)
-  obtain ⟨hn1, hn2⟩ := Front.Fp.needed_names used
-  have hdummy : ∀ f ∈ (Wide.addedFuns t p1).map Wide.dummy, ∃ g ∈ Wide.addedFuns t p1, Wide.dummy g = f :=
-    fun f hf => List.mem_map.1 hf
-  -- the program before its floating types are replaced, with the functions in front
   let P : Program := Front.Fp.withFuns ((Wide.addedFuns t p1).map Wide.dummy)
     (Front.Fp.withFuns (Front.Fp.needed used) p0)
-  have hP : Wide.withAdded t p1 = Elab.Fp.coreProgram P := by
-    rw [Front.Fp.coreProgram_withFuns (fun f hf => by
-      obtain ⟨g, -, rfl⟩ := hdummy f hf; exact coreFun_dummy g), ← hprog]
-    rfl
-  have hokP : Front.Fp.ProgOk ld P := hok.withFuns fun f hf => by
-    obtain ⟨g, -, rfl⟩ := hdummy f hf; rfl
-  -- the functions in front
-  have hfront : InFront p0 ((Wide.addedFuns t p1).map Wide.dummy ++ Front.Fp.needed used) := by
-    have hnames : ((Wide.addedFuns t p1).map Wide.dummy ++ Front.Fp.needed used).map (·.name) =
-        (Wide.addedFuns t p1).map (·.name) ++ (Front.Fp.needed used).map (·.name) := by
-      simp [Wide.dummy, Function.comp_def]
-    have hf1 : p1.funs.map (·.name) = (Front.Fp.needed used).map (·.name) ++ p0.funs.map (·.name) := by
-      rw [hprog]; simp [Elab.Fp.coreProgram, Elab.Fp.mapProgram, Front.Fp.withFuns, Function.comp_def]
-    have hg1 : p1.globals.map (·.name) = p0.globals.map (·.name) := by
-      rw [hprog]; simp [Elab.Fp.coreProgram, Elab.Fp.mapProgram, Front.Fp.withFuns, Function.comp_def]
-    rcases Wide.forTarget_cases ht hf with ⟨hch, -⟩ | ⟨hch, hd, -, -, -, h2, h3⟩
-    · have e : Wide.addedFuns t p1 = [] := by simp [Wide.addedFuns, hch]
-      rw [e, List.map_nil, List.nil_append]
-      exact ⟨hn1, fun y hy => .inl (hn2 y hy)⟩
-    · have e : Wide.addedFuns t p1 = Wide.inFront .ilp32 false p1 := by simp [Wide.addedFuns, hch, hd]
-      have h4 : (Wide.lowered .ilp32 false p1).funs.map (·.name) =
-          (Wide.inFront .ilp32 false p1).map (·.name) ++ p1.funs.map (·.name) := by
-        simp [Wide.lowered, Wide.fn, Function.comp_def]
-      rw [h4, hf1] at h2
-      obtain ⟨a1, -, a3⟩ := List.nodup_append.1 h2
-      refine ⟨?_, fun y hy => ?_⟩
-      · rw [hnames, e]
-        exact List.nodup_append.2 ⟨a1, hn1, fun a ha b hb => a3 a ha b (List.mem_append_left _ hb)⟩
-      · rw [hnames, e] at hy
-        rcases List.mem_append.1 hy with hy | hy
-        · refine .inr ⟨fun h => a3 y hy y (List.mem_append_right _ h) rfl, fun h => ?_⟩
-          rw [← hg1] at h
-          obtain ⟨g, hg, rfl⟩ := List.mem_map.1 h
-          exact h3 g hg hy
-        · exact .inl (hn2 y hy)
+  obtain ⟨ld, hP, hokP, hfront⟩ := driver_core_front ht he hf h0
   -- the start of that program
   obtain ⟨ctx0, hst0, hctx⟩ : ∃ ctx0, startProgram t P U = .ok (ctx0, m, p) ∧ ctx.globals = ctx0.globals := by
     have h1 := (Front.Fp.startProgram_core (pf := U) hsz hokP).1
