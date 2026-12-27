@@ -244,14 +244,9 @@ theorem says nothing, although the program is valid C.
 \item Pointer subtraction is undefined when the distance does not fit
   \lean{ptrdiff_t}, an implementation limit written into the source
   semantics, as GCC and Clang have it.
-\item An access to a register of a device, through a pointer made from an
-  integer, has no meaning in the surface semantics, which knows no objects
-  but the program's own. \lean{lunit} rejects the cast of a constant
-  address to a pointer to volatile objects. An address that is computed in
-  another way it does not see: such a program counts as inside the
-  fragment, and the theorem says nothing about its runs that make such an
-  access. For devices the claims are those of the core language
-  (\cref{sec:backend}).
+\item Arithmetic on a pointer that was made from an integer and points to no object is undefined (§6.5.6p8), also if its
+  result is the address of a register. So \lean{REG->p[3]} has no meaning for an array of registers, where
+  compilers and vendors' headers agree on one; \lean{*(volatile unsigned *)(BASE + 12)} has.
 \end{itemize}
 
 \paragraph{Restating the implementation.} In several places the surface

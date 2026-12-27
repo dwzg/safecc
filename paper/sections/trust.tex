@@ -141,7 +141,9 @@ script & Meta code, unverified. Each has planted faults that it must
   sizes, alignments and offsets against clang for both targets.
 \item \emph{Bare-metal runs}: the programs of \lean{tests/Device} write
   to the UART of QEMU's \lean{virt} machine, on RV64 and RV32, through an
-  untrusted shim that is no part of the theorems.
+  untrusted shim that is no part of the theorems. The surface semantics must make the same accesses as the interpreter, for two different answers
+  of the devices, and QEMU must print what they say; for a loop that never ends, the beginning that the semantics
+  computes for its first turns.
 \item \emph{Unit tests}: \guardsTests{} \texttt{\#guard} checks and the
   kernel-checked runs in \lean{safecc_tests} (\klinesTests{} lines).
 \end{itemize}

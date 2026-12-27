@@ -219,9 +219,8 @@ every input \lean{I} with which the devices may answer reads of their
 registers, the machine whose devices answer by \lean{I}, started in
 \lean{s}, never fails, terminates with exit status $v$ and with the
 program's accesses to devices as its trace, terminates with no other
-status or trace, and does not run forever. The surface semantics gives no meaning to an access to a
-device (\cref{sec:looser}), so here the trace is empty and the input is never asked. They are in
-the statement because the theorem of the back end has them, where they are not empty.
+status or trace, and does not run forever. The source runs without devices in this theorem, so the trace is empty and the input is never asked; the next
+paragraph has the form for programs that access devices.
 
 \paragraph{The start memory.} \lean{InitMem} (\cref{sec:start}) is
 defined from the source and the platform alone: starting from a memory
@@ -249,6 +248,24 @@ device whose answers change with time, \lean{compile_timed} and
 \lean{Pipeline.toRv_elf_exit_timed} reduce the run to one with a single
 input.
 
+\paragraph{Registers of devices.} In the surface semantics a volatile access to an integer goes to a device
+if its pointer points to no object, but was made from an integer, and the devices of the platform accept an access of that size at
+its address. A read gives what the device answers after the accesses so far, and a store changes no object; both are events
+(§5.1.2.3p6). Any other access through such a pointer is undefined. The value that \lean{main} returns can then depend on the input,
+so the quantifier over it stands outside: \lean{runSource}, \lean{runFile} and their theorems run the source with the devices and the input of the layout, and
+the process whose devices give that input does the same, with the same accesses in the same order. If the run accesses no
+device, the conclusion holds for every input (\lean{runFile_exit_nodev} is the old statement with this one hypothesis). And the
+statement says that the compiler gives the same file whatever the input is.
+A driver in the style of vendors' headers is covered,
+\begin{Verbatim}
+UART->ier |= 1;
+while (!(UART->lsr & 0x20)) ;
+UART->thr = c;
+\end{Verbatim}
+with a structure of volatile members at a constant address, or through a pointer that is kept, passed or in a table. Not covered are
+arrays of registers and what else needs arithmetic on such a pointer, which the semantics leaves
+undefined, and 64-bit registers on RV32.
+
 \paragraph{What it does not say.} The hypothesis on \lean{main} is about
 executions in which it returns. A program that diverges or has undefined
 behaviour in the surface semantics has no such execution, and the
@@ -266,7 +283,7 @@ defined with the relations for executions that complete, and two theorems say th
 \lean{while} and \lean{for} means (\lean{while_iff}, \lean{for_iff}). \lean{runFile_loop_spec} starts from the characters of the file, as
 \lean{runFile_exit_spec} does. If for every $n$ there is a memory after $n$ turns, then the process never
 fails, runs forever, and its accesses to devices are those of the source up to some turn, no others and no
-fewer. (As above, there are none in the fragment yet.) That there is a memory for every $n$ cannot be
+fewer, for each input of the devices with which the source makes these turns. That there is a memory for every $n$ cannot be
 computed. The author of the program proves it with an invariant: a property of the memory that one turn keeps
 (\lean{LProg.reaches_of_inv}). We did so for the program
 \begin{Verbatim}

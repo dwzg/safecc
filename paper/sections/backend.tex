@@ -351,9 +351,9 @@ with what a reset does not set (triggers, the test interface HTIF, pointer
 masking) off; and a function that the model leaves open, which cancels a load
 reservation, does nothing else. For two small programs Lean's kernel evaluates
 \lean{h}, and a state of the model that meets the other hypotheses is built from
-any state; only the open function remains a hypothesis. A program that accesses
-device registers has no value in the surface semantics (\cref{sec:looser}); for
-those the theorem starts from the core program (\lean{compile_sail}). And the
+any state; only the open function remains a hypothesis. The theorem from the source asks that the
+run accesses no device, as nothing ties the answers of the model's devices to the input of the source's run; for programs that
+do, the theorem starts from the core program (\lean{compile_sail}). And the
 default layout, made for QEMU's user mode, puts objects below the main memory of
 the Sail model's default board, so an executable for that board is compiled
 with another (\lean{--top}).
