@@ -540,6 +540,36 @@ if ! grep -q "note: main: a count of character type is passed directly to last: 
 fi
 echo "safe    ok   $n programs in the safe profile run as in the checked semantics and have the bound on their memory they should, $z with objects that are set to 0 say so, $r programs outside it are rejected"
 
+# Objects that do not fit below the top of the layout are rejected before their memory is made, which would not
+# end for these. A megabyte that fits below a small top goes
+# through (the stack ends above the 64 KB at the start of the memory, which Linux gives no process).
+for t in rv64 rv32; do
+  for size in "[2130706433]" "[5000000000000000000]" "[100000][100000][100000]"; do
+    echo "static char a$size; int main(void) { return sizeof a == 0; }" >"$dir/big.c"
+    for mode in "" --checked --safe; do
+      # shellcheck disable=SC2086
+      set +e; timeout 60 .lake/build/bin/safecc "$dir/big.c" -o "$dir/big.elf" --target "$t" $mode 2>"$dir/run.err"; status=$?; set -e
+      if [ "$status" -ne 1 ] || ! grep -q "the objects of static storage duration take\|not in the safe profile: object a" "$dir/run.err"; then
+        echo "size    FAIL char a$size ($t $mode): exit $status, $(head -n 1 "$dir/run.err")"; exit 1
+      fi
+    done
+  done
+  for size in 1044479 1114113; do
+    echo "static char a[$size]; int main(void) { a[$size - 1] = 7; return a[$size - 1] + a[0]; }" >"$dir/big.c"
+    set +e; timeout 60 .lake/build/bin/safecc "$dir/big.c" -o "$dir/big.elf" --target "$t" --top 0x1110000 2>"$dir/run.err"; status=$?; set -e
+    if [ "$size" = 1114113 ]; then
+      if [ "$status" -ne 1 ]; then echo "size    FAIL char a[$size] ($t): exit $status, it does not fit"; exit 1; fi
+      continue
+    fi
+    if [ "$status" -ne 0 ]; then echo "size    FAIL char a[$size] ($t): $(head -n 1 "$dir/run.err")"; exit 1; fi
+    if command -v "qemu-riscv${t#rv}" >/dev/null 2>&1; then
+      set +e; timeout 60 "qemu-riscv${t#rv}" "$dir/big.elf"; status=$?; set -e
+      if [ "$status" -ne 7 ]; then echo "size    FAIL char a[$size] ($t): exit $status, expected 7"; exit 1; fi
+    fi
+  done
+done
+echo "size    ok   objects that do not fit below the top are rejected at once, and one that fits runs"
+
 # Devices (C17 5.1.2.3p6, 6.7.3p7). The programs of tests/Device write to
 # a UART at 0x10000000 and poll its status register, as the `virt` machine
 # of QEMU has one (`--device 0x10000000:8:1`). In the interpreter (`safecc

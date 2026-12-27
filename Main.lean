@@ -298,6 +298,23 @@ def runSurface (t : Target) (file : String) (ly : Compiler.Layout := {}) (trace 
     | .error (.why (.halt .fuel)) => fail 125 "out of fuel"
     | .error (.why (.halt .stuck)) => fail 125 "stuck: no rule of the surface semantics applies"
 
+/-- Whether the objects of static storage duration (§6.2.4p3) can fit below the top of the layout `ly`, with the room for the
+stack: asked before the compiler makes their memory, byte by byte, which takes a second for a few megabytes and does not end for a
+program with gigabytes. The sum of the sizes leaves out what their alignment needs, so it is a lower bound: a program that this
+rejects is one that the compiler rejects later, as start-up has no memory for it or the parts of the executable do not lie apart. -/
+def objectsFit (t : Target) (ly : Compiler.Layout) (prog : C.Program) : Except String Unit :=
+  let T := (Front.Guard.layouts t.dataModel prog).getD []
+  let n := prog.globals.foldl (fun n g => n + ((C.sizeAlign t.dataModel T g.ty).map (·.1)).getD 0) 0
+  if n + ly.stackRoom ≤ ly.top then .ok () else
+  .error s!"the objects of static storage duration take {n} bytes, and there is room for {ly.top - ly.stackRoom} below the \
+    address {ly.top} (--top)"
+
+/-- Compile the core program for the target, without run-time checks or with them, if its objects can fit (`objectsFit`). -/
+def compileCore (t : Target) (checked : Bool) (ly : Compiler.Layout) (prog : C.Program) : Except String Compiler.Compiled := do
+  objectsFit t ly prog
+  let q ← Front.forTarget t prog checked
+  if checked then Compiler.compileChecked t q ly else Compiler.compile t q ly
+
 /-- The bound on the memory of a program that is compiled to `o` with run-time checks (`Safe.memBound`), as
 `Safe.compileBounded_wide` asks it: of the core program, on RV32 with as much less memory as the functions of the lowering may
 need (`Front.Wide.userPlatform`). -/
@@ -330,7 +347,7 @@ def profileFiles (t : Target) (files : List String) (ly : Compiler.Layout := {})
       noteZeros label zeros (IO.println ·)
       if sure then IO.println s!"{label}checks: each fires only in a run whose main would not return without them"
       else IO.println s!"{label}checks: one may fire in a run whose main would return without them"
-      match Front.forTarget t prog true >>= (Compiler.compileChecked t · ly) with
+      match compileCore t true ly prog with
       | .ok o =>
         match memBound t prog o with
         | .ok n =>
@@ -367,8 +384,7 @@ def compileFiles (t : Target) (files : List String) (out : String) (checked : Bo
       if !(← related t files prog) then
         notRelated label prog
         return 1
-    match Front.forTarget t prog checked >>= fun q =>
-        if checked then Compiler.compileChecked t q ly else Compiler.compile t q ly with
+    match compileCore t checked ly prog with
     | .ok o =>
       if bounded then
         if let .error e := memBound t prog o then
