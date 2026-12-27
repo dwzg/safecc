@@ -19,7 +19,7 @@ import sys
 import tempfile
 import time
 
-ESCAPES = ["\\n", "\\0", "\\12", "\\012", "\\x1", "\\x1b", "\\x1bcd", "\\u00e9", "\\U0001F600", "a", "1", "%d", "??/n"]
+ESCAPES = ["\\n", "\\0", "\\12", "\\012", "\\x1", "\\x1b", "\\x001b", "\\u00e9", "\\U0001F600", "a", "1", "%d", "??/n"]
 FRAMES = [("string literal", 'char s[] = "%s";\n'), ("wide string literal", 'int s = sizeof L"%s";\n'),
           ("character constant", "int c = '%s';\n"), ("argument of #", '#define S(x) #x\nchar s[] = S("%s");\n'),
           ("header name", '#if 0\n#include "%s"\n#endif\n')]
