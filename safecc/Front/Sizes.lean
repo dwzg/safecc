@@ -224,6 +224,19 @@ def check (t : safecc.Target) (p : Program) (dev : Nat → Nat → Bool) : Excep
   | some e => .error e
   | none => Safe.check t (Wide.withAdded t p true) dev
 
+/-- A call, by the function it is in and the function it calls, that passes an object or a value of character type itself for a
+count of character type, in the program with checks: that value may be a byte of a pointer (§6.2.6.1p4), and
+`Guard.relProgram` does not relate its check to it. `n + 0` is an `int` (§6.3.1.1p2), a number. -/
+def charCount (p : Program) : Option (Ident × Ident) :=
+  p.funs.findSome? fun fd => (stmtSubs fd.body).findSome? fun e => match e with
+    | .call _ (.funcAddr g) args =>
+      if args.any fun a => match a with
+        | .cast _ (.int k) (.binop .sub _ (.binop .add _ (.binop .shl _ (.cast _ (.int _) b) _) _) _) =>
+          k.isChar && (Guard.kindOf b).any (·.isChar) && !Guard.isNum b
+        | _ => false
+      then some (fd.name, g) else none
+    | _ => none
+
 /-- Whether the program is in the profile for the target `t`. -/
 def inside (t : safecc.Target) (p : Program) (dev : Nat → Nat → Bool) : Bool :=
   match check t p dev with

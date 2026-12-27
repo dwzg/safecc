@@ -1234,6 +1234,12 @@ def ptrPlus (p n : EV) (neg : Bool) : E EV := do
   let n' := if neg then .unop .neg pd (toKind pd n) else n.e
   return { e := .ptrAdd elem p.e n', t := p.t }
 
+/-- For the safe profile: the value of an integer constant expression (`iceExpr`, §6.6p6). Another expression that the
+elaborator could evaluate, as `2.5 || x`, stays with a check: the comparison with the program without checks
+(`Front.Guard.constVal?`) knows the integer operators only. -/
+def iceOf (v : EV) : E (Option Int) := do
+  if iceExpr v.e then intConstOf v else return none
+
 /-- The index `i` of an array of `len` elements, checked: the safe profile
 (`safecc.Safe.guardBound`) takes an array only with such an index. It is
 `((i << 0) + c) - c` in a signed type with the largest value `max`, where
@@ -1251,7 +1257,7 @@ def guardIndex (len : Nat) (i : EV) : E EV := do
   | .int ki =>
     let pd := ptrdiffKind dm
     -- a constant (§6.6p6) inside the array needs no check
-    let i ← (match ← intConstOf i with
+    let i ← (match ← iceOf i with
       | some v => pure (if dm.inRange ki v then { i with e := .intConst ki v } else i)
       | none => pure i)
     if let .intConst _ v := i.e then
@@ -1271,7 +1277,7 @@ def constTail : Expr → E Expr
   | .cast s d e => do return .cast s d (← constTail e)
   | .ptrAdd t (.decay l) n => do
     let pd := ptrdiffKind (← get).dm
-    match ← cval n with
+    match ← (if iceExpr n then cval n else return none) with
     | some (.int _ v) =>
       return .ptrAdd t (.decay l) (if (← get).dm.inRange pd v then .intConst pd v else n)
     | _ => return .ptrAdd t (.decay l) n

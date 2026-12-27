@@ -77,8 +77,9 @@ def isNum : Expr → Bool
   | _ => false
 
 /-- The value of an integer constant expression (§6.6p6), if `e` has the form
-of one: constants, their conversions (§6.3.1.3) and arithmetic operators on them
-(§6.5.5 to §6.5.7, §6.5.10 to §6.5.12), as `sizeof a / sizeof *a - 1`. -/
+of one: constants, their conversions (§6.3.1.3) and operators on them, as
+`sizeof a / sizeof *a - 1` or `N > 2 ? 1 : 0`. Of `&&`, `||` and `?:` only the operands
+that are evaluated (§6.5.13p4, §6.5.14p4, §6.5.15p4) have to have the form. -/
 def constVal? (dm : DataModel) : Expr → Option (IntKind × Int)
   | .intConst k v => if dm.inRange k v then some (k, v) else none
   | .cast _ (.int k) a => (constVal? dm a).map fun r => (k, dm.convert k r.2)
@@ -99,6 +100,39 @@ def constVal? (dm : DataModel) : Expr → Option (IntKind × Int)
         | .ok r => some (k, r)
         | .error _ => none
       else none
+    | none => none
+  | .unop .bnot k a =>
+    match constVal? dm a with
+    | some x => if x.1 = k then some (k, dm.bnot k x.2) else none
+    | none => none
+  | .lnot a =>
+    match constVal? dm a with
+    | some x => some (.int, if x.2 = 0 then 1 else 0)
+    | none => none
+  | .cmp op k a b =>
+    match constVal? dm a, constVal? dm b with
+    | some x, some y => if x.1 = k ∧ y.1 = k then some (.int, DataModel.cmp op x.2 y.2) else none
+    | _, _ => none
+  | .logAnd a b =>
+    match constVal? dm a with
+    | some x =>
+      if x.2 = 0 then some (.int, 0) else
+        match constVal? dm b with
+        | some y => some (.int, if y.2 = 0 then 0 else 1)
+        | none => none
+    | none => none
+  | .logOr a b =>
+    match constVal? dm a with
+    | some x =>
+      if x.2 = 0 then
+        match constVal? dm b with
+        | some y => some (.int, if y.2 = 0 then 0 else 1)
+        | none => none
+      else some (.int, 1)
+    | none => none
+  | .cond c a b =>
+    match constVal? dm c with
+    | some x => if x.2 = 0 then constVal? dm b else constVal? dm a
     | none => none
   | _ => none
 

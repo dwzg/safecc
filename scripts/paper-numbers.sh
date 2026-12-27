@@ -50,7 +50,7 @@ for t in rv64 rv32; do
     case "$(cat "$tmp/profile.txt")" in
       *"checks: each fires only"*) v=sure ;;
       *"checks: one may fire"*) v=loose ;;
-      *"checks: not the program"*) v=unrelated ;;
+      *"a limit or a fault of safecc"*) v=unrelated ;;
       *) v=outside ;;
     esac
     printf '%s\t%s\t%s\n' "$t" "$f" "$v"

@@ -687,7 +687,20 @@ theorem isNum_val (hm : MainInt ctx) {n : Nat} {env : C.Env} {e : Expr} (h : isN
       · unfold castVal; exact .throw _
     · cases h
 
-/-- The value of a constant that is converted. -/
+/-- What a number is as a condition (§6.8.4.1p2). -/
+theorem act_truth_int {k : IntKind} {x : Int} {m : Mem} : act (truth (.int k x)) m = .ok (x != 0, m) := rfl
+
+theorem act_truthVal_int {k : IntKind} {x : Int} {m : Mem} :
+    act (truthVal (.int k x)) m = .ok (.int .int (if x = 0 then 0 else 1), m) := by
+  by_cases h : x = 0 <;>
+    simp [truthVal, truth, intVal, h, act, bind, StateT.bind, Except.bind, pure, StateT.pure, Except.pure]
+
+theorem act_lnotVal_int {k : IntKind} {x : Int} {m : Mem} :
+    act (lnotVal (.int k x)) m = .ok (.int .int (if x = 0 then 1 else 0), m) := by
+  by_cases h : x = 0 <;>
+    simp [lnotVal, truth, intVal, h, act, bind, StateT.bind, Except.bind, pure, StateT.pure, Except.pure]
+
+/-- The value of an expression that has the form of an integer constant expression (§6.6p6). -/
 theorem constVal?_val {e : Expr} : ∀ {n : Nat} {env : C.Env} {k : IntKind} {x : Int},
     constVal? ctx.dm e = some (k, x) → ∀ {m m' : Mem} {v : Value}, evalRv ctx env n e m = .ok (v, m') →
       v = .int k x ∧ m' = m := by
@@ -782,6 +795,190 @@ theorem constVal?_val {e : Expr} : ∀ {n : Nat} {env : C.Env} {k : IntKind} {x 
           simp [unopVal, asIntOf, hr, liftUB, act, bind, StateT.bind, Except.bind, pure, StateT.pure, Except.pure]
         rw [hc] at hw
         cases hw; exact ⟨rfl, rfl⟩
+  | case12 a x hx ih =>
+    intro n env k1 z hc m m' w hw
+    cases hc
+    obtain ⟨kx, x⟩ := x
+    dsimp only at ⊢
+    cases n with
+    | zero => rw [evalRv] at hw; cases hw
+    | succ n =>
+      rw [evalRv] at hw
+      simp only [bind, StateT.bind, Except.bind] at hw
+      cases ha : evalRv ctx env n a m with
+      | error e => simp only [ha] at hw; cases hw
+      | ok r1 =>
+        obtain ⟨v1, m1⟩ := r1
+        obtain ⟨rfl, rfl⟩ := ih hx ha
+        simp only [ha] at hw
+        have hc : act (unopVal ctx .bnot kx (.int kx x)) m1 = .ok (.int kx (ctx.dm.bnot kx x), m1) := by
+          simp [unopVal, asIntOf, act, bind, StateT.bind, Except.bind, pure, StateT.pure, Except.pure]
+        rw [hc] at hw
+        cases hw; exact ⟨rfl, rfl⟩
+  | case15 a x hx ih =>
+    intro n env k1 z hc m m' w hw
+    cases hc
+    obtain ⟨kx, x⟩ := x
+    cases n with
+    | zero => rw [evalRv] at hw; cases hw
+    | succ n =>
+      rw [evalRv] at hw
+      simp only [bind, StateT.bind, Except.bind] at hw
+      cases ha : evalRv ctx env n a m with
+      | error e => simp only [ha] at hw; cases hw
+      | ok r1 =>
+        obtain ⟨v1, m1⟩ := r1
+        obtain ⟨rfl, rfl⟩ := ih hx ha
+        simp only [ha, act_lnotVal_int] at hw
+        cases hw; exact ⟨rfl, rfl⟩
+  | case17 op k a b x y hy hx hk iha ihb =>
+    intro n env k1 z hc m m' w hw
+    cases hc
+    obtain ⟨kx, x⟩ := x
+    obtain ⟨ky, y⟩ := y
+    dsimp only at hk ⊢
+    obtain ⟨rfl, rfl⟩ := hk
+    cases n with
+    | zero => rw [evalRv] at hw; cases hw
+    | succ n =>
+      rw [evalRv] at hw
+      simp only [bind, StateT.bind, Except.bind] at hw
+      cases ha : evalRv ctx env n a m with
+      | error e => simp only [ha] at hw; cases hw
+      | ok r1 =>
+        obtain ⟨v1, m1⟩ := r1
+        obtain ⟨rfl, rfl⟩ := iha hx ha
+        have ho : act (asIntOf ky (.int ky x)) m1 = .ok (x, m1) := by
+          simp [asIntOf, act, pure, StateT.pure, Except.pure]
+        simp only [ha, ho] at hw
+        cases hb : evalRv ctx env n b m1 with
+        | error e => simp only [hb] at hw; cases hw
+        | ok r2 =>
+          obtain ⟨v2, m2⟩ := r2
+          obtain ⟨rfl, rfl⟩ := ihb hy hb
+          have hc : act (cmpVal op ky x (.int ky y)) m2 = .ok (.int .int (DataModel.cmp op x y), m2) := by
+            simp [cmpVal, asIntOf, act, bind, StateT.bind, Except.bind, pure, StateT.pure, Except.pure]
+          simp only [hb, hc] at hw
+          cases hw; exact ⟨rfl, rfl⟩
+  | case20 a b x hx h0 iha =>
+    intro n env k1 z hc m m' w hw
+    cases hc
+    obtain ⟨kx, x⟩ := x
+    dsimp only at h0
+    subst h0
+    cases n with
+    | zero => rw [evalRv] at hw; cases hw
+    | succ n =>
+      rw [evalRv] at hw
+      simp only [bind, StateT.bind, Except.bind] at hw
+      cases ha : evalRv ctx env n a m with
+      | error e => simp only [ha] at hw; cases hw
+      | ok r1 =>
+        obtain ⟨v1, m1⟩ := r1
+        obtain ⟨rfl, rfl⟩ := iha hx ha
+        simp only [ha, act_truth_int] at hw
+        cases hw; exact ⟨rfl, rfl⟩
+  | case21 a b x hx h0 y hy iha ihb =>
+    intro n env k1 z hc m m' w hw
+    cases hc
+    obtain ⟨kx, x⟩ := x
+    obtain ⟨ky, y⟩ := y
+    dsimp only at h0
+    cases n with
+    | zero => rw [evalRv] at hw; cases hw
+    | succ n =>
+      rw [evalRv] at hw
+      simp only [bind, StateT.bind, Except.bind] at hw
+      cases ha : evalRv ctx env n a m with
+      | error e => simp only [ha] at hw; cases hw
+      | ok r1 =>
+        obtain ⟨v1, m1⟩ := r1
+        obtain ⟨rfl, rfl⟩ := iha hx ha
+        simp only [ha, act_truth_int, bne_iff_ne, ne_eq, h0, not_false_eq_true, ↓reduceIte] at hw
+        simp only [bind, StateT.bind, Except.bind] at hw
+        cases hb : evalRv ctx env n b m1 with
+        | error e => simp only [hb] at hw; cases hw
+        | ok r2 =>
+          obtain ⟨v2, m2⟩ := r2
+          obtain ⟨rfl, rfl⟩ := ihb hy hb
+          simp only [hb, act_truthVal_int] at hw
+          cases hw; exact ⟨rfl, rfl⟩
+  | case24 a b x hx h0 y hy iha ihb =>
+    intro n env k1 z hc m m' w hw
+    cases hc
+    obtain ⟨kx, x⟩ := x
+    obtain ⟨ky, y⟩ := y
+    dsimp only at h0
+    subst h0
+    cases n with
+    | zero => rw [evalRv] at hw; cases hw
+    | succ n =>
+      rw [evalRv] at hw
+      simp only [bind, StateT.bind, Except.bind] at hw
+      cases ha : evalRv ctx env n a m with
+      | error e => simp only [ha] at hw; cases hw
+      | ok r1 =>
+        obtain ⟨v1, m1⟩ := r1
+        obtain ⟨rfl, rfl⟩ := iha hx ha
+        simp only [ha, act_truth_int, bne_self_eq_false, Bool.false_eq_true, ↓reduceIte] at hw
+        simp only [bind, StateT.bind, Except.bind] at hw
+        cases hb : evalRv ctx env n b m1 with
+        | error e => simp only [hb] at hw; cases hw
+        | ok r2 =>
+          obtain ⟨v2, m2⟩ := r2
+          obtain ⟨rfl, rfl⟩ := ihb hy hb
+          simp only [hb, act_truthVal_int] at hw
+          cases hw; exact ⟨rfl, rfl⟩
+  | case26 a b x hx h0 iha =>
+    intro n env k1 z hc m m' w hw
+    cases hc
+    obtain ⟨kx, x⟩ := x
+    dsimp only at h0
+    cases n with
+    | zero => rw [evalRv] at hw; cases hw
+    | succ n =>
+      rw [evalRv] at hw
+      simp only [bind, StateT.bind, Except.bind] at hw
+      cases ha : evalRv ctx env n a m with
+      | error e => simp only [ha] at hw; cases hw
+      | ok r1 =>
+        obtain ⟨v1, m1⟩ := r1
+        obtain ⟨rfl, rfl⟩ := iha hx ha
+        simp only [ha, act_truth_int, bne_iff_ne, ne_eq, h0, not_false_eq_true, ↓reduceIte] at hw
+        cases hw; exact ⟨rfl, rfl⟩
+  | case28 c a b x hx h0 ihc ihb =>
+    intro n env k1 z hc m m' w hw
+    obtain ⟨kx, x⟩ := x
+    dsimp only at h0
+    subst h0
+    cases n with
+    | zero => rw [evalRv] at hw; cases hw
+    | succ n =>
+      rw [evalRv] at hw
+      simp only [bind, StateT.bind, Except.bind] at hw
+      cases ha : evalRv ctx env n c m with
+      | error e => simp only [ha] at hw; cases hw
+      | ok r1 =>
+        obtain ⟨v1, m1⟩ := r1
+        obtain ⟨rfl, rfl⟩ := ihc hx ha
+        simp only [ha, act_truth_int, bne_self_eq_false, Bool.false_eq_true, ↓reduceIte] at hw
+        exact ihb hc hw
+  | case29 c a b x hx h0 ihc iha =>
+    intro n env k1 z hc m m' w hw
+    obtain ⟨kx, x⟩ := x
+    dsimp only at h0
+    cases n with
+    | zero => rw [evalRv] at hw; cases hw
+    | succ n =>
+      rw [evalRv] at hw
+      simp only [bind, StateT.bind, Except.bind] at hw
+      cases ha : evalRv ctx env n c m with
+      | error e => simp only [ha] at hw; cases hw
+      | ok r1 =>
+        obtain ⟨v1, m1⟩ := r1
+        obtain ⟨rfl, rfl⟩ := ihc hx ha
+        simp only [ha, act_truth_int, bne_iff_ne, ne_eq, h0, not_false_eq_true, ↓reduceIte] at hw
+        exact iha hc hw
   | _ => intro n env k x hc; cases hc
 
 end safecc.Front.Guard

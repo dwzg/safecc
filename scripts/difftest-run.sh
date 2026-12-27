@@ -410,14 +410,9 @@ for f in tests/Run/safe/*.c tests/Run/safe/recursive/*.c tests/Run/safe/trap/*.c
     if ! grep -q "$bound" "$dir/run.out"; then
       echo "safe    FAIL $name ($1): --profile says $(tail -n 1 "$dir/run.out"), expected '$bound'"; exit 1
     fi
-    # The program with checks has to be the one without them with checks put in
-    # (Front.Guard.relProgram), or no theorem says what the checks have to do with the
-    # source. Those with a counted pointer check what the source does not say.
-    case "$name" in counted) related=0 ;; *) related=1 ;; esac
-    if grep -q "checks: not the program" "$dir/run.out"; then same=0; else same=1; fi
-    if [ "$same" -ne "$related" ]; then
-      echo "safe    FAIL $name ($1): $(grep "checks: " "$dir/run.out")"; exit 1
-    fi
+    # --profile, --safe and --bounded reject a program with checks that is not shown to be the
+    # one without them with checks put in (Front.Guard.relProgram): no theorem says what
+    # its checks have to do with the source. Those of tests/Run/safe/unrelated are such ones.
     set +e; .lake/build/bin/safecc --run --safe "$f" --target "$1" 2>"$dir/run.err"; status=$?; set -e
     if [ "$status" -ne "$want" ] || [ -s "$dir/run.err" ]; then
       echo "safe    FAIL $name ($1): the checked semantics exits $status, expected $want"; exit 1
@@ -514,20 +509,22 @@ for f in tests/Run/safe/zero/*.c tests/Run/safe/zero/recursive/*.c; do
   z=$((z + 1))
 done
 r=0
-for f in tests/Run/safe/reject/*.c; do
+for f in tests/Run/safe/reject/*.c tests/Run/safe/unrelated/*.c; do
   name="$(basename "$f" .c)"
+  why="not in the safe profile"
+  case "$f" in */unrelated/*) why="a limit or a fault of safecc, not of the program" ;; esac
   for t in rv64 rv32; do
     set +e; .lake/build/bin/safecc --profile "$f" --target "$t" >/dev/null 2>"$dir/run.err"; status=$?; set -e
-    if [ "$status" -ne 1 ] || ! grep -q "not in the safe profile" "$dir/run.err"; then
+    if [ "$status" -ne 1 ] || ! grep -q "$why" "$dir/run.err"; then
       echo "safe    FAIL $name ($t): --profile does not reject it (exit $status)"; exit 1
     fi
     rm -f "$dir/safe.elf"
     set +e; .lake/build/bin/safecc "$f" -o "$dir/safe.elf" --target "$t" --safe 2>"$dir/run.err"; status=$?; set -e
-    if [ "$status" -ne 1 ] || ! grep -q "not in the safe profile" "$dir/run.err" || [ -e "$dir/safe.elf" ]; then
+    if [ "$status" -ne 1 ] || ! grep -q "$why" "$dir/run.err" || [ -e "$dir/safe.elf" ]; then
       echo "safe    FAIL $name ($t): --safe does not reject it (exit $status)"; exit 1
     fi
     set +e; .lake/build/bin/safecc "$f" -o "$dir/safe.elf" --target "$t" --bounded 2>"$dir/run.err"; status=$?; set -e
-    if [ "$status" -ne 1 ] || ! grep -q "not in the safe profile" "$dir/run.err" || [ -e "$dir/safe.elf" ]; then
+    if [ "$status" -ne 1 ] || ! grep -q "$why" "$dir/run.err" || [ -e "$dir/safe.elf" ]; then
       echo "safe    FAIL $name ($t): --bounded does not reject it (exit $status)"; exit 1
     fi
   done
@@ -536,6 +533,10 @@ done
 .lake/build/bin/safecc --profile tests/Run/safe/reject/zero_large.c >/dev/null 2>"$dir/run.err" || true
 if ! grep -q "note: main: buf has more than" "$dir/run.err"; then
   echo "safe    FAIL zero_large: nothing says that the object is too large to be set to 0"; exit 1
+fi
+.lake/build/bin/safecc --profile tests/Run/safe/unrelated/count_char.c >/dev/null 2>"$dir/run.err" || true
+if ! grep -q "note: main: a count of character type is passed directly to last: write n + 0" "$dir/run.err"; then
+  echo "safe    FAIL count_char: nothing says what helps"; exit 1
 fi
 echo "safe    ok   $n programs in the safe profile run as in the checked semantics and have the bound on their memory they should, $z with objects that are set to 0 say so, $r programs outside it are rejected"
 

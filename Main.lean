@@ -150,6 +150,22 @@ def notSafe (t : Target) (label : String) (prog : C.Program) (e : String) : IO U
       IO.eprintln s!"{label}note: {sourceName f}: {sourceName x} has more than {Front.Zero.most} scalars, so it is not \
         set to zero where it is declared"
 
+/-- Whether `prog`, the program of the files with the checks of the safe profile, is shown to be the program without them
+with checks put in: `Front.Guard.relProgram`, which the theorems from the source ask for (`driver_compileSafe_src`). With
+`loose`, a check may also fire in a run whose `main` would return without it. -/
+def related (t : Target) (files : List String) (prog : C.Program) (loose : Bool := true) : IO Bool := do
+  match (← elabFiles t files).1 with
+  | .ok (q, _) => return Front.Guard.relProgram loose t.dataModel prog q
+  | .error _ => return false
+
+/-- Say that the program is rejected because it is not `related`, and what helps, if that is known. -/
+def notRelated (label : String) (prog : C.Program) : IO Unit := do
+  IO.eprintln s!"{label}the program with the checks of the safe profile could not be shown to be this program with checks \
+    put in: a limit or a fault of safecc, not of the program"
+  if let some (f, g) := Front.Sizes.charCount prog then
+    IO.eprintln s!"{label}note: {sourceName f}: a count of character type is passed directly to {sourceName g}: write n + 0 for \
+      the argument n"
+
 /-- A number of the command line: decimal, or hexadecimal after `0x`. -/
 def parseNat (s : String) : Option Nat :=
   if s.startsWith "0x" || s.startsWith "0X" then
@@ -228,6 +244,9 @@ def runFiles (t : Target) (files : List String) (lowered : Bool := false)
       if let .error e := Front.Sizes.check t prog (C.Interp.inDevice pf) then
         notSafe t label prog e
         return 1
+      if !(← related t files prog) then
+        notRelated label prog
+        return 1
       noteZeros label zeros
     match if checked then Compiler.runCheckedTrace t prog (steps := 4000000000) pf
         else C.runTrace t prog pf (fuel := 100000000) with
@@ -299,19 +318,18 @@ def profileFiles (t : Target) (files : List String) (ly : Compiler.Layout := {})
   let (checked, label) ← elabFiles t files true (dev := dev)
   let zeros := (checked.toOption.map (·.2)).getD []
   let checked := checked.map (·.1)
-  let (plain, _) ← elabFiles t files
   match checked with
   | .ok prog =>
     match Front.Sizes.check t prog dev with
     | .ok () =>
+      let sure ← related t files prog false
+      if !sure && !(← related t files prog) then
+        notRelated label prog
+        return 1
       IO.println s!"{label}in the safe profile"
       noteZeros label zeros (IO.println ·)
-      let rel (loose : Bool) := match plain with
-        | .ok (q, _) => Front.Guard.relProgram loose t.dataModel prog q
-        | _ => false
-      if rel false then IO.println s!"{label}checks: each fires only in a run whose main would not return without them"
-      else if rel true then IO.println s!"{label}checks: one may fire in a run whose main would return without them"
-      else IO.println s!"{label}checks: not the program without them with checks put in"
+      if sure then IO.println s!"{label}checks: each fires only in a run whose main would not return without them"
+      else IO.println s!"{label}checks: one may fire in a run whose main would return without them"
       match Front.forTarget t prog true >>= (Compiler.compileChecked t · ly) with
       | .ok o =>
         match memBound t prog o with
@@ -345,6 +363,9 @@ def compileFiles (t : Target) (files : List String) (out : String) (checked : Bo
     if safe then
       if let .error e := Front.Sizes.check t prog dev then
         notSafe t label prog e
+        return 1
+      if !(← related t files prog) then
+        notRelated label prog
         return 1
     match Front.forTarget t prog checked >>= fun q =>
         if checked then Compiler.compileChecked t q ly else Compiler.compile t q ly with

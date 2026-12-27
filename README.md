@@ -166,10 +166,12 @@ repository has:
   `--safe` writes exits with it, or a check has ended it with status 134
   (`safecc.Safe.driver_compileSafe_src`); where the inserted checks can
   only fire on undefined behaviour of that semantics, it exits with the
-  value. This holds for programs of one file for which the comparison of
-  the program with checks and the one without succeeds
-  (`safecc.Front.Guard.relProgram`): it does not where a count
-  of a character type is passed from an object. `safecc --profile FILE...` says
+  value. This holds for programs of one file. The theorem asks for a comparison of
+  the program with checks and the one without
+  (`safecc.Front.Guard.relProgram`), and `--safe` and `--bounded` reject a program
+  for which it fails, which is a limit or a fault of safecc, not of the program: where a value
+  of a character type is itself passed for a count of a character type (write `n + 0`).
+  `safecc --profile FILE...` says
   whether a program is in the profile, and what the comparison gives;
 - a bound on the memory a program takes (`safecc --bounded FILE... -o
   OUT`, `safecc.Safe.memBound`): the bytes of objects with automatic

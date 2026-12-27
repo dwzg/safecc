@@ -728,7 +728,7 @@ def elabCounted : Nat → List Ast.Expr → List CType → List (Nat × Nat) →
       match known, lens, vars with
       | true, len :: more, [] =>
         let len := more.foldl min len
-        match ← intConstOf cnt with
+        match ← iceOf cnt with
         | some c =>
           if 0 ≤ c ∧ c ≤ len then out := out.set! j (.intConst kc c)
           else out := out.set! j (toKind kc (← guardIndex (len + 1) cnt))
@@ -741,7 +741,7 @@ def elabCounted : Nat → List Ast.Expr → List CType → List (Nat × Nat) →
           if !same then out := out.set! j (toKind kc (← guardCount cn kn false cnt))
       | _, _, _ =>
         -- a constant, for a pointer the check of the profile finds the number for
-        if let some c ← intConstOf cnt then
+        if let some c ← iceOf cnt then
           if s.dm.inRange kc c then out := out.set! j (.intConst kc c)
     for i in (counts.map (·.1)).eraseDups do
       if let some e := out[i]? then out := out.set! i (← constTail e)

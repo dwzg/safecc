@@ -30,7 +30,9 @@ static long total(const long *__counted_by(n) p, unsigned char n) {
   return s;
 }
 
-static long of(const struct buf *b) { return total(b->v, b->len); }
+/* The sum is an int (6.3.1.1p2): a character object itself as the count is in
+   safe/unrelated/count_char.c. */
+static long of(const struct buf *b) { return total(b->v, b->len + 0); }
 
 static void swap(int *__counted_by(n) p, int n, int i, int j) {
   if (i < 0 || j < 0 || i >= n || j >= n) return;
