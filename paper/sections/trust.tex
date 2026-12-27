@@ -248,13 +248,13 @@ again. \mutantsCaught{} of \mutantsAll{} mutants were caught,
 among them integer subtraction with its operands swapped, the integer conversion on
 assignment dropped, a structure member placed one byte late, a bit-field
 store one bit short, \lean{&&} and \lean{||} swapped, and floating
-subtraction with its operands swapped. Four survive, and the tests catch them. One leaves the types
-that a parameter list declares out of scope in the body of the function; no parameter list in the
-fragment declares a type. Two put faults back that the compiler had until 2026-12-26: a volatile
+subtraction with its operands swapped. One survives, and the tests catch it: it leaves the types
+that a parameter list declares out of scope in the body of the function, and no parameter list in the
+fragment declares a type. Three others survived when we first ran them, on 2026-12-26. Two of them put faults back that the
+compiler had until that day: a volatile
 pointer that is loaded twice for one read, and an assignment to a volatile bit-field that loses a store to its
-neighbour. The last accesses a volatile bit-field in too few bytes. When we ran them, these objects were outside
-the fragment, so no theorem
-said anything about them. The floating subtraction had survived the first
+neighbour. The third accesses a volatile bit-field in too few bytes. Volatile pointers and bit-fields were outside the
+fragment then; a day later they were in it, and the proofs caught all three. The floating subtraction had survived the first
 run (a2561af, 2026-12-21): floating types were outside the fragment then,
 the function for the subtraction was proved (\cref{sec:fp}), but no theorem
 said with which operands the elaborator calls it. A caught mutant is weaker
@@ -297,7 +297,8 @@ pointer in \lean{==}, octal escapes of two digits, the wrong type of a large
 decimal constant, a floating constant cut off instead of rounded,
 \lean{i + i++} without undefined behaviour, three rewrites of declarations
 that change the meaning (\cref{sec:elaborator}), two wrong choices of the object that keeps an address
-during an assignment, after which a valid program has no value, a typedef name accepted
+during an assignment, after which a valid program has no value, two bit-fields in one byte taken for one object, which
+makes assignments to both unsequenced, a typedef name accepted
 beside another type specifier, an \lean{_Atomic} before a parenthesis taken for a qualifier, and in
 the preprocessor a \texttt{\textbackslash} that \texttt{\#} does not escape,
 \texttt{\%:\%:} not taken for \texttt{\#\#}, and in \texttt{\#if} the wrong
