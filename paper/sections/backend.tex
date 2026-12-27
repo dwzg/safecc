@@ -213,10 +213,9 @@ fail either, returns the same value or runs forever as it does, and shows the sa
 with run-time checks, whose functions divide by zero where C leaves an operation undefined: in the checked
 semantics the lowered program is then ended by a check exactly when the core program is. The theorem on control loops
 (\cref{sec:loops}) uses this proof on RV32. The driver does not use the lowering with checks yet: with
-\lean{--checked} and \lean{--safe} it still has the old one, tested and not proved. The new order of evaluation costs up to
-14\,\% more instructions in a loop that does little else than \lean{*p += x}. The 32~programs of
-\lean{tests/Run} that have such assignments execute at most 0.3\,\% more, and of 16 held-out programs that we counted one, with
-such a loop, 12\,\% and the others at most 0.4\,\%.
+\lean{--checked} and \lean{--safe} it still has the old one, tested and not proved. The proved lowering costs little against the old one:
+of 16 held-out programs that we counted, one executes 4\,\% more instructions and the others at most 0.4\,\%; a loop that does little else than
+\lean{a[i] += x} executes 7\,\% fewer, and one with a multiplication, \lean{*p *= x}, 11\,\% more.
 
 \subsection{Devices and traces}
 

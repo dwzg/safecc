@@ -442,6 +442,13 @@ edit safecc/Front/Wide/Trans.lean
 -  | .shr => some (if chk then (if sg then "crsars" else "crshru") else if sg then "rsar" else "rshr")
 +  | .shr => some (if chk then (if sg then "crsars" else "crshru") else "rshr")
 
+mutant wide-words-carry
+kind backend
+what a[i] += y with a 64-bit a[i] on RV32 carries one into the high word also where the low word of a[i] is 0
+edit safecc/Front/Wide/Trans.lean
+-  let less (e : Expr) : Expr := .cast I U (.cmp .lt .uint (ld e "lo") (ld r "lo"))
++  let less (e : Expr) : Expr := .cast I U (.cmp .le .uint (ld e "lo") (ld r "lo"))
+
 mutant wide-chk-count
 kind backend
 what with checks, a 64-bit count of a shift on RV32 is reduced to its low word
