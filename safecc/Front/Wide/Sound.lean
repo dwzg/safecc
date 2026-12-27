@@ -413,12 +413,16 @@ theorem bin_sound (hd : ctx.dm = .ilp32) {op : DataModel.ArithOp} {k : IntKind} 
     simp only [binopVal, h3, ite_true, asPromInt, hd, HV.int, bind, StateT.bind, Except.bind, pure, StateT.pure,
       Except.pure, h1, liftUB]
   · rename_i x y
-    obtain ⟨rfl, rfl, h⟩ := h
-    refine ⟨.int .int (x - y), ?_, rfl, h⟩
-    rw [hb.1]
-    simp [binopVal, DataModel.ArithOp.isShift, asIntOf, hd, HV.int, bind, StateT.bind, Except.bind, pure,
-      StateT.pure, Except.pure, DataModel.arith, DataModel.wrapOrOverflow, DataModel.isSigned,
-      (inRange_int _).2 h, liftUB]
+    obtain ⟨rfl, ⟨rfl, h⟩ | ⟨rfl, rfl⟩⟩ := h
+    · refine ⟨.int .int (x - y), ?_, rfl, h⟩
+      rw [hb.1]
+      simp [binopVal, DataModel.ArithOp.isShift, asIntOf, hd, HV.int, bind, StateT.bind, Except.bind, pure,
+        StateT.pure, Except.pure, DataModel.arith, DataModel.wrapOrOverflow, DataModel.isSigned,
+        (inRange_int _).2 h, liftUB]
+    · refine ⟨.int .int x, ?_, rfl, ha.2⟩
+      rw [hb.1]
+      simp [binopVal, DataModel.ArithOp.isShift, asIntOf, hd, HV.int, bind, StateT.bind, Except.bind, pure,
+        StateT.pure, Except.pure, DataModel.arith, (inRange_int _).2 ha.2, liftUB]
   · exact h.elim
 
 theorem cmp_sound {op : DataModel.CmpOp} {k : IntKind} {a b : HV} {v w : Value} (ha : HR a v) (hb : HR b w)
@@ -1113,21 +1117,18 @@ end
 structure Linked (ctx : Ctx Stmt) (fd : FunDef) : Prop where
   ptr : ∃ p id, ctx.funPtrs.lookup fd.name = some p ∧ p.prov = .alloc id ∧ ctx.funcs.lookup id = some fd
 
-/-- **A function that is `FnOk` does what its specification says when it is
-called.** -/
-theorem FnOk.calls (hT : TC ctx) {F : Fns} (hF : ∀ g s, F g = some s → Calls ctx g s) {fd : FunDef} {s : HFn}
-    (hl : Linked ctx fd) (h : FnOk F fd s) : Calls ctx fd.name s := by
-  obtain ⟨p, id, hp, hid, hf⟩ := hl.ptr
-  obtain ⟨hty, hnd, hvoid, hok⟩ := h
-  refine ⟨p, hp, fun hs vs hpre hvs m hb => ?_⟩
-  obtain ⟨hat, hpt, hrt, hw⟩ := hok hs hpre
-  rw [hty]
+/-- The start of a call: the parameters have the arguments, or there is no room (§6.5.2.2p7). -/
+theorem enter_sound (hT : TC ctx) {fd : FunDef} {p : Pointer} {id : AllocId} (hp : ctx.funPtrs.lookup fd.name = some p)
+    (hid : p.prov = .alloc id) (hf : ctx.funcs.lookup id = some fd) (hnd : (fd.params.map (·.1)).Nodup)
+    {hs : List HV} (hat : hs.map HV.ty = fd.params.map (·.2)) (hpt : ∀ d ∈ fd.params, okTy d.2 = true)
+    {vs : List Value} (hvs : HAs hs vs) {m : Mem} (hb : Fp.Base ctx m) :
+    enterFun ctx fd.type (.ptr p) vs m = .error .outOfMemory ∨
+    ∃ es ids m3, enterFun ctx fd.type (.ptr p) vs m = .ok ((fd, es, ids), m3) ∧
+      Rep ctx m (m.frames + ctx.platform.frame fd.name) es (params fd.params hs []) m3 ∧
+      ids.map Provenance.alloc = es.map (·.2.prov) := by
   have hlim : m.limit ≤ 4294967296 := by have := hb.limit; rw [hT.dm] at this; exact this
   have hal : vs.length = fd.params.length := by
     rw [← HAs_length hvs]; simpa using congrArg List.length hat
-  refine Run.succ (d := fun f => act (enterFun ctx fd.type (.ptr p) vs) >>= fun r =>
-    execStmt ctx r.2.1 f r.1.body none >>= fun out => act (leaveFun ctx r.1 r.2.2 out))
-    (fun f => by rw [callFun]) ?_
   -- the function is found, and its frame is taken
   obtain ⟨id', a, e1, e2, e3⟩ := hb.funs fd.name p hp
   rw [hid] at e1; cases e1
@@ -1135,7 +1136,7 @@ theorem FnOk.calls (hT : TC ctx) {F : Fns} (hF : ∀ g s, F g = some s → Calls
     simp only [lookupFun, hid, hf, bind, StateT.bind, Except.bind, get, getThe, MonadStateOf.get,
       StateT.get, pure, Except.pure, e2, e3, beq_self_eq_true, ite_true, StateT.pure]
   by_cases hroom : ctx.platform.frameRoom < m.frames + ctx.platform.frame fd.name
-  · refine Run.bind (P := fun _ _ => False) (Run.act (.lim (e := .outOfMemory) ?_ trivial trivial)) (fun _ _ h => h.elim)
+  · refine .inl ?_
     simp only [enterFun, asPtr, bind, StateT.bind, Except.bind, pure, StateT.pure, Except.pure, hlk]
     simp [pushFrame, bind, StateT.bind, Except.bind, get, getThe, MonadStateOf.get, StateT.get, pure,
       Except.pure, hroom, throw, throwThe, MonadExceptOf.throw, StateT.lift]
@@ -1147,7 +1148,7 @@ theorem FnOk.calls (hT : TC ctx) {F : Fns} (hF : ∀ g s, F g = some s → Calls
   generalize ({ m with frames := m.frames + ctx.platform.frame fd.name } : Mem) = m1 at *
   have htys' : (fd.type != fd.type ∨ fd.params.length != vs.length) ↔ False := by simp [hal]
   rcases allocs_sound hT fd.params [] [] [] m1 hm1 hpt with h' | ⟨es, ids, m2, g1, g2, g3, g4⟩
-  · refine Run.bind (P := fun _ _ => False) (Run.act (.lim (e := .outOfMemory) ?_ trivial trivial)) (fun _ _ h => h.elim)
+  · refine .inl ?_
     have h'' : allocObjects ctx [] fd.params m1 = .error .outOfMemory := h'
     simp only [enterFun, asPtr, bind, StateT.bind, Except.bind, pure, StateT.pure, Except.pure, hlk,
       hpush, bindParams, htys', ite_false, h'']
@@ -1156,11 +1157,27 @@ theorem FnOk.calls (hT : TC ctx) {F : Fns} (hF : ∀ g s, F g = some s → Calls
   have g2' : Rep ctx m (m.frames + ctx.platform.frame fd.name) es (news fd.params [] ++ []) m2 := by
     rw [List.append_nil]; exact g2
   obtain ⟨m3, k1, k2⟩ := args_sound hT fd.params hs vs [] m2 g2' hvs hat hpt hnd
-  refine Run.bind (Run.act (P := fun r m' => r = (fd, es, ids) ∧ m' = m3) (.ok ?_ ⟨rfl, rfl⟩)) ?_
-  · simp only [enterFun, asPtr, bind, StateT.bind, Except.bind, pure, StateT.pure, Except.pure, hlk,
-      hpush, bindParams, htys', ite_false, g1']
-    simp only [bind, pure] at k1
-    erw [k1]
+  refine .inr ⟨es, ids, m3, ?_, k2, g4⟩
+  simp only [enterFun, asPtr, bind, StateT.bind, Except.bind, pure, StateT.pure, Except.pure, hlk,
+    hpush, bindParams, htys', ite_false, g1']
+  simp only [bind, pure] at k1
+  erw [k1]
+
+/-- **A function that is `FnOk` does what its specification says when it is
+called.** -/
+theorem FnOk.calls (hT : TC ctx) {F : Fns} (hF : ∀ g s, F g = some s → Calls ctx g s) {fd : FunDef} {s : HFn}
+    (hl : Linked ctx fd) (h : FnOk F fd s) : Calls ctx fd.name s := by
+  obtain ⟨p, id, hp, hid, hf⟩ := hl.ptr
+  obtain ⟨hty, hnd, hvoid, hok⟩ := h
+  refine ⟨p, hp, fun hs vs hpre hvs m hb => ?_⟩
+  obtain ⟨hat, hpt, hrt, hw⟩ := hok hs hpre
+  rw [hty]
+  refine Run.succ (d := fun f => act (enterFun ctx fd.type (.ptr p) vs) >>= fun r =>
+    execStmt ctx r.2.1 f r.1.body none >>= fun out => act (leaveFun ctx r.1 r.2.2 out))
+    (fun f => by rw [callFun]) ?_
+  rcases enter_sound hT hp hid hf hnd hat hpt hvs hb with h' | ⟨es, ids, m3, h', k2, g4⟩
+  · exact Run.bind (P := fun _ _ => False) (Run.act (.lim h' trivial trivial)) (fun _ _ h => h.elim)
+  refine Run.bind (Run.act (P := fun r m' => r = (fd, es, ids) ∧ m' = m3) (.ok h' ⟨rfl, rfl⟩)) ?_
   rintro _ _ ⟨rfl, rfl⟩
   -- the body
   refine Run.andThen (wp_sound hT hF hb fd.body k2 hw) ?_

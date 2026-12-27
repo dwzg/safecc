@@ -92,7 +92,64 @@ def helpers : List (String × String) := [
      if (na) a = __safecc_ll_neg(a);\n\
      if (b.hi >> 31) b = __safecc_ll_neg(b);\n\
      a = __safecc_ll_remu(a, b);\n\
-     return na ? __safecc_ll_neg(a) : a; }")]
+     return na ? __safecc_ll_neg(a) : a; }"),
+  -- for the compiler with run-time checks: whether an operation is defined
+  -- on its operands (§6.5p5, §6.5.5p5, §6.5.5p6, §6.5.7p3, §6.5.7p4), and the
+  -- operations that divide by zero where it is not. The count of a shift
+  -- given as a wide integer is 64, which no shift allows, when it is not
+  -- below `2^32`
+  ("count", "static unsigned __safecc_ll_count(L a) { return a.hi ? 64u : a.lo; }"),
+  ("okadd", "static int __safecc_ll_okadd(L a, L b) { L r; r = __safecc_ll_add(a, b);\n\
+     return !((~(a.hi ^ b.hi) & (a.hi ^ r.hi)) >> 31); }"),
+  ("oksub", "static int __safecc_ll_oksub(L a, L b) { L r; r = __safecc_ll_sub(a, b);\n\
+     return !((~(b.hi ^ r.hi) & (a.hi ^ b.hi)) >> 31); }"),
+  ("okneg", "static int __safecc_ll_okneg(L a) { return a.hi != 0x80000000u || a.lo != 0; }"),
+  ("okdivu", "static int __safecc_ll_okdivu(L a, L b) { return (b.lo | b.hi) != 0; }"),
+  ("okdivs", "static int __safecc_ll_okdivs(L a, L b) {\n\
+     return (b.lo | b.hi) != 0 && !(a.hi == 0x80000000u && a.lo == 0 && b.lo == ~0u && b.hi == ~0u); }"),
+  -- the product of the magnitudes, of which `wmul` gives the words of a
+  -- product of words, is at most `2^63 - 1`, or `2^63` when the signs differ
+  ("wmul", "static L __safecc_ll_wmul(unsigned a, unsigned b) {\n\
+     unsigned a0 = a & 0xffffu, a1 = a >> 16, b0 = b & 0xffffu, b1 = b >> 16;\n\
+     unsigned p00 = a0 * b0, p01 = a0 * b1, p10 = a1 * b0, p11 = a1 * b1;\n\
+     unsigned mid = (p00 >> 16) + (p01 & 0xffffu) + (p10 & 0xffffu);\n\
+     L r;\n\
+     r.lo = (p00 & 0xffffu) | (mid << 16);\n\
+     r.hi = p11 + (p01 >> 16) + (p10 >> 16) + (mid >> 16);\n\
+     return r; }"),
+  ("okmag", "static int __safecc_ll_okmag(L x, L y, unsigned d) { L c, p; unsigned h;\n\
+     if (x.hi != 0 && y.hi != 0) return 0;\n\
+     c = __safecc_ll_wmul(x.hi ? x.hi : y.hi, x.hi ? y.lo : x.lo);\n\
+     p = __safecc_ll_wmul(x.lo, y.lo);\n\
+     h = p.hi + c.lo;\n\
+     return c.hi == 0 && h >= p.hi && (h < 0x80000000u || (d != 0 && h == 0x80000000u && p.lo == 0)); }"),
+  ("okmul", "static int __safecc_ll_okmul(L a, L b) { unsigned na = a.hi >> 31, nb = b.hi >> 31;\n\
+     if (na) a = __safecc_ll_neg(a);\n\
+     if (nb) b = __safecc_ll_neg(b);\n\
+     return __safecc_ll_okmag(a, b, na ^ nb); }"),
+  ("okshift", "static int __safecc_ll_okshift(L a, unsigned b) { return b < 64; }"),
+  -- also, the operand is not negative, and has no bit that the shift would
+  -- move into the sign bit or past it (§6.5.7p4)
+  ("okshl", "static int __safecc_ll_okshl(L a, unsigned b) {\n\
+     if (b >= 64 || a.hi >> 31) return 0;\n\
+     if (b == 0) return 1;\n\
+     return !__safecc_ll_nz(__safecc_ll_shr(a, 63 - b)); }"),
+  ("cnegs", "static L __safecc_ll_cnegs(L a) { return 1 / __safecc_ll_okneg(a) ? __safecc_ll_neg(a) : a; }"),
+  ("cadds", "static L __safecc_ll_cadds(L a, L b) { return 1 / __safecc_ll_okadd(a, b) ? __safecc_ll_add(a, b) : a; }"),
+  ("csubs", "static L __safecc_ll_csubs(L a, L b) { return 1 / __safecc_ll_oksub(a, b) ? __safecc_ll_sub(a, b) : a; }"),
+  ("cmuls", "static L __safecc_ll_cmuls(L a, L b) { return 1 / __safecc_ll_okmul(a, b) ? __safecc_ll_mul(a, b) : a; }"),
+  ("cdivu", "static L __safecc_ll_cdivu(L a, L b) { return 1 / __safecc_ll_okdivu(a, b) ? __safecc_ll_divu(a, b) : a; }"),
+  ("cremu", "static L __safecc_ll_cremu(L a, L b) { return 1 / __safecc_ll_okdivu(a, b) ? __safecc_ll_remu(a, b) : a; }"),
+  ("cdivs", "static L __safecc_ll_cdivs(L a, L b) { return 1 / __safecc_ll_okdivs(a, b) ? __safecc_ll_divs(a, b) : a; }"),
+  ("crems", "static L __safecc_ll_crems(L a, L b) { return 1 / __safecc_ll_okdivs(a, b) ? __safecc_ll_rems(a, b) : a; }"),
+  ("cshlu", "static L __safecc_ll_cshlu(L a, unsigned b) { return 1 / __safecc_ll_okshift(a, b) ? __safecc_ll_shl(a, b) : a; }"),
+  ("cshru", "static L __safecc_ll_cshru(L a, unsigned b) { return 1 / __safecc_ll_okshift(a, b) ? __safecc_ll_shr(a, b) : a; }"),
+  ("csars", "static L __safecc_ll_csars(L a, unsigned b) { return 1 / __safecc_ll_okshift(a, b) ? __safecc_ll_sar(a, b) : a; }"),
+  ("cshls", "static L __safecc_ll_cshls(L a, unsigned b) { return 1 / __safecc_ll_okshl(a, b) ? __safecc_ll_shl(a, b) : a; }"),
+  -- the differences with the operands the other way round, for a compound
+  -- assignment, whose right operand is evaluated first (§6.5.16.2p3)
+  ("rsub", "static L __safecc_ll_rsub(L b, L a) { L r; r.lo = a.lo - b.lo; r.hi = a.hi - b.hi - (a.lo < b.lo); return r; }"),
+  ("crsubs", "static L __safecc_ll_crsubs(L b, L a) { return 1 / __safecc_ll_oksub(a, b) ? __safecc_ll_sub(a, b) : a; }")]
 
 /-- The C text of functions on wide integers, with the type they work on. -/
 def source (fs : List (String × String)) : String :=

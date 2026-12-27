@@ -183,12 +183,17 @@ since the interpreter takes none there (`okE`, `promoted`).
 The translation is a pure function on expressions.
 
 * **`l op= r`** where the object or the operation has 64 bits. If the
-  value is the new one and evaluating `l` and `r` changes nothing
-  (`simpleLv`): `l = l op r`, with `l` evaluated twice. Otherwise a call
-  of a function made for the combination of types and operator,
-  `upd(&l, r)`: it reads the object, computes, stores, and returns the old
-  or the new value. That is the order of the core semantics: the address,
-  the right operand, the old value, the store.
+  value is the new one, `l` is a variable or a member of one (`fixedLv`)
+  and the operator is `+`, `-`, `*`, `&`, `|` or `^`: `l = r op' l`, where
+  the function for `op'` takes the operands of `op` the other way round
+  (`twice`; for `-` that is `rsub`). Otherwise a call of a function made
+  for the combination of types and operator, `upd(&l, r)`: it reads the
+  object, computes, stores, and returns the old or the new value. Both have
+  the order of the core semantics: the address, the right operand, the old
+  value, the store. (Until December 2026 the first form was `l = l op r`,
+  for more lvalues, if `r` had no side effect. It read the old value before
+  `r` was evaluated. Without checks that makes no difference; with them it
+  does, see below.)
 * **`x++;`** as a statement has the value nobody uses: it is `++x`.
 * **`switch`** on 64 bits: `switch (sel(e))`, where the function `sel`, made
   for the list of the `case` constants, gives the number of the one that
@@ -197,10 +202,74 @@ The translation is a pure function on expressions.
 * **Division** has no pointer parameter any more: the remainder is
   `a - a / b * b`.
 
-The lowering for the compiler *with run-time checks* stays as it was,
-with its temporaries: the check of the safe profile follows assignments
-object by object, and does not take the address of an element passed to a
-function in every place. No end-to-end theorem uses it.
+## The lowering with checks at run time
+
+`lowered dm chk p` is one translation with a switch. With `chk`, an
+operator on 64-bit integers that may be undefined on its operands (§6.5p5,
+§6.5.5p5, §6.5.5p6, §6.5.7p3, §6.5.7p4) is a call of another function:
+
+    L cadds(L a, L b) { return 1 / okadd(a, b) ? add(a, b) : a; }
+
+where `okadd` is 1 if the sum fits and 0 otherwise. The division of 1 by 0
+is what the checked semantics (`Compiler.cChecked`) ends the program for, so
+the passes behind the lowering need to know nothing new. The count of a
+shift that has 64 bits itself is reduced by `count`, which gives 64 for a
+count of `2^32` or more: its low word alone might be a count for which the
+shift is defined.
+
+**The order of operations matters.** Where an operator is undefined, the
+checked semantics says what the program does: it ends with the status 134,
+after the events there were until then. So an operation of the lowered
+program must stand where the core program has it, relative to everything
+that has an effect, that may not end, or that may itself be undefined.
+- `q[p >> 100] %= f(x)`: the core program evaluates the subscript, and
+  ends there, before the call. The older lowering with checks
+  (`Checked.lean`) computes the subscript into a temporary after the call.
+  The behaviour is undefined in C, so both are allowed, but they differ in
+  the events, and no simulation can relate them.
+- `x += 1 / z` with `z == 0` and `x` without a value: the core program
+  ends in the right operand; `x = x + 1 / z` reads `x` first, which has no
+  value to read. This is why the first form of a compound assignment has
+  its operands the other way round.
+
+The driver still uses `Checked.lean` for the compiler with checks. The
+check of the safe profile (`Safe.check`) runs on the lowered program, and
+follows assignments object by object: of the 162 programs in the profile
+that have 64-bit integers it accepts 161 as `Checked.lean` lowers them and 7
+as `lowered` does. It accepts all 162 before any lowering. So the check has
+to move in front of the lowering first; the theorem below carries its
+result over to RV32.
+
+### What the order costs
+
+Instructions executed on RV32 (qemu-riscv32, December 2026), the new form
+of `op=` against the old one:
+
+| Loop on `long long` | more instructions |
+|---|---|
+| `x += a[i]`, `g -= a[i]` | 3 % |
+| `a[i] *= x` | 9 % |
+| `*p *= x` | 11 % |
+| `a[i] += x`, `a[i] ^= x`, `x <<= 1` | 11 to 12 % |
+| `*p += x` | 14 % |
+
+Of the 32 programs of `tests/Run` with such an assignment the worst needs
+10 % more (`volatile_wide`), and the median 2 %. The size of the code
+changes little. Many programs have them only in the functions for
+floating-point arithmetic (`safecc.Front.Fp`), as shifts of a variable:
+`float_ops` needs 4 % more.
+
+Of 818 compound assignments in `tests/Run` and the held-out programs, the
+library functions included, 347 have the form without a call; 419 more
+would be right in the old form too, since the right operand has no side
+effect and no operator that may be undefined. Two ways to win the
+difference back, both with a proof:
+- *Functions with swapped operands for shifts* (`x <<= n`, `x >>= n`), as
+  there are for `+` and `-`: about 350 lines. In the programs above most of
+  the 419 are of this kind.
+- *The old form for a right operand like that*, for `a[i] += x`: about 600
+  lines. The simulation then needs that evaluating the right operand ends
+  and leaves the memory as it is, step by step.
 
 ## The proof
 
@@ -235,6 +304,49 @@ All files are in `safecc/Front/Wide`.
    driver compiles.
 8. **The room for the functions** (`Room.lean`): `setAside`, and
    `forTarget_room` in `Program.lean`. Then `safecc/EndToEndWide.lean`.
+
+## The simulation on the C machine
+
+The theorem `sim` is about runs of the interpreter that return. It says
+nothing of a program that runs forever, nor of one that a check ends.
+`lowered_behaves` (`MachThm.lean`) does, for the lowering with checks and
+without: if the core program does not fail, the lowered one does not fail or
+run out of memory; it ends exactly when the core program does, with the same
+status and events; it runs forever exactly when that does; and the events
+until then are the same. With checks the same holds in the checked semantics,
+where the core program may also end with the status 134. It is a forward
+simulation (`Compiler.FwdSim`, as every pass has one) of the C machine
+(`C/Machine.lean`) by itself, `machSim`, and `FwdSim.withTraps` lifts it,
+`checkedSim`.
+
+1. **Frames** (`Mach.lean`, `MachOps.lean`). A frame on the continuation of
+   the core program stands for a list of frames of the lowered one: that of
+   `&&` for the call of `nz` and `&&`. `Thru` says what such a list does with
+   a value. The lemmas are those of `Expr.lean` with frames in the place of
+   expressions. Calls of the functions are taken from the interpreter, whose
+   runs are runs of the machine (`Machine.simAll`).
+2. **The relation** (`MachRel.lean`). A pair of a frame and a list is
+   described by what it does (`FOk`): for all later related memories and all
+   related values, a step of the core program is matched and leads to related
+   states; and if the core program traps on the value, the lowered one gets to
+   a state where it does, with the same events. So there is one lemma for each
+   operator, not one for each pair of states (`MachExpr.lean`, `MachBin.lean`,
+   `MachLv.lean`, `MachAsg.lean`). The frames of statements and calls are
+   listed (`CR`), with the renumbered `case` labels of a `switch` on 64 bits
+   (`rl`).
+3. **Traps** (`MachTrap.lean`, `MachUpd.lean`). `trap_call`: a function with a
+   check whose `ok` function gives 0 gets to `1 / 0`. For a compound
+   assignment in its function, `upd_traps` follows the body to the operator.
+   That such a run does not stop for want of memory follows from the call,
+   which does not (`NoOOM`).
+4. **The steps** (`MachPush.lean`, `MachStmt.lean`, `MachSim.lean`). The
+   lowered program takes at least one step for each step of the core program,
+   but for a conversion between the two kinds of 64 bits, where a measure of
+   the core program decreases.
+
+The interpreter theorem `sim` follows from this one for programs, and could
+go, with `SimExpr.lean`, `SimStmt.lean` and most of `Expr.lean`, once the
+end-to-end theorems use `lowered_behaves`.
 
 ## The fragment
 
@@ -273,13 +385,24 @@ name, and that no name of the program is one of the lowering.
 the kernel, up to the exit status of the process, for both forms; for
 `driver_compile_exit_room` that is for all answers of the devices.
 
+A program whose `main` ends in a loop that runs forever has a theorem from
+the characters of the file on (`runFile_loop_spec`), on RV32 with 64-bit
+integers too: `startSource` runs the source on `userPlatform`, as
+`runSource` does, and `Wide.forTarget_behaves` takes safety, divergence and
+events from the core program to the lowered one. `safecc_tests/Loops.lean`
+has a program with a counter of type `unsigned long long`, proved to run
+forever.
+
 ## What is not done
 
 * **Volatile objects of 64 bits**: the proposal below.
 * **That `memNeed` always has a value** is computed for each program, not
   proved for all.
-* **The compiler with run-time checks** has a lowering of its own
-  (`Checked.lean`). It is tested, not proved.
+* **The compiler with run-time checks** still uses the lowering of
+  `Checked.lean`, which is tested, not proved. The proved one takes its place
+  when the check of the safe profile runs before the lowering. Then the
+  theorems for `--safe` hold on RV32 too, with `okProg` in the place of
+  `narrowProg`.
 
 ## Proposal: volatile objects of 64 bits on RV32
 

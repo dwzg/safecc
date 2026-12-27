@@ -22,9 +22,10 @@ compiler takes:
   conversions from and to other scalar types (§6.3.1.2, §6.3.1.3,
   §6.3.2.3). Only the functions a program uses are added to it.
 * **Compound assignment** to or with such an integer (§6.5.16.2) is a
-  simple assignment where the left operand can be evaluated twice, and
-  otherwise the call of a function that gets the address of the object
-  and the right operand, in the order of the core semantics.
+  simple assignment where the left operand is a variable or a member of
+  one and the operator has a function that takes its operands the other
+  way round, and otherwise the call of a function that gets the address of
+  the object and the right operand: in the order of the core semantics.
 * **`switch`** on such an integer (§6.8.4.2) becomes a `switch` on the
   number of the `case` label whose constant the value equals.
 
@@ -35,7 +36,9 @@ Where the core program has undefined behaviour (signed overflow, division
 by zero, a shift by too much), the lowered program has some behaviour,
 not necessarily undefined: the interpreter reports such behaviour on the
 core program, not on the lowered one. The compiler with run-time checks
-has a lowering of its own (`safecc.Front.Wide.Checked`).
+has a lowering of its own (`safecc.Front.Wide.Checked`), until the check of
+the safe profile runs before the lowering; `lowered` with checks is proved
+to end the program where the core program ends (`lowered_behaves`).
 
 An access to a volatile object of such a type is two accesses of words,
 the low one first (§6.7.3p7, implementation-defined).
@@ -56,10 +59,10 @@ def lower (t : Target) (prog : Program) (checked : Bool := false) : Except Strin
     throw s!"an identifier that starts with {tag} is reserved for 64-bit integers on this target"
   if narrowProg t.dataModel prog then return prog
   if checked then return ← Checked.lower t prog
-  let low := lowered t.dataModel prog
+  let low := lowered t.dataModel false prog
   -- the names of the functions made for the program are made from what
   -- they do (`Gen.name`), and no other function or object has such a name
-  let names := (inFront t.dataModel prog).map (·.name)
+  let names := (inFront t.dataModel false prog).map (·.name)
   if !decide (low.funs.map (·.name)).Nodup || prog.globals.any (fun g => names.contains g.name) then
     throw "internal error: two functions or objects have one name"
   return low

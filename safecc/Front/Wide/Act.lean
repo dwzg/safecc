@@ -17,6 +17,8 @@ namespace safecc.Front.Wide
 
 open safecc.C safecc.C.Interp
 
+variable {chk : Bool}
+
 variable {L : Prop}
 
 /-- A value of the core program and its counterpart: a 64-bit integer is a
@@ -123,7 +125,7 @@ def Dummy (fd : FunDef) : Prop := fd.ret = S
 /-- The context of the core program and that of the lowered one. `used` are
 the names of the functions of `Core.funs` that the lowered program calls,
 and `gs` the functions made for it. -/
-structure CtxR (used : List Ident) (gs : List Gen) (ctx ctx' : Ctx Stmt) : Prop where
+structure CtxR (chk : Bool) (used : List Ident) (gs : List Gen) (ctx ctx' : Ctx Stmt) : Prop where
   dm : ctx.dm = .ilp32
   tc : TC ctx'
   devs : ctx'.platform.devices = ctx.platform.devices
@@ -138,11 +140,13 @@ structure CtxR (used : List Ident) (gs : List Gen) (ctx ctx' : Ctx Stmt) : Prop 
   member : ∀ k tg f, tg ≠ tag → memberOffset? ctx'.tenv k tg f =
     (memberOffset? ctx.tenv k tg f).map fun r => (r.1, ty .ilp32 r.2)
   funcs : ∀ id fd, ctx.funcs.lookup id = some fd → Dummy fd ∨
-    (okFn .ilp32 ctx.tenv ctx.mainName fd = true ∧ ctx'.funcs.lookup id = some (fn .ilp32 fd) ∧
-      (∀ g ∈ Fp.calleesS (fn .ilp32 fd).body, g ∈ used) ∧ ∀ g ∈ gensS .ilp32 fd.body, g ∈ gs)
+    (okFn .ilp32 ctx.tenv ctx.mainName fd = true ∧ ctx'.funcs.lookup id = some (fn .ilp32 chk fd) ∧
+      (∀ g ∈ Fp.calleesS (fn .ilp32 chk fd).body, g ∈ used) ∧ ∀ g ∈ gensS .ilp32 fd.body, g ∈ gs)
   funcs' : ∀ id g, ctx'.funcs.lookup id = some g → ∃ fd, ctx.funcs.lookup id = some fd
   calls : ∀ g ∈ used, ∀ s, F g = some s → Calls ctx' g s
-  gens : ∀ g ∈ gs, Linked ctx' (g.fn .ilp32) ∧ ∀ h ∈ Fp.calleesS (g.fn .ilp32).body, h ∈ used
+  callees : ∀ fd ∈ Core.funs, fd.name ∈ used → Linked ctx' fd ∧
+    ∀ g ∈ Fp.calleesS fd.body, ∀ s, F g = some s → Calls ctx' g s
+  gens : ∀ g ∈ gs, Linked ctx' (g.fn .ilp32 chk) ∧ ∀ h ∈ Fp.calleesS (g.fn .ilp32 chk).body, h ∈ used
   devices : ∀ a s, 0 < s → inDevice ctx.platform a s = true →
     a + s ≤ max 4096 ctx'.platform.floor ∨ ctx'.platform.limit (2 ^ 32) ≤ a
 
@@ -528,7 +532,7 @@ theorem decodeIntVal_rel {f : AllocId → AllocId} {n : Nat} {k : IntKind} {bs c
       rw [ite_eq_right hk]; exact .inl rfl
 
 /-- The value of an object of type `t` from related bytes. -/
-theorem decode_rel (hc : CtxR used gs ctx ctx') {t : CType} (ht : tyOk t = true) {s al : Nat}
+theorem decode_rel (hc : CtxR chk used gs ctx ctx') {t : CType} (ht : tyOk t = true) {s al : Nat}
     (hs : sizeAlign ctx.dm ctx.tenv t = some (s, al)) {f : AllocId → AllocId} {n : Nat} {m m1 m' : Mem}
     {bs cs : List MemByte} (hb : BsR f n bs cs) (hl : bs.length = s) {v : Value}
     (h : decodeVal ctx t bs m = .ok (v, m1)) :
@@ -661,7 +665,7 @@ theorem loadVal_src (hd : ctx.dm = .ilp32) {t : CType} (ht : tyOk t = true) {m m
       exact ⟨rfl, k.1, k.2, s, al, bs, rfl, hb, hl, h⟩
 
 /-- A load (§6.3.2.1p2). -/
-theorem loadVal_rel (hc : CtxR used gs ctx ctx') {t : CType} (ht : tyOk t = true) {f : AllocId → AllocId}
+theorem loadVal_rel (hc : CtxR chk used gs ctx ctx') {t : CType} (ht : tyOk t = true) {f : AllocId → AllocId}
     {m m' m1 : Mem} (hr : RR f m m') {p q : Pointer} (hq : PtrR f m.allocs.length p q) {v : Value}
     (h : loadVal ctx t p m = .ok (v, m1)) :
     m1 = m ∧ KT t v ∧ v ≠ .missing ∧
@@ -739,7 +743,7 @@ theorem encodeInt_char {k : IntKind} (hk : k.isChar = true) (x : Int) :
   rw [show (2 : Int) ^ (8 * 1) = 256 from rfl, h, Nat.mod_eq_of_lt (by omega)]
 
 /-- The bytes of related values are related. -/
-theorem encode_rel (hc : CtxR used gs ctx ctx') {t : CType} (ht : tyOk t = true) {s al : Nat}
+theorem encode_rel (hc : CtxR chk used gs ctx ctx') {t : CType} (ht : tyOk t = true) {s al : Nat}
     (hs : sizeAlign ctx.dm ctx.tenv t = some (s, al)) {f : AllocId → AllocId} {n : Nat} {m m1 : Mem} {v w : Value}
     (hv : VR f n v w) (hf : Fit t v)
     {bs : List MemByte} (h : encodeVal ctx t s v m = .ok (bs, m1)) (m' : Mem) :
@@ -871,7 +875,7 @@ theorem storeBytes_R {f : AllocId → AllocId} {m m' m1 : Mem} (hr : RR f m m') 
   exact ⟨m1', h3, hr.step h4 hext h5 hl.2 hl.1, hext⟩
 
 /-- A store (§6.5.16.1p2). -/
-theorem storeVal_rel (hc : CtxR used gs ctx ctx') {t : CType} (ht : tyOk t = true) {f : AllocId → AllocId}
+theorem storeVal_rel (hc : CtxR chk used gs ctx ctx') {t : CType} (ht : tyOk t = true) {f : AllocId → AllocId}
     {m m' m1 : Mem} (hr : RR f m m') {p q : Pointer} (hq : PtrR f m.allocs.length p q) {v w : Value}
     (hv : VR f m.allocs.length v w) (hf : Fit t v) (h : storeVal ctx t p v m = .ok ((), m1)) :
     Does L (storeVal ctx' (ty .ilp32 t) q w) m' (fun _ m1' => RR f m1 m1' ∧ Ext f m f m1) ∧ m1.WF := by
