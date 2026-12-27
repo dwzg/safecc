@@ -410,6 +410,27 @@ edit safecc/Front/Wide/Core.lean
 -        (.binop .shr .uint (.load (.int .uint) (.var "mid")) (.intConst .int 16))) (.binop .mul
 +        (.intConst .uint 0)) (.binop .mul
 
+mutant wide-rsub
+kind backend
+what x -= y with a 64-bit x on RV32 computes y - x
+edit safecc/Front/Wide/Trans.lean
+-  | .sub => some (if chk && sg then "crsubs" else "rsub")
++  | .sub => some (if chk && sg then "crsubs" else "sub")
+
+mutant wide-chk-count
+kind backend
+what with checks, a 64-bit count of a shift on RV32 is reduced to its low word
+edit safecc/Front/Wide/Trans.lean
+-  | true => callF "count" U [S] [e']
++  | true => loE e'
+
+mutant wide-chk-divs
+kind backend
+what with checks, the least 64-bit integer divided by -1 on RV32 does not end the program
+edit safecc/Front/Wide/Trans.lean
+-  | .div => if chk then (if sg then "cdivs" else "cdivu") else if sg then "divs" else "divu"
++  | .div => if chk then "cdivu" else if sg then "divs" else "divu"
+
 mutant fp-round-tie
 kind backend
 what a floating result halfway between two values is rounded up, not to even

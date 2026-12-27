@@ -13,6 +13,8 @@ namespace safecc.Front.Wide
 
 open safecc.C safecc.C.Interp
 
+variable {chk : Bool}
+
 variable {L : Prop}
 open safecc.Compiler.Kit (bind_ok pure_ok)
 open Fp (callees calleesL calleesS)
@@ -51,7 +53,7 @@ theorem Ev.cast {env : Env} {s t : CType} {e : Expr} {m : Mem} {P Q : Value → 
   Run.succ (d := fun f => evalRv ctx' env f e >>= fun v => act (castVal ctx' t v)) (fun f => by rw [evalRv])
     (Run.andThen h hq)
 
-theorem Ev.const {env : Env} {k : IntKind} {v : Int} {m : Mem} {P : Value → Mem → Prop} (hc : CtxR used gs ctx ctx')
+theorem Ev.const {env : Env} {k : IntKind} {v : Int} {m : Mem} {P : Value → Mem → Prop} (hc : CtxR chk used gs ctx ctx')
     (h : DataModel.ilp32.inRange k v) (hp : P (.int k v) m) : Ev L ctx' env (.intConst k v) m P :=
   Run.succ (d := fun _ => act (constVal ctx' k v)) (fun f => by rw [evalRv])
     (Run.act (.ok (a := .int k v) (by simp only [constVal, hc.tc.dm, h, decide_true]; rfl) hp))
@@ -80,7 +82,7 @@ theorem PostM.base {f : AllocId → AllocId} {m m1 m1' : Mem} (h : PM f m m1 m1'
   obtain ⟨f1, h1, -⟩ := h; exact h1.base
 
 /-- A call of a function of `Core.funs`. -/
-theorem ev_callF (hc : CtxR used gs ctx ctx') {env : Env} {n : String} {t : CType} {ps : List CType}
+theorem ev_callF (hc : CtxR chk used gs ctx ctx') {env : Env} {n : String} {t : CType} {ps : List CType}
     (hu : ("__safecc_ll_" ++ n) ∈ used) (hF : (F ("__safecc_ll_" ++ n)).isSome = true) {args : List Expr} {m : Mem}
     {f : AllocId → AllocId} {ms m1 : Mem} {P : List Value → Prop} {Q : Value → Prop}
     (h : Run L (fun k => evalArgs ctx' env k args) m fun vs m1' => P vs ∧ PM f ms m1 m1')
@@ -102,7 +104,7 @@ theorem ev_callF (hc : CtxR used gs ctx ctx') {env : Env} {n : String} {t : CTyp
   obtain ⟨f1, hr1, -⟩ := id hpm
   exact ((hcall hs vs h3 h5 m1' hpm.base).strong (hr1.fine (used := used) (gs := gs) (.inl ⟨hu, by rw [hF]; rfl⟩) hp _ _)).mono fun v m2' ⟨k1, k2⟩ => ⟨h6 v (h4 ▸ k1), hpm.dead k2⟩
 
-theorem ev_callF1 (hc : CtxR used gs ctx ctx') {env : Env} {n : String} {t p : CType}
+theorem ev_callF1 (hc : CtxR chk used gs ctx ctx') {env : Env} {n : String} {t p : CType}
     (hu : ("__safecc_ll_" ++ n) ∈ used) (hF : (F ("__safecc_ll_" ++ n)).isSome = true) {a : Expr} {m : Mem}
     {f : AllocId → AllocId} {ms m1 : Mem} {P Q : Value → Prop}
     (h : Ev L ctx' env a m fun v m1' => P v ∧ PM f ms m1 m1')
@@ -113,7 +115,7 @@ theorem ev_callF1 (hc : CtxR used gs ctx ctx') {env : Env} {n : String} {t p : C
       obtain ⟨h, r, h1, h2, h3⟩ := hg v hp
       exact ⟨[h], r, h1, by rw [e]; exact ⟨h2, trivial⟩, h3⟩
 
-theorem ev_callF2 (hc : CtxR used gs ctx ctx') {env : Env} {n : String} {t p q : CType}
+theorem ev_callF2 (hc : CtxR chk used gs ctx ctx') {env : Env} {n : String} {t p q : CType}
     (hu : ("__safecc_ll_" ++ n) ∈ used) (hF : (F ("__safecc_ll_" ++ n)).isSome = true) {a b : Expr} {m : Mem}
     {f : AllocId → AllocId} {ms m1 m2 : Mem} {P P' Q : Value → Prop}
     (ha : Ev L ctx' env a m fun v m1' => P v ∧ PM f ms m1 m1')
@@ -171,13 +173,27 @@ theorem VR.ha {k : IntKind} {x : Int} {w : Value} (h : IR k x w) (hk : Wide.wide
 theorem rep_lo (x : Int) : ((rep x % 4294967296 : Nat) : Int) = x % 4294967296 := by unfold rep; omega
 
 /-- The low word of a wide integer. -/
-theorem ev_lo (hc : CtxR used gs ctx ctx') {env : Env} {a : Expr} {m : Mem} {k : IntKind} {x : Int}
+theorem ev_lo (hc : CtxR chk used gs ctx ctx') {env : Env} {a : Expr} {m : Mem} {k : IntKind} {x : Int}
     (hk : wide .ilp32 k = true) (hu : ∀ g ∈ callees (loE a), g ∈ used) {f : AllocId → AllocId} {ms m1 : Mem}
     (ha : Ev L ctx' env a m fun w m1' => IR k x w ∧ PM f ms m1 m1') :
     Ev L ctx' env (loE a) m fun w m1' => w = .int .uint (x % 4294967296) ∧ PM f ms m1 m1' := by
   refine ev_callF1 hc (hu _ (by simp [loE, callF, callees])) rfl ha fun v hv => ?_
   obtain ⟨h1, h2⟩ := un_pre (t := U) (f := fun x => .u (x % 4294967296)) (rep_lt x)
   exact ⟨_, _, ⟨_, rfl, rfl, h1, h2⟩, hv.ha hk, fun w hw => by rw [hw.1, rep_lo]⟩
+
+/-- What `__safecc_ll_count` gives for the count `x` of a shift: its low word where it is not negative and less
+than `2^32`, and otherwise 64. -/
+def cntW (x : Int) : Nat := if rep x < 4294967296 then rep x else 64
+
+/-- A wide count of a shift, as `countW` reduces it with checks. -/
+theorem ev_cnt (hc : CtxR chk used gs ctx ctx') {env : Env} {a : Expr} {m : Mem} {k : IntKind} {x : Int}
+    (hk : wide .ilp32 k = true) (hu : ∀ g ∈ callees (countW true a), g ∈ used) {f : AllocId → AllocId} {ms m1 : Mem}
+    (ha : Ev L ctx' env a m fun w m1' => IR k x w ∧ PM f ms m1 m1') :
+    Ev L ctx' env (countW true a) m fun w m1' => (w = .int .uint (cntW x) ∧ DataModel.ilp32.inRange k x) ∧
+      PM f ms m1 m1' := by
+  refine ev_callF1 hc (hu _ (by simp [countW, callF, callees])) rfl ha fun v hv => ?_
+  obtain ⟨h1, h2⟩ := un_pre (t := U) (f := fun x => .u (if x < 4294967296 then x else 64)) (rep_lt x)
+  exact ⟨_, _, ⟨_, rfl, rfl, h1, h2⟩, hv.ha hk, fun w hw => ⟨by rw [hw.1]; rfl, hv.1⟩⟩
 
 theorem rep_zero {k : IntKind} (hk : wide .ilp32 k = true) {x : Int} (hx : DataModel.ilp32.inRange k x) :
     rep x = 0 ↔ x = 0 := by
@@ -187,7 +203,7 @@ theorem rep_zero {k : IntKind} (hk : wide .ilp32 k = true) {x : Int} (hx : DataM
   · rintro rfl; rfl
 
 /-- Whether a wide integer is not 0. -/
-theorem ev_nz (hc : CtxR used gs ctx ctx') {env : Env} {a : Expr} {m : Mem} {k : IntKind} {x : Int}
+theorem ev_nz (hc : CtxR chk used gs ctx ctx') {env : Env} {a : Expr} {m : Mem} {k : IntKind} {x : Int}
     (hk : wide .ilp32 k = true) (hu : ∀ g ∈ callees (callF "nz" I [S] [a]), g ∈ used) {f : AllocId → AllocId}
     {ms m1 : Mem} (ha : Ev L ctx' env a m fun w m1' => IR k x w ∧ PM f ms m1 m1') :
     Ev L ctx' env (callF "nz" I [S] [a]) m fun w m1' => w = .int .int (if x ≠ 0 then 1 else 0) ∧ PM f ms m1 m1' := by
@@ -211,7 +227,7 @@ theorem truth_mem {v : Value} {b : Bool} {m m1 : Mem} (h : truth v m = .ok (b, m
 
 omit hL in
 /-- The address of a pointer, as an integer (§6.3.2.3p6). -/
-theorem ev_addr (hc : CtxR used gs ctx ctx') {env : Env} {e' : Expr} {m : Mem} {p : Pointer} {f : AllocId → AllocId}
+theorem ev_addr (hc : CtxR chk used gs ctx ctx') {env : Env} {e' : Expr} {m : Mem} {p : Pointer} {f : AllocId → AllocId}
     {ms m1 : Mem} (he : Ev L ctx' env e' m (PV f ms m1 (.ptr p))) :
     Ev L ctx' env (addrE e') m fun w m1' => (w = .int .uint p.addr ∧ p.addr < 4294967296) ∧ PM f ms m1 m1' := by
   refine Ev.cast he ?_
@@ -224,7 +240,7 @@ theorem ev_addr (hc : CtxR used gs ctx ctx') {env : Env} {e' : Expr} {m : Mem} {
   simp only [bind, StateT.bind, Except.bind, exposeAddr_eq, hq.addr, hin, decide_true, ite_true]; rfl
 
 /-- A scalar as a condition (§6.8.4.1p2). -/
-theorem run_scalar (hc : CtxR used gs ctx ctx') {env : Env} {e e' : Expr} {m : Mem} {v : Value} (hkr : KR e v)
+theorem run_scalar (hc : CtxR chk used gs ctx ctx') {env : Env} {e e' : Expr} {m : Mem} {v : Value} (hkr : KR e v)
     {b : Bool} {m1 m2 : Mem} (ht : truth v m1 = .ok (b, m2)) (hu : ∀ g ∈ callees (scalarE .ilp32 e e'), g ∈ used)
     {f : AllocId → AllocId} {ms : Mem} (he : Ev L ctx' env e' m (PV f ms m1 v)) :
     m2 = m1 ∧ Run L (fun k => evalRv ctx' env k (scalarE .ilp32 e e') >>= fun w => act (truth w)) m
@@ -269,12 +285,13 @@ theorem run_scalar (hc : CtxR used gs ctx ctx') {env : Env} {e e' : Expr} {m : M
 
 /-- An integer that the lowering reduces to a register: the count of a
 shift, or the integer added to a pointer. -/
-theorem ev_narrow (hc : CtxR used gs ctx ctx') {env : Env} {e e' : Expr} {m : Mem} {v : Value} {x : Int}
-    (hkr : KR e v) (hx : v.num? = some x) (hu : ∀ g ∈ callees (narrowE .ilp32 e e'), g ∈ used)
+theorem ev_narrow (hc : CtxR chk used gs ctx ctx') {c2 : Bool} {env : Env} {e e' : Expr} {m : Mem} {v : Value} {x : Int}
+    (hkr : KR e v) (hx : v.num? = some x) (hu : ∀ g ∈ callees (narrowE .ilp32 c2 e e'), g ∈ used)
     {f : AllocId → AllocId} {ms m1 : Mem} (he : Ev L ctx' env e' m (PV f ms m1 v)) :
-    Ev L ctx' env (narrowE .ilp32 e e') m fun w m1' =>
+    Ev L ctx' env (narrowE .ilp32 c2 e e') m fun w m1' =>
       (∃ x', w.num? = some x' ∧ (∀ k y, v = .int k y → k.isChar = false → ∃ k', w = .int k' x') ∧
-        (x' = x ∨ x' = Int.bmod x 4294967296)) ∧ PM f ms m1 m1' := by
+        (x' = x ∨ (c2 = false ∨ 0 ≤ x ∧ x < 4294967296) ∧ x' = Int.bmod x 4294967296 ∨
+          c2 = true ∧ ¬ (0 ≤ x ∧ x < 4294967296) ∧ x' = 64)) ∧ PM f ms m1 m1' := by
   unfold narrowE at hu ⊢
   cases v with
   | byte k y tg =>
@@ -289,41 +306,56 @@ theorem ev_narrow (hc : CtxR used gs ctx ctx') {env : Env} {e e' : Expr} {m : Me
   | true =>
     rw [hw] at hu
     have hk : wide .ilp32 k = true := by unfold wideE at hw; rw [hkr.kind] at hw; exact hw
-    refine Ev.cast (ev_lo hc hk (fun g hg => hu g (by simpa [callees] using hg)) he) ?_
-    rintro _ m1' ⟨rfl, h2⟩
-    refine .ok (a := .int .int (ctx'.dm.convert .int (x % 4294967296))) (m' := m1') rfl
-      ⟨⟨_, rfl, fun _ _ _ _ => ⟨_, rfl⟩, .inr ?_⟩, h2⟩
-    rw [hc.tc.dm, convI]
-    exact Int.emod_bmod ..
+    cases c2 with
+    | false =>
+      refine Ev.cast (ev_lo hc hk (fun g hg => hu g (by simpa [callees, countW] using hg)) he) ?_
+      rintro _ m1' ⟨rfl, h2⟩
+      refine .ok (a := .int .int (ctx'.dm.convert .int (x % 4294967296))) (m' := m1') rfl
+        ⟨⟨_, rfl, fun _ _ _ _ => ⟨_, rfl⟩, .inr (.inl ⟨.inl rfl, ?_⟩)⟩, h2⟩
+      rw [hc.tc.dm, convI]
+      exact Int.emod_bmod ..
+    | true =>
+      refine Ev.cast (ev_cnt hc hk (fun g hg => hu g (by simpa [callees] using hg)) he) ?_
+      rintro _ m1' ⟨⟨rfl, hr⟩, h2⟩
+      refine .ok (a := .int .int (ctx'.dm.convert .int (cntW x))) (m' := m1') rfl
+        ⟨⟨_, rfl, fun _ _ _ _ => ⟨_, rfl⟩, .inr ?_⟩, h2⟩
+      have hr : -9223372036854775808 ≤ x ∧ x < 18446744073709551616 := by
+        rcases wide_iff.1 hk with rfl | rfl
+        · rw [inRange_llong] at hr; omega
+        · rw [inRange_ullong] at hr; omega
+      rw [hc.tc.dm, convI]
+      by_cases hx : 0 ≤ x ∧ x < 4294967296
+      · refine .inl ⟨.inr hx, ?_⟩
+        rw [show (cntW x : Int) = x by unfold cntW rep; split <;> omega]
+      · refine .inr ⟨rfl, hx, ?_⟩
+        rw [show cntW x = 64 by unfold cntW rep; split <;> omega]; rfl
   | false =>
     refine he.mono fun w m1' ⟨h1, h2⟩ => ⟨?_, h2⟩
     have hs := slim_of hkr hw k x rfl
     exact ⟨x, h1.num (by rw [hs]; decide), fun _ _ e hc => by cases e; exact ⟨k, (h1.slim hs hc).1⟩, .inl rfl⟩
 
-/-- The count of a shift of a wide integer. -/
-theorem ev_count (hc : CtxR used gs ctx ctx') {env : Env} {e e' : Expr} {m : Mem} {k : IntKind} {x : Int}
-    (hkr : KR e (.int k x)) (hc1 : k.isChar = false) (hx : 0 ≤ x ∧ x < 64) (hu : ∀ g ∈ callees (countE .ilp32 e e'), g ∈ used)
-    {f : AllocId → AllocId} {ms m1 : Mem} (he : Ev L ctx' env e' m fun w m1' => IR k x w ∧ PM f ms m1 m1') :
-    Ev L ctx' env (countE .ilp32 e e') m fun w m1' => HA (.u x.toNat) w ∧ PM f ms m1 m1' := by
-  unfold countE at hu ⊢
-  cases hw : wideE .ilp32 e with
-  | true =>
-    rw [hw] at hu
-    have hk : wide .ilp32 k = true := by unfold wideE at hw; rw [hkr.kind] at hw; exact hw
-    refine (ev_lo hc hk hu he).mono fun w m1' ⟨h1, h2⟩ => ⟨⟨_, _, h1, by omega⟩, h2⟩
-  | false =>
-    have he' : Ev L ctx' env e' m fun w m1' => w = .int k x ∧ PM f ms m1 m1' :=
-      he.mono fun w m1' ⟨h1, h2⟩ => ⟨(h1.slim (slim_of hkr hw k x rfl) hc1).1, h2⟩
-    have hc' : Ev L ctx' env (.cast (.int k) U e') m fun w m1' => HA (.u x.toNat) w ∧ PM f ms m1 m1' := by
-      refine Ev.cast he' ?_
-      rintro _ m1' ⟨rfl, h2⟩
-      refine .ok (a := .int .uint (ctx'.dm.convert .uint x)) (m' := m1') rfl ⟨⟨_, _, rfl, ?_⟩, h2⟩
-      rw [hc.tc.dm, convU]; omega
-    simp only [Bool.false_eq_true, ite_false, hkr.kind]
-    split
-    · exact he'.mono fun w m1' ⟨h1, h2⟩ => ⟨⟨k, x, h1, by omega⟩, h2⟩
-    · rename_i k' _ h; cases h; exact hc'
-    · rename_i h; cases h
+/-- Without checks, `narrowE` keeps the low word. -/
+theorem narrow_plain {x x' : Int} (h : x' = x ∨ (false = false ∨ 0 ≤ x ∧ x < 4294967296) ∧ x' = Int.bmod x 4294967296 ∨
+    false = true ∧ ¬ (0 ≤ x ∧ x < 4294967296) ∧ x' = 64) : x' = x ∨ x' = Int.bmod x 4294967296 :=
+  h.imp_right fun h => h.elim (·.2) fun h => absurd h.1 (by decide)
+
+/-- `narrowE` keeps the count of a shift that is defined (§6.5.7p3). -/
+theorem narrow_count {op : DataModel.ArithOp} {k : IntKind} {a x x' z : Int} (hs : op.isShift = true)
+    (hk : wide .ilp32 k = false) (har : DataModel.ilp32.arith op k a x = .ok z)
+    (h : x' = x ∨ (chk = false ∨ 0 ≤ x ∧ x < 4294967296) ∧ x' = Int.bmod x 4294967296 ∨
+      chk = true ∧ ¬ (0 ≤ x ∧ x < 4294967296) ∧ x' = 64) : x' = x := by
+  have hw : DataModel.ilp32.width k ≤ 32 := by unfold wide at hk; simpa using hk
+  have hx : 0 ≤ x ∧ x < 32 := by
+    cases op <;> first | cases hs; done | skip
+    all_goals
+      simp only [DataModel.arith] at har
+      split at har
+      · cases har
+      · omega
+  rcases h with h | ⟨-, h⟩ | ⟨-, h, -⟩
+  · exact h
+  · rw [h]; exact bmod_id (by unfold inI32; omega)
+  · omega
 
 /-! ## Conversions -/
 
@@ -384,7 +416,7 @@ theorem sext_gives {x : Int} (h : inI32 x) : Gives "sext" S [I] [.i x] (pr (rep 
 theorem zext_gives {n : Nat} (h : n < 4294967296) : Gives "zext" S [U] [.u n] (pr n) := ⟨_, rfl, rfl, h, rfl⟩
 
 /-- An integer that fits a register, converted to a wide kind (§6.3.1.3). -/
-theorem ev_ext (hc : CtxR used gs ctx ctx') {env : Env} {ks kd : IntKind} {e' : Expr} (hks : wide .ilp32 ks = false)
+theorem ev_ext (hc : CtxR chk used gs ctx ctx') {env : Env} {ks kd : IntKind} {e' : Expr} (hks : wide .ilp32 ks = false)
     (hkd : wide .ilp32 kd = true) {m : Mem} {x : Int} {m1 : Mem}
     (hu : ∀ g ∈ callees (if DataModel.ilp32.isSigned ks = true then
         callF "sext" S [I] [if ks == .int then e' else .cast (.int ks) I e']
@@ -439,7 +471,7 @@ theorem ev_ext (hc : CtxR used gs ctx ctx') {env : Env} {ks kd : IntKind} {e' : 
     rw [this]; exact hw
 
 /-- **A conversion** (§6.3.1.2, §6.3.1.3, §6.3.2.2, §6.3.2.3). -/
-theorem ev_castE (hc : CtxR used gs ctx ctx') {env : Env} {s d : CType} {e e' : Expr} (hs : srcOk s d e = true)
+theorem ev_castE (hc : CtxR chk used gs ctx ctx') {env : Env} {s d : CType} {e e' : Expr} (hs : srcOk s d e = true)
     (hd : tyOk d = true) {m : Mem} {v r : Value} (hkr : KR e v) {m1 m2 : Mem} (hv : castVal ctx d v m1 = .ok (r, m2))
     (hu : ∀ g ∈ callees (castE .ilp32 s d e'), g ∈ used) {f : AllocId → AllocId} {ms : Mem}
     (he : Ev L ctx' env e' m (PV f ms m1 v)) :
@@ -676,10 +708,64 @@ theorem ev_castE (hc : CtxR used gs ctx ctx') {env : Env} {s d : CType} {e e' : 
   | _ =>
     exact absurd (by simpa [srcOk] using hs) hdv
 
+/-! ## The count of a shift -/
+
+/-- What the count `x` of a shift is in the lowered program: the count, if the shift of a wide integer is defined
+for it (§6.5.7p3), and with checks another one for which it is not, if it is not. -/
+def CntR (chk : Bool) (x : Int) (n : Nat) : Prop :=
+  n < 4294967296 ∧ (0 ≤ x ∧ x < 64 → n = x.toNat) ∧ (chk = true → n < 64 → 0 ≤ x ∧ x < 64)
+
+omit hL in
+theorem inRange_i64 {k : IntKind} {x : Int} (h : DataModel.ilp32.inRange k x) :
+    -9223372036854775808 ≤ x ∧ x < 18446744073709551616 := by
+  revert h
+  unfold DataModel.inRange
+  cases k <;> simp only [DataModel.minValue, DataModel.maxValue, DataModel.isSigned, DataModel.width, DataModel.sizeOf,
+    DataModel.ilp32, DataModel.charBit, ite_true, ite_false, Bool.false_eq_true] <;> omega
+
+/-- The count of a shift of a wide integer. -/
+theorem ev_count (hc : CtxR chk used gs ctx ctx') {env : Env} {e e' : Expr} {m : Mem} {k : IntKind}
+    {x : Int} (hkr : KR e (.int k x)) (hc1 : k.isChar = false) (hu : ∀ g ∈ callees (countE .ilp32 chk e e'), g ∈ used)
+    {f : AllocId → AllocId} {ms m1 : Mem} (he : Ev L ctx' env e' m (PV f ms m1 (.int k x))) :
+    Ev L ctx' env (countE .ilp32 chk e e') m fun w m1' => (∃ n, HA (.u n) w ∧ CntR chk x n) ∧ PM f ms m1 m1' := by
+  have he : Ev L ctx' env e' m fun w m1' => IR k x w ∧ PM f ms m1 m1' := he.mono fun _ _ h => PostV.ir h
+  unfold countE at hu ⊢
+  cases hw : wideE .ilp32 e with
+  | true =>
+    rw [hw] at hu
+    have hk : wide .ilp32 k = true := by unfold wideE at hw; rw [hkr.kind] at hw; exact hw
+    cases chk with
+    | false =>
+      refine (ev_lo hc hk hu he).mono fun w m1' ⟨h1, h2⟩ => ⟨⟨_, ⟨_, _, h1, rfl⟩, ?_⟩, h2⟩
+      exact ⟨by omega, by omega, nofun⟩
+    | true =>
+      refine (ev_cnt hc hk hu he).mono fun w m1' ⟨h1, h2⟩ => ⟨⟨_, ⟨_, _, h1.1, rfl⟩, ?_⟩, h2⟩
+      have h64 := inRange_i64 h1.2
+      unfold CntR cntW rep; split <;> omega
+  | false =>
+    have hk : wide .ilp32 k = false := slim_of hkr hw k x rfl
+    have hr : DataModel.ilp32.inRange k x → CntR chk x (x % 4294967296).toNat := fun h => by
+      have := inRange_sub hk h
+      have h32 : -2147483648 ≤ x ∧ x < 4294967296 := by
+        unfold inI32 at this
+        cases hs : DataModel.ilp32.isSigned k <;> simp only [hs, forall_const, reduceCtorEq, false_implies] at this <;> omega
+      exact ⟨by omega, by omega, by omega⟩
+    have hc' : Ev L ctx' env (.cast (.int k) U e') m fun w m1' => (∃ n, HA (.u n) w ∧ CntR chk x n) ∧ PM f ms m1 m1' := by
+      refine Ev.cast he ?_
+      rintro w m1' ⟨h1, h2⟩
+      refine .ok (a := .int .uint (ctx'.dm.convert .uint x)) (m' := m1') (by rw [(h1.slim hk hc1).1]; rfl)
+        ⟨⟨_, ⟨_, _, rfl, ?_⟩, hr h1.1⟩, h2⟩
+      rw [hc.tc.dm, convU, Int.emod_emod]
+    simp only [Bool.false_eq_true, ite_false, hkr.kind]
+    split
+    · exact he.mono fun w m1' ⟨h1, h2⟩ => ⟨⟨_, ⟨_, x, (h1.slim hk hc1).1, rfl⟩, hr h1.1⟩, h2⟩
+    · rename_i k' _ h; cases h; exact hc'
+    · rename_i h; cases h
+
 /-! ## Operators -/
 
 theorem opName_some (op : DataModel.ArithOp) (sg : Bool) :
-    (F ("__safecc_ll_" ++ opName op sg)).isSome = true := by cases op <;> cases sg <;> rfl
+    (F ("__safecc_ll_" ++ opName chk op sg)).isSome = true := by cases chk <;> cases op <;> cases sg <;> rfl
 theorem cmpName_some (op : DataModel.CmpOp) (sg : Bool) :
     (F ("__safecc_ll_" ++ cmpName op sg)).isSome = true := by cases op <;> cases sg <;> rfl
 
@@ -709,15 +795,15 @@ theorem binopVal_ok {c : Ctx Stmt} {op : DataModel.ArithOp} {k : IntKind} {a : I
     exact ⟨rfl, k', b, z, rfl, hk, ha, rfl⟩
 
 /-- **A binary operator** (§6.5.5 to §6.5.7, §6.5.10 to §6.5.12). -/
-theorem ev_arithE (hc : CtxR used gs ctx ctx') {env : Env} {op : DataModel.ArithOp} {k : IntKind} {e2 a' b' : Expr}
+theorem ev_arithE (hc : CtxR chk used gs ctx ctx') {env : Env} {op : DataModel.ArithOp} {k : IntKind} {e2 a' b' : Expr}
     {m : Mem} {x : Int} {v r : Value} (hkr : KR e2 v) (hch : k.isChar = false)
     (hpr : promoted e2 = true) {f : AllocId → AllocId} {ms m1 m2 m3 : Mem}
     (h : binopVal ctx op k x v m2 = .ok (r, m3))
-    (hu : ∀ g ∈ callees (arithE .ilp32 op k a' b' e2), g ∈ used)
+    (hu : ∀ g ∈ callees (arithE .ilp32 chk op k a' b' e2), g ∈ used)
     (ha : Ev L ctx' env a' m fun w m1' => IR k x w ∧ PM f ms m1 m1')
     (hb : ∀ f1 m1', RR f1 m1 m1' → Ext f ms f1 m1 → Ev L ctx' env b' m1' (PV f1 m1 m2 v)) :
     m3 = m2 ∧ (∃ z, r = .int k z) ∧
-      Ev L ctx' env (arithE .ilp32 op k a' b' e2) m (PV f ms m2 r) := by
+      Ev L ctx' env (arithE .ilp32 chk op k a' b' e2) m (PV f ms m2 r) := by
   obtain ⟨rfl, k', b, z, rfl, hkk, har, rfl⟩ := binopVal_ok h
   refine ⟨rfl, ⟨z, rfl⟩, ?_⟩
   rw [hc.dm] at har
@@ -740,9 +826,10 @@ theorem ev_arithE (hc : CtxR used gs ctx ctx') {env : Env} {op : DataModel.Arith
           · cases har
           · omega
       refine (ev_callF2 hc (hu _ (by simp [callF, callees])) (opName_some _ _) ha (Q := IR k z) (fun f1 m1' hr hx =>
-        ev_count hc hkr hpr hcnt (fun g hg => hu g (by simp [callF, callees, calleesL, hg])) (hb f1 m1' hr hx))
+        (ev_count hc hkr hpr (fun g hg => hu g (by simp [callF, callees, calleesL, hg])) (hbv f1 m1' hr hx)).mono
+          (Q := fun w m2' => HA (.u b.toNat) w ∧ PM f1 m1 m3 m2') fun w m2' ⟨⟨n, h1, h2⟩, h3⟩ => ⟨h2.2.1 hcnt ▸ h1, h3⟩)
         fun w1 w2 h1 h2 => ?_).mono fun _ _ ⟨h1, h2⟩ => h2.ir h1
-      have := arith_spec (wide_iff.1 hk) h1.1 (by rw [hs]; nofun) har
+      have := arith_spec (chk := chk) (wide_iff.1 hk) h1.1 (by rw [hs]; nofun) har
       rw [hs] at this
       simp only [ite_true] at this
       have hz := DataModel.arith_inRange' _ op k x b z (width_pos k) h1.1 (by rw [hs]; nofun) har
@@ -752,7 +839,7 @@ theorem ev_arithE (hc : CtxR used gs ctx ctx') {env : Env} {op : DataModel.Arith
       obtain rfl := hkk hs
       refine (ev_callF2 hc (hu _ (by simp [callF, callees])) (opName_some _ _) ha hb (Q := IR k' z)
         fun w1 w2 h1 h2 => ?_).mono fun _ _ ⟨h1, h2⟩ => h2.ir h1
-      have := arith_spec (wide_iff.1 hk) h1.1 (fun _ => h2.1) har
+      have := arith_spec (chk := chk) (wide_iff.1 hk) h1.1 (fun _ => h2.1) har
       rw [hs] at this
       simp only [Bool.false_eq_true, ite_false] at this
       have hz := DataModel.arith_inRange' _ op k' x b z (width_pos k') h1.1 (fun _ => h2.1) har
@@ -760,7 +847,7 @@ theorem ev_arithE (hc : CtxR used gs ctx ctx') {env : Env} {op : DataModel.Arith
   · have hk : wide .ilp32 k = false := by simpa using hk
     simp only [hk, Bool.false_eq_true, ite_false] at hu ⊢
     refine Run.succ (d := fun f => evalRv ctx' env f a' >>= fun v1 => act (asIntOf k v1) >>= fun x =>
-      evalRv ctx' env f (if op.isShift then narrowE .ilp32 e2 b' else b') >>= fun v2 =>
+      evalRv ctx' env f (if op.isShift then narrowE .ilp32 chk e2 b' else b') >>= fun v2 =>
         act (binopVal ctx' op k x v2)) (fun f => by rw [evalRv]) ?_
     refine Run.bind ha ?_
     rintro w1 m1' ⟨h1, f1, h2, h3⟩
@@ -773,19 +860,7 @@ theorem ev_arithE (hc : CtxR used gs ctx ctx') {env : Env} {op : DataModel.Arith
       refine Run.andThen (ev_narrow hc hkr rfl (fun g hg => hu g (by simp [callees, hg])) (hbv f1 _ h2 h3)) ?_
       rintro w m2' ⟨⟨b', -, hform, hb'⟩, h5⟩
       obtain ⟨k2, rfl⟩ := hform _ _ rfl hpr
-      have hcnt : b' = b := by
-        rcases hb' with h | h
-        · exact h
-        · have hw : DataModel.ilp32.width k ≤ 32 := by
-            unfold wide at hk; simpa using hk
-          have : 0 ≤ b ∧ b < 32 := by
-            cases op <;> first | cases hs; done | skip
-            all_goals
-              simp only [DataModel.arith] at har
-              split at har
-              · cases har
-              · omega
-          rw [h]; exact bmod_id (by unfold inI32; omega)
+      have hcnt : b' = b := narrow_count hs hk har hb'
       subst hcnt
       obtain ⟨-, -, h6, h7⟩ := binopVal_rel (f := id) (n := 0) hc hk hch hx (w := .int k2 b')
         (by rw [hs]; simp only [ite_true]; rintro k3 y h; cases h; exact ⟨k2, rfl⟩) h m2'
@@ -806,7 +881,7 @@ theorem cmpVal_ok {op : DataModel.CmpOp} {k : IntKind} {a : Int} {v r : Value} {
   exact ⟨rfl, b, rfl, rfl⟩
 
 /-- **A comparison** (§6.5.8, §6.5.9) at a wide kind. -/
-theorem ev_cmpW (hc : CtxR used gs ctx ctx') {env : Env} {op : DataModel.CmpOp} {k : IntKind}
+theorem ev_cmpW (hc : CtxR chk used gs ctx ctx') {env : Env} {op : DataModel.CmpOp} {k : IntKind}
     (hk : wide .ilp32 k = true) {a' b' : Expr} {m : Mem} {x y : Int} {f : AllocId → AllocId} {ms m1 m2 : Mem}
     (hu : ∀ g ∈ callees (callF (cmpName op (DataModel.ilp32.isSigned k)) I [S, S] [a', b']), g ∈ used)
     (ha : Ev L ctx' env a' m fun w m1' => IR k x w ∧ PM f ms m1 m1')
@@ -818,13 +893,13 @@ theorem ev_cmpW (hc : CtxR used gs ctx ctx') {env : Env} {op : DataModel.CmpOp} 
       rw [hw.1]; exact .int rfl (cmp_range _ _ _)⟩
 
 /-- **`-` and `~`** (§6.5.3.3) at a wide kind. -/
-theorem ev_unopW (hc : CtxR used gs ctx ctx') {env : Env} {op : UnOp} {k : IntKind} (hk : wide .ilp32 k = true)
+theorem ev_unopW (hc : CtxR chk used gs ctx ctx') {env : Env} {op : UnOp} {k : IntKind} (hk : wide .ilp32 k = true)
     {a' : Expr} {m : Mem} {v r : Value} {f : AllocId → AllocId} {ms m1 m2 : Mem}
     (h : unopVal ctx op k v m1 = .ok (r, m2))
-    (hu : ∀ g ∈ callees (callF (match op with | .neg => "neg" | .bnot => "bnot") S [S] [a']), g ∈ used)
+    (hu : ∀ g ∈ callees (callF (unName chk op (DataModel.ilp32.isSigned k)) S [S] [a']), g ∈ used)
     (ha : Ev L ctx' env a' m (PV f ms m1 v)) :
     m2 = m1 ∧ (∃ z, r = .int k z) ∧
-      Ev L ctx' env (callF (match op with | .neg => "neg" | .bnot => "bnot") S [S] [a']) m (PV f ms m1 r) := by
+      Ev L ctx' env (callF (unName chk op (DataModel.ilp32.isSigned k)) S [S] [a']) m (PV f ms m1 r) := by
   unfold unopVal at h
   obtain ⟨x, m3, h1, h2⟩ := bind_ok h
   obtain ⟨rfl, rfl⟩ := asIntOf_ok h1
@@ -837,9 +912,9 @@ theorem ev_unopW (hc : CtxR used gs ctx ctx') {env : Env} {op : UnOp} {k : IntKi
     | ok z =>
       simp only [hn, liftUB, bind, StateT.bind, Except.bind, pure, StateT.pure, Except.pure] at h2
       cases h2
-      refine ⟨rfl, ⟨z, rfl⟩, (ev_callF1 hc (hu _ (by simp [callF, callees])) rfl ha (Q := IR k z)
+      refine ⟨rfl, ⟨z, rfl⟩, (ev_callF1 hc (hu _ (by simp [callF, callees])) (by cases chk <;> cases DataModel.ilp32.isSigned k <;> rfl) ha (Q := IR k z)
         fun w hw => ?_).mono fun _ _ ⟨h1, h2⟩ => h2.ir h1⟩
-      exact ⟨_, _, neg_spec (wide_iff.1 hk) hn, hw.ha hk, fun w hw =>
+      exact ⟨_, _, neg_spec (wide_iff.1 hk) hw.1 hn, hw.ha hk, fun w hw =>
         .ofWide hk (DataModel.wrapOrOverflow_inRange _ _ _ _ (width_pos k) hn) hw⟩
   | bnot =>
     cases h2
@@ -849,7 +924,7 @@ theorem ev_unopW (hc : CtxR used gs ctx ctx') {env : Env} {op : UnOp} {k : IntKi
       .ofWide hk (DataModel.ofBits_inRange _ _ _ (width_pos k)) hw⟩
 
 /-- **A constant** (§6.4.4.1) of a wide kind. -/
-theorem ev_constW (hc : CtxR used gs ctx ctx') {env : Env} {k : IntKind} (hk : wide .ilp32 k = true) {x : Int}
+theorem ev_constW (hc : CtxR chk used gs ctx ctx') {env : Env} {k : IntKind} (hk : wide .ilp32 k = true) {x : Int}
     (hx : DataModel.ilp32.inRange k x) (hu : ∀ g ∈ callees (constE x), g ∈ used) {f : AllocId → AllocId} {m m' : Mem}
     (hr : RR f m m') : Ev L ctx' env (constE x) m' (PV f m m (.int k x)) := by
   have hl := rep_lt x
@@ -895,34 +970,34 @@ theorem callees_freshE {l' : Expr} {P : Ident → Prop} (h : ∀ g ∈ callees (
   apply h
   cases l' <;> simpa [freshE, addrE, callees] using hg
 
-theorem callees_narrowE {e e' : Expr} {P : Ident → Prop} (h : ∀ g ∈ callees (narrowE .ilp32 e e'), P g) :
+theorem callees_narrowE {e e' : Expr} {P : Ident → Prop} (h : ∀ g ∈ callees (narrowE .ilp32 chk e e'), P g) :
     ∀ g ∈ callees e', P g := by
   intro g hg
   apply h
   unfold narrowE
-  split <;> simp [callF, loE, callees, calleesL, hg]
+  split <;> cases chk <;> simp [countW, callF, loE, callees, calleesL, hg]
 
-theorem callees_countE {e e' : Expr} {P : Ident → Prop} (h : ∀ g ∈ callees (countE .ilp32 e e'), P g) :
+theorem callees_countE {e e' : Expr} {P : Ident → Prop} (h : ∀ g ∈ callees (countE .ilp32 chk e e'), P g) :
     ∀ g ∈ callees e', P g := by
   intro g hg
   apply h
   unfold countE
   split
-  · simp [callF, loE, callees, calleesL, hg]
+  · cases chk <;> simp [countW, callF, loE, callees, calleesL, hg]
   · split <;> simp [callees, hg]
 
 theorem callees_arithE {op : DataModel.ArithOp} {k : IntKind} {a b e2 : Expr} {P : Ident → Prop}
-    (h : ∀ g ∈ callees (arithE .ilp32 op k a b e2), P g) :
+    (h : ∀ g ∈ callees (arithE .ilp32 chk op k a b e2), P g) :
     (∀ g ∈ callees a, P g) ∧ ∀ g ∈ callees b, P g := by
   unfold arithE at h
   split at h
   · split at h
     · exact ⟨fun g hg => h g (by simp [callF, callees, calleesL, hg]),
-        callees_countE (e := e2) fun g hg => h g (by simp [callF, callees, calleesL, hg])⟩
+        callees_countE (chk := chk) (e := e2) fun g hg => h g (by simp [callF, callees, calleesL, hg])⟩
     · exact ⟨fun g hg => h g (by simp [callF, callees, calleesL, hg]),
         fun g hg => h g (by simp [callF, callees, calleesL, hg])⟩
   · split at h
-    · exact ⟨fun g hg => h g (by simp [callees, hg]), callees_narrowE (e := e2) fun g hg => h g (by simp [callees, hg])⟩
+    · exact ⟨fun g hg => h g (by simp [callees, hg]), callees_narrowE (chk := chk) (e := e2) fun g hg => h g (by simp [callees, hg])⟩
     · exact ⟨fun g hg => h g (by simp [callees, hg]), fun g hg => h g (by simp [callees, hg])⟩
 
 end

@@ -1,5 +1,7 @@
 -- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 import safecc.EndToEndFile
+import safecc.EndToEndWide
+import safecc.Front.Wide.MachThm
 import safecc.Front.Sem.ElabLoop
 import safecc.Front.Fp.Loop
 import safecc.Compiler.Loop
@@ -31,7 +33,8 @@ def fitsMain (fs : List (String × LFun)) (m : Mem) (room : Nat) : Bool :=
 
 /-- The executable that the compiler makes of the unit `tu` of the file `path`, and what the surface semantics starts with: the program
 and the memory with its objects initialized (§5.1.2p1). It is the first part of `runSource`, which then calls `main`.
-`main` has no parameters, and there is room for its frame. On RV32 a program with integers of 64 bits, which the compiler lowers, is left out (`Wide.changes`). -/
+`main` has no parameters, and there is room for its frame. On RV32 a program with integers of 64 bits, which the compiler lowers (`Wide.changes`), must be
+one for which the lowering is proved (`Wide.okProg`), and it has as much less memory as the functions of the lowering may need (`Wide.userPlatform`). -/
 def startSource (t : Target) (path : String) (tu : Ast.TransUnit) (ly : Layout) (fpFuel : Nat) :
     Except SrcFail (Compiled × LProg × Mem) :=
   match Elab.elabProgram t [(path, tu)] with
@@ -40,14 +43,15 @@ def startSource (t : Target) (path : String) (tu : Ast.TransUnit) (ly : Layout) 
   match Front.forTarget t p1 with
   | .error e => .error (.reject e)
   | .ok prog =>
-  if Wide.changes t p1 then .error .wide else
+  if Wide.changes t p1 && !Wide.okProg t.dataModel p1 then .error .wide else
   match Elab.elabUnit t.dataModel tu with
   | .error e => .error (.reject e)
   | .ok (p0, used) =>
   match compile t prog ly with
   | .error e => .error (.reject e)
   | .ok o =>
-  match startProgram t prog (Stk.stackPlatform o.pf o.top) with
+  let U := Wide.userPlatform t p1 (Stk.stackPlatform o.pf o.top)
+  match startProgram t prog U with
   | .error _ => .error .start
   | .ok (ctx, _, _) =>
   let ptrs := fun x => (ctx.globals.lookup x).getD default
@@ -55,18 +59,19 @@ def startSource (t : Target) (path : String) (tu : Ast.TransUnit) (ly : Layout) 
   | none => .error .outside
   | some (fs, os) =>
   if noParams fs then
-    match (allocObjs t.dataModel (os ++ argvObjs (fs.lookup "main")) (emptyMem t.xlen (Stk.stackPlatform o.pf o.top))).bind
-        (allocFuns ((Front.Fp.needed used).map (·.name) ++ startFuns fs)) with
+    match (allocObjs t.dataModel (os ++ argvObjs (fs.lookup "main")) (emptyMem t.xlen U)).bind
+        (allocFuns ((Wide.addedFuns t p1 ++ Front.Fp.needed used).map (·.name) ++ startFuns fs)) with
     | none => .error .start
     | some m0 =>
-    match startProgram t (Front.Fp.withFuns (Front.Fp.needed used) p0) (Stk.stackPlatform o.pf o.top) with
+    match startProgram t (Front.Fp.withFuns ((Wide.addedFuns t p1).map Wide.dummy)
+        (Front.Fp.withFuns (Front.Fp.needed used) p0)) U with
     | .error _ => .error .start
     | .ok (ctx0, _, _) =>
     match linitObjs t.dataModel ptrs os m0 with
     | .error e => .error (.why (.err e))
     | .ok m1 =>
-      if ¬ fitsMain fs (lprotect ptrs os m1) (Stk.stackPlatform o.pf o.top).frameRoom then .error .start else
-      .ok (o, { funs := fun g => fs.lookup g, room := (Stk.stackPlatform o.pf o.top).frameRoom, objs := os,
+      if ¬ fitsMain fs (lprotect ptrs os m1) U.frameRoom then .error .start else
+      .ok (o, { funs := fun g => fs.lookup g, room := U.frameRoom, objs := os,
                 startFrame := o.pf.frame ".start", fst := fpStore fpFuel ctx0 },
         lprotect ptrs os m1)
   else .error .main
@@ -78,26 +83,28 @@ def startFile (t : Target) (files : String → Option String) (path src : String
   | .error e => .error (.reject e)
   | .ok tu => startSource t path tu ly fpFuel
 
-/-- What `startSource` computes on the way: the core program `prog`, compiled to `o`, and its start; the program `p0` before the
-floating types are replaced, with the functions for them in front, and its start; the unit; and the memory. -/
+/-- What `startSource` computes on the way: the core program `p1`, which the target makes to `prog` (`Front.forTarget`), and that is compiled to
+`o`; the program `P0` before the floating types are replaced, with the functions `front` for them and for integers of 64 bits in front, and its start;
+the unit; and the memory. -/
 theorem startSource_inv {t : Target} {path : String} {tu : Ast.TransUnit} {ly : Layout} {fpFuel : Nat} {o : Compiled}
     {P : LProg} {m : Mem} (ht : t ∈ Target.all) (h : startSource t path tu ly fpFuel = .ok (o, P, m)) :
-    ∃ (prog p0 : Program) (used : List String) (ctx0 : Ctx Stmt) (mc : Mem) (p : Pointer) (ld : Bool)
+    ∃ (prog p1 p0 P0 : Program) (front : List FunDef) (used : List String) (ctxL ctx0 : Ctx Stmt) (mc : Mem) (p : Pointer) (ld : Bool)
       (fs : List (String × LFun)) (os : List LObj) (m0 m1 : Mem),
-      Elab.elabProgram t [(path, tu)] = .ok prog ∧ Front.forTarget t prog = .ok prog ∧ Wide.changes t prog = false ∧
+      let U := Wide.userPlatform t p1 (Stk.stackPlatform o.pf o.top)
+      Front.forTarget t p1 = .ok prog ∧ (Wide.changes t p1 = true → Wide.okProg t.dataModel p1 = true) ∧
       Elab.elabUnit t.dataModel tu = .ok (p0, used) ∧ compile t prog ly = .ok o ∧
-      startProgram t prog (Stk.stackPlatform o.pf o.top) = .ok (Front.Fp.coreCtx ctx0, mc, p) ∧
-      startProgram t (Front.Fp.withFuns (Front.Fp.needed used) p0) (Stk.stackPlatform o.pf o.top) = .ok (ctx0, mc, p) ∧
-      Front.Fp.CoreOk ld ctx0 ∧ InFront p0 (Front.Fp.needed used) ∧
+      startProgram t prog U = .ok (ctxL, mc, p) ∧
+      startProgram t (Wide.withAdded t p1) U = .ok (Front.Fp.coreCtx ctx0, mc, p) ∧
+      startProgram t P0 U = .ok (ctx0, mc, p) ∧
+      Front.Fp.CoreOk ld ctx0 ∧ InFront p0 front ∧ P0 = { p0 with funs := front ++ p0.funs } ∧
       lunit t.dataModel o.pf.frame (fun x => (ctx0.globals.lookup x).getD default) { ids := fun _ => none } (Ast.splitUnit tu) =
         some (fs, os) ∧
       (∀ f, fs.lookup "main" = some f → f.params = []) ∧
-      InitMem t.dataModel t.xlen (Stk.stackPlatform o.pf o.top) (os ++ argvObjs (fs.lookup "main"))
-        ((Front.Fp.needed used).map (·.name) ++ startFuns fs) m0 ∧
+      InitMem t.dataModel t.xlen U (os ++ argvObjs (fs.lookup "main")) (front.map (·.name) ++ startFuns fs) m0 ∧
       linitObjs t.dataModel (fun x => (ctx0.globals.lookup x).getD default) os m0 = .ok m1 ∧
       m = lprotect (fun x => (ctx0.globals.lookup x).getD default) os m1 ∧
-      fitsMain fs m (Stk.stackPlatform o.pf o.top).frameRoom = true ∧
-      P = { funs := fun g => fs.lookup g, room := (Stk.stackPlatform o.pf o.top).frameRoom, objs := os,
+      fitsMain fs m U.frameRoom = true ∧
+      P = { funs := fun g => fs.lookup g, room := U.frameRoom, objs := os,
             startFrame := o.pf.frame ".start", fst := fpStore fpFuel ctx0 } := by
   unfold startSource at h
   split at h
@@ -115,10 +122,10 @@ theorem startSource_inv {t : Target} {path : String} {tu : Ast.TransUnit} {ly : 
   split at h
   · cases h
   rename_i o' hc
+  dsimp only at h
   split at h
   · cases h
   rename_i ctx mc p hst
-  dsimp only at h
   split at h
   · cases h
   rename_i fs os hu
@@ -138,45 +145,58 @@ theorem startSource_inv {t : Target} {path : String} {tu : Ast.TransUnit} {ly : 
   · cases h
   rename_i hfit
   cases h
-  have hw : Wide.changes t p1 = false := by simpa using hw
+  have hw : Wide.changes t p1 = true → Wide.okProg t.dataModel p1 = true := by simpa using hw
   obtain ⟨-, hdm⟩ := psane_target ht
   have hsz : t.dataModel.sizeofInt = 4 ∧ t.dataModel.sizeofLongLong = 8 := by
     rcases hdm with e | e <;> rw [e] <;> decide
-  have hprog1 : prog = p1 := by
-    rcases Wide.forTarget_cases ht hf with ⟨-, h⟩ | ⟨h, -⟩
-    · exact h
-    · rw [hw] at h; cases h
-  subst hprog1
-  obtain ⟨hprog, ld, hok⟩ := Front.Fp.elabProgram_eq he
-    (show Elab.elabUnits t.dataModel [(path, tu)] = .ok (p0, used) from h0)
-  obtain ⟨hn1, hn2⟩ := Front.Fp.needed_names used
-  obtain ⟨hs1, hs2⟩ := Front.Fp.startProgram_core (pf := Stk.stackPlatform o.pf o.top) hsz hok
-  have hst1 := hst
-  rw [← hprog, hst, hst0] at hs1
-  cases hs1
-  exact ⟨prog, p0, used, ctx0, mc, p, ld, fs, os, m0, m1, he, hf, hw, h0, hc, hst1, hst0, hs2 _ _ _ hst0,
-    ⟨hn1, fun y hy => .inl (hn2 y hy)⟩, hu, fun f hf => (by
+  obtain ⟨ld, hP, hok, hfront⟩ := driver_core_front ht he hf h0
+  obtain ⟨htop, hdev⟩ := compile_devices hc
+  obtain ⟨ctx2, -, -, hst2, hg2, -, -⟩ := Wide.forTarget_room ht hf hw (pf := Stk.stackPlatform o.pf o.top) rfl htop hdev hst
+  obtain ⟨hs1, hs2⟩ := Front.Fp.startProgram_core (pf := Wide.userPlatform t p1 (Stk.stackPlatform o.pf o.top)) hsz hok
+  have hst2' := hst2
+  rw [hP, hs1, hst0] at hst2
+  cases hst2
+  have hg : ctx.globals = ctx0.globals := hg2.symm
+  rw [hg] at hu h1 hfit ⊢
+  have hnm : ((Wide.addedFuns t p1).map Wide.dummy ++ Front.Fp.needed used).map (·.name) =
+      (Wide.addedFuns t p1 ++ Front.Fp.needed used).map (·.name) := by
+    simp [Wide.dummy, Function.comp_def]
+  refine ⟨prog, p1, p0, _, _, used, ctx, ctx0, mc, p, ld, fs, os, m0, m1, hf, hw, h0, hc, hst, hst2', hst0, hs2 _ _ _ hst0,
+    hfront, by simp [Front.Fp.withFuns, List.append_assoc], hu, fun f hf => (by
       unfold noParams at hmn
       rw [hf] at hmn
-      simpa using hmn), hi, h1, rfl, by simpa using hfit, rfl⟩
+      simpa using hmn), ?_, h1, rfl, by simpa using hfit, rfl⟩
+  rw [hnm]
+  exact hi
 
-/-- **The turns of the loop in the program that is compiled**, the core program (as `runSource_core`): it starts on the platform of the
-executable, and where the source gets to a memory after `n` turns of a loop of `main`, it does, whatever the devices answer. -/
+/-- **The turns of the loop in the program that is compiled.** Where the source gets to a memory after `n` turns of a loop of `main`, so does the
+core program (as `runSource_core`), whatever the devices answer; and the program that the compiler takes, `prog`, which on RV32 has no integers of 64
+bits, starts on the platform of the executable and does the same as the core program (`Wide.Behaves`). -/
 theorem startSource_core {t : Target} {path : String} {tu : Ast.TransUnit} {ly : Layout} {fpFuel : Nat} {o : Compiled}
     {P : LProg} {m : Mem} (ht : t ∈ Target.all) (h : startSource t path tu ly fpFuel = .ok (o, P, m)) :
-    ∃ (prog : Program) (ctx : Ctx Stmt) (mc : Mem) (p : Pointer),
-      compile t prog ly = .ok o ∧ startProgram t prog (Stk.stackPlatform o.pf o.top) = .ok (ctx, mc, p) ∧
-      ∀ (I : Rv.Input) n m', (P.withInput I).Reaches t.dataModel m n m' → Machine.LoopCall (ctx.withInput I) p mc n m' := by
-  obtain ⟨prog, p0, used, ctx0, mc, p, ld, fs, os, m0, m1, he, hf, hw, h0, hc, hst, hst0, C, hfront, hu, hmain, hi, h1, rfl, hfit, rfl⟩ :=
-    startSource_inv ht h
+    ∃ (prog : Program) (ctx0 ctx : Ctx Stmt) (mc mR : Mem) (p : Pointer),
+      compile t prog ly = .ok o ∧ startProgram t prog (Stk.stackPlatform o.pf o.top) = .ok (ctx, mR, p) ∧
+      (∀ (I : Rv.Input) n m', (P.withInput I).Reaches t.dataModel m n m' → Machine.LoopCall (ctx0.withInput I) p mc n m') ∧
+      ∀ I : Rv.Input, (cLTS (ctx0.withInput I)).Safe (Wide.mainCall p mc) →
+        Wide.Behaves (cLTS (ctx0.withInput I)) (cLTS (ctx.withInput I)) (Wide.mainCall p mc) (Wide.mainCall p mR) := by
+  obtain ⟨prog, p1, p0, P0, front, used, ctxL, ctx0, mc, p, ld, fs, os, m0, m1, hf, hw, h0, hc, hst, hst2, hst0, C, hfront, hP, hu, hmain, hi, h1,
+    rfl, hfit, rfl⟩ := startSource_inv ht h
   obtain ⟨hps, hdm⟩ := psane_target ht
-  refine ⟨prog, _, mc, p, hc, hst, fun I n m' hr => ?_⟩
-  obtain ⟨m0', hi', hrun⟩ := linkedUnit_loops (prog := Front.Fp.withFuns (Front.Fp.needed used) p0)
-    (pf := (Stk.stackPlatform o.pf o.top).withInput I) (ctx := ctx0.withInput I) hps hdm hu hmain h0 hfront rfl
-    (Pipeline.startProgram_withInput I hst0) rfl ((fpStore_ok fpFuel ctx0).input I)
-  obtain rfl : m0' = m0 := Option.some.inj (hi'.symm.trans hi)
-  have CI : Front.Fp.CoreOk ld (ctx0.withInput I) := ⟨C.dm, C.hld, C.funs⟩
-  exact Front.Fp.loopCall_core CI (hrun m1 h1 n m' hr)
+  obtain ⟨htop, hdev⟩ := compile_devices hc
+  obtain ⟨-, ctxR, mR, -, -, hstR, -⟩ := Wide.forTarget_room ht hf hw (pf := Stk.stackPlatform o.pf o.top) rfl htop hdev hst
+  refine ⟨prog, Front.Fp.coreCtx ctx0, ctxR, mc, mR, p, hc, hstR, fun I n m' hr => ?_, fun I hsafe => ?_⟩
+  · obtain ⟨m0', hi', hrun⟩ := linkedUnit_loops (prog := P0)
+      (pf := (Wide.userPlatform t p1 (Stk.stackPlatform o.pf o.top)).withInput I) (ctx := ctx0.withInput I) hps hdm hu hmain h0 hfront hP
+      (Pipeline.startProgram_withInput I hst0) (userPlatform_frame t p1 (Stk.stackPlatform o.pf o.top)) ((fpStore_ok fpFuel ctx0).input I)
+    obtain rfl : m0' = m0 := Option.some.inj (hi'.symm.trans hi)
+    have CI : Front.Fp.CoreOk ld (ctx0.withInput I) := ⟨C.dm, C.hld, C.funs⟩
+    exact Front.Fp.loopCall_core CI (hrun m1 h1 n m' hr)
+  · obtain ⟨c0, c1, m2, a1, a2, a3⟩ := Wide.forTarget_behaves ht hf hw (pf := (Stk.stackPlatform o.pf o.top).withInput I) rfl htop hdev
+      (by rw [userPlatform_input]; exact Pipeline.startProgram_withInput I hst)
+    rw [userPlatform_input, Pipeline.startProgram_withInput I hst2] at a1
+    rw [Pipeline.startProgram_withInput I hstR] at a2
+    cases a1; cases a2
+    exact a3 hsafe
 
 theorem initMem_wf {dm : DataModel} {xlen : Nat} {pf : Platform} {objs : List LObj} {fns : List String} {m0 : Mem}
     (h : InitMem dm xlen pf objs fns m0) : m0.WF := by
@@ -194,11 +214,12 @@ theorem startSource_facts {t : Target} {path : String} {tu : Ast.TransUnit} {ly 
       (P.funs = fun g => fs.lookup g) ∧ m0.WF ∧ ZeroObjs t.dataModel (os ++ argvObjs (fs.lookup "main")) ptrs m0 ∧
       linitObjs t.dataModel ptrs os m0 = .ok m1 ∧ m = lprotect ptrs os m1 ∧
       ∀ f, fs.lookup "main" = some f → m.frames + f.frame ≤ P.room := by
-  obtain ⟨prog, p0, used, ctx0, mc, p, ld, fs, os, m0, m1, he, hf, hw, h0, hc, hst, hst0, C, hfront, hu, hmain, hi, h1, rfl, hfit, rfl⟩ :=
-    startSource_inv ht h
+  obtain ⟨prog, p1, p0, P0, front, used, ctxL, ctx0, mc, p, ld, fs, os, m0, m1, hf, hw, h0, hc, hst, hst2, hst0, C, hfront, hP, hu, hmain, hi, h1,
+    rfl, hfit, rfl⟩ := startSource_inv ht h
   obtain ⟨hps, hdm⟩ := psane_target ht
-  obtain ⟨m0', hi', hz, -⟩ := linkedUnit_runStaticM (prog := Front.Fp.withFuns (Front.Fp.needed used) p0)
-    (pf := Stk.stackPlatform o.pf o.top) (ctx := ctx0) hps hdm hu (fun f hf => .inl (hmain f hf)) h0 hfront rfl hst0 rfl
+  obtain ⟨m0', hi', hz, -⟩ := linkedUnit_runStaticM (prog := P0)
+    (pf := Wide.userPlatform t p1 (Stk.stackPlatform o.pf o.top)) (ctx := ctx0) hps hdm hu (fun f hf => .inl (hmain f hf)) h0 hfront hP hst0
+    (userPlatform_frame t p1 _)
     (fpStore_ok fpFuel ctx0)
   obtain rfl : m0' = m0 := Option.some.inj (hi'.symm.trans hi)
   refine ⟨_, fs, os, m0', m1, hu, rfl, initMem_wf hi, hz, h1, rfl, fun f hf => ?_⟩
@@ -215,10 +236,13 @@ theorem startSource_loop {t : Target} {path : String} {tu : Ast.TransUnit} {ly :
     L.Safe s ∧ L.Diverges s ∧ (∀ x tr, ¬ L.Terminates s x tr) ∧
       ∀ tr, L.Observes s tr ↔
         ∃ n m', (P.withInput I).Reaches t.dataModel m n m' ∧ tr <+: deviceEvents o.pf m'.events.reverse := by
-  obtain ⟨prog, ctx, mc, p, hc, hst, hrun⟩ := startSource_core ht h
+  obtain ⟨prog, ctx0, ctx, mc, mR, p, hc, hst, hrun, hbeh⟩ := startSource_core ht h
   obtain ⟨h1, h2, h3⟩ := loops_behaviour (T := fun n m' => (P.withInput I).Reaches t.dataModel m n m')
     (fun n m' h => (hrun I n m' h).gets) hr
-  obtain ⟨hS, -, hD, hO⟩ := compile_correct_input ht hc hst hp hs I h1
+  obtain ⟨b1, -, b2, b3⟩ := hbeh I h1
+  have h2 := b2.mp h2
+  have h3 := fun tr => (b3 tr).symm.trans (h3 tr)
+  obtain ⟨hS, -, hD, hO⟩ := compile_correct_input ht hc hst hp hs I b1
   refine ⟨hS, hD.mp h2, fun x tr hT => hT.not_diverges (hD.mp h2), fun tr => ?_⟩
   rw [hO tr]
   constructor
@@ -234,15 +258,17 @@ theorem returns_not_loops {t : Target} {path : String} {tu : Ast.TransUnit} {ly 
     {P : LProg} {m m' : Mem} {v : SV} (ht : t ∈ Target.all) (h : startSource t path tu ly fpFuel = .ok (o, P, m)) {argv : Pointer}
     (hv : P.Returns t.dataModel argv m v m') : ¬ ∀ n, ∃ m', P.Reaches t.dataModel m n m' := by
   intro hr
-  obtain ⟨prog, p0, used, ctx0, mc, p, ld, fs, os, m0, m1, he, hf, hw, h0, hc, hst, hst0, C, hfront, hu, hmain, hi, h1, rfl, hfit, rfl⟩ :=
-    startSource_inv ht h
+  obtain ⟨prog, p1, p0, P0, front, used, ctxL, ctx0, mc, p, ld, fs, os, m0, m1, hf, hw, h0, hc, hst, hst2, hst0, C, hfront, hP, hu, hmain, hi, h1,
+    rfl, hfit, rfl⟩ := startSource_inv ht h
   obtain ⟨hps, hdm⟩ := psane_target ht
-  obtain ⟨m0', hi', -, -, hrun⟩ := linkedUnit_runStaticM (prog := Front.Fp.withFuns (Front.Fp.needed used) p0)
-    (pf := Stk.stackPlatform o.pf o.top) (ctx := ctx0) hps hdm hu (fun f hf => .inl (hmain f hf)) h0 hfront rfl hst0 rfl
+  obtain ⟨m0', hi', -, -, hrun⟩ := linkedUnit_runStaticM (prog := P0)
+    (pf := Wide.userPlatform t p1 (Stk.stackPlatform o.pf o.top)) (ctx := ctx0) hps hdm hu (fun f hf => .inl (hmain f hf)) h0 hfront hP hst0
+    (userPlatform_frame t p1 _)
     (fpStore_ok fpFuel ctx0)
   obtain rfl : m0' = m0 := Option.some.inj (hi'.symm.trans hi)
-  obtain ⟨m0'', hi'', hloop⟩ := linkedUnit_loops (prog := Front.Fp.withFuns (Front.Fp.needed used) p0)
-    (pf := Stk.stackPlatform o.pf o.top) (ctx := ctx0) hps hdm hu hmain h0 hfront rfl hst0 rfl (fpStore_ok fpFuel ctx0)
+  obtain ⟨m0'', hi'', hloop⟩ := linkedUnit_loops (prog := P0)
+    (pf := Wide.userPlatform t p1 (Stk.stackPlatform o.pf o.top)) (ctx := ctx0) hps hdm hu hmain h0 hfront hP hst0
+    (userPlatform_frame t p1 _) (fpStore_ok fpFuel ctx0)
   obtain rfl : m0'' = m0' := Option.some.inj (hi''.symm.trans hi)
   obtain ⟨-, N, hN⟩ := hrun v m' ⟨m1, h1, by
     -- `main` has no parameters, so the object for its arguments does not matter

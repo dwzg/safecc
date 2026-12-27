@@ -148,6 +148,86 @@ result of a postfix operator (§6.5.2.4p2). -/
   | .ok p => runProgram Target.rv32 p
   | .error _ => .ok 0) = "UB signedOverflow"
 
+/-! ## With checks at run time
+
+`Wide.lowered` with checks, in the checked semantics (`Compiler.runChecked`): it ends as the core program does there,
+with the status 134 where an operator is undefined on its operands. The theorem is `Wide.lowered_behaves`. -/
+
+/-- What the core program gives with checks, and the number of its volatile accesses, if the program lowered with checks
+gives the same status and the same accesses. -/
+def chk (b : String) (pre : String := "") : String :=
+  match core (pre ++ " int main(void) { " ++ b ++ " }") with
+  | .error e => s!"error: {e}"
+  | .ok prog =>
+    let r := Compiler.runCheckedTrace Target.rv32 prog
+    let r' := Compiler.runCheckedTrace Target.rv32 (Wide.lowered .ilp32 true prog)
+    let out := outcome (r.map (·.1)) ++ (match r with
+      | .ok (_, es) => if es.isEmpty then "" else s!", {es.length} events"
+      | .error _ => "")
+    let evs := fun (r : Except Stop (Int × List Event)) => reprStr (r.toOption.map (·.2))
+    if outcome (r.map (·.1)) != outcome (r'.map (·.1)) || evs r != evs r' then
+      s!"the core program: {out}, the lowered program: {outcome (r'.map (·.1))}, {evs r'}"
+    else if !Wide.okProg .ilp32 prog then "okProg is false"
+    else out
+
+/-- The two functions for `max` and `min`, and values that the compiler cannot know. -/
+def lims : String := "long long max = 0x7fffffffffffffffLL, min = -0x7fffffffffffffffLL - 1, one = 1, zero = 0; "
+
+-- additive and multiplicative operators, at the limits and one past them (§6.5p5, §6.5.5p5, §6.5.5p6)
+#guard chk "return (int)((max - one + one) >> 60);" lims = "exit 7"
+#guard chk "return (int)(max + one);" lims = "exit 134"
+#guard chk "return (int)(min + one >> 60) + 9;" lims = "exit 1"
+#guard chk "return (int)(min - one);" lims = "exit 134"
+#guard chk "return (int)(zero - min);" lims = "exit 134"
+#guard chk "return (int)((min / 2 * 2) >> 60) + 9;" lims = "exit 1"
+#guard chk "return (int)((max / 3) * 4);" lims = "exit 134"
+#guard chk "return (int)(min * -one);" lims = "exit 134"
+#guard chk "return (int)((0x100000000LL * one) * (0x80000000LL * one));" lims = "exit 134"
+#guard chk "return (int)(((0x100000000LL * one) * (-0x80000000LL * one)) >> 60) + 9;" lims = "exit 1"
+#guard chk "return (int)(one / zero);" lims = "exit 134"
+#guard chk "return (int)(one % zero);" lims = "exit 134"
+#guard chk "return (int)(min / -one);" lims = "exit 134"
+#guard chk "return (int)(min % -one);" lims = "exit 134"
+#guard chk "unsigned long long u = 7, z = zero; return (int)(u / z);" lims = "exit 134"
+#guard chk "unsigned long long u = 7, z = zero; return (int)(u % z);" lims = "exit 134"
+#guard chk "unsigned long long u = 7; return (int)((u - 8) >> 60) + (int)(u * u);" lims = "exit 64"
+-- `-` (§6.5.3.3p3)
+#guard chk "return (int)-min;" lims = "exit 134"
+#guard chk "return (int)(-max >> 60) + 9 + (int)-zero;" lims = "exit 1"
+#guard chk "unsigned long long u = min; return (int)(-u >> 60);" lims = "exit 8"
+-- shifts (§6.5.7p3, §6.5.7p4), also by a count of 64 bits whose low word is one that is defined
+#guard chk "return (int)(one << 62 >> 60);" lims = "exit 4"
+#guard chk "return (int)(one << 63 >> 60);" lims = "exit 134"
+#guard chk "return (int)(-one << 1);" lims = "exit 134"
+#guard chk "return (int)(one << 64);" lims = "exit 134"
+#guard chk "return (int)(one >> -1);" lims = "exit 134"
+#guard chk "return (int)(one >> (0x100000001LL * one));" lims = "exit 134"
+#guard chk "return (int)((unsigned long long)one << (0x100000001LL * one));" lims = "exit 134"
+#guard chk "return 1 << (0x100000001LL * one);" lims = "exit 134"
+#guard chk "return 1 << (one + 2);" lims = "exit 8"
+#guard chk "unsigned u = 1; u <<= 0x100000001LL * one; return u;" lims = "exit 134"
+-- compound assignment (§6.5.16.2) in both forms, and `++` and `--` (§6.5.2.4p2)
+#guard chk "max += one; return 1;" lims = "exit 134"
+#guard chk "max -= one; return (int)(max & 0xff);" lims = "exit 254"
+#guard chk "min -= one; return 1;" lims = "exit 134"
+#guard chk "long long *p = &max; *p += 1; return 1;" lims = "exit 134"
+#guard chk "long long *p = &max; return (int)(*p)++;" lims = "exit 134"
+#guard chk "long long *p = &max, x = (*p)--; return (int)(x - *p) * 10 + (int)(max & 15);" lims = "exit 24"
+#guard chk "long long *p = &one; *p /= zero; return 1;" lims = "exit 134"
+#guard chk "int i = 5; i *= max; return i;" lims = "exit 134"
+#guard chk "int i = 5; i += one; i -= 3 * one; return i;" lims = "exit 3"
+-- the right operand comes before the old value: the program ends in it, though the object has no value (§6.5.16.2p3)
+#guard chk "long long x; x += one / zero; return 1;" lims = "exit 134"
+#guard chk "int x; x += one / zero; return 1;" lims = "exit 134"
+#guard chk "max -= set(); return (int)max;" (lims ++ "int set(void) { max = 9; return 2; }") = "exit 7"
+-- the events until then
+#guard chk "v = 3; v = v + 1; x = max + v; v = 9; return 1;" (lims ++ "volatile int v; long long x;") =
+  "exit 134, 4 events"
+-- in a condition, a call and a `switch`
+#guard chk "if (max + one) return 1; return 2;" lims = "exit 134"
+#guard chk "return (int)f(max, one);" (lims ++ "long long f(long long a, long long b) { return a + b; }") = "exit 134"
+#guard chk "switch (min - one) { case 0: return 1; default: return 2; }" lims = "exit 134"
+
 /-! ## The functions that are added -/
 
 #guard (Wide.Checked.closure ["divs"]).map (·.1) = ["sub", "neg", "ltu", "divu", "divs"]

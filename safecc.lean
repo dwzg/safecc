@@ -260,6 +260,7 @@ import safecc.Front.Wide.Rep
 import safecc.Front.Wide.Sound
 import safecc.Front.Wide.Spec
 import safecc.Front.Wide.Code
+import safecc.Front.Wide.CodeOk
 import safecc.Front.Wide.Correct
 import safecc.Front.Wide.Values
 import safecc.Front.Wide.Ok
@@ -280,6 +281,19 @@ import safecc.Front.Wide.Room
 import safecc.Front.Wide.Program
 import safecc.Front.Wide.Checked
 import safecc.Front.Wide
+import safecc.Front.Wide.Mach
+import safecc.Front.Wide.MachOps
+import safecc.Front.Wide.MachRel
+import safecc.Front.Wide.MachTrap
+import safecc.Front.Wide.MachExpr
+import safecc.Front.Wide.MachBin
+import safecc.Front.Wide.MachLv
+import safecc.Front.Wide.MachAsg
+import safecc.Front.Wide.MachUpd
+import safecc.Front.Wide.MachPush
+import safecc.Front.Wide.MachStmt
+import safecc.Front.Wide.MachSim
+import safecc.Front.Wide.MachThm
 import safecc.Compiler.Registerise
 import safecc.Compiler.RegMem
 import safecc.Compiler.RegAct
