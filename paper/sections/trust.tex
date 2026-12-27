@@ -315,8 +315,8 @@ rewritten one, which the elaborator and the semantics both read. The bugs in the
 check for unsequenced accesses leaves out the objects the implementation adds, and knows them by name. If a
 program may declare such a name, or if the check takes more names for its own, \lean{--safe} accepts a program that
 reads and modifies one object unsequenced (§6.5p2). A theorem would have to say that the check
-reports every such pair in the source. The three bugs in the accesses to the registers of a device, a store seen
-with the wrong size among them, are caught.
+reports every such pair in the source. The five bugs in the accesses to the registers of a device, among them a store seen
+with the wrong size and a pointer that leaves its region and stays valid, are caught.
 
 Here the tests count, and they catch
 \mutantsSpecTested{} of \mutantsSpecAll{}. At first they missed the floating
