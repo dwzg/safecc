@@ -49,7 +49,7 @@ tests/Run/extern_scopes.c	inside	inside	0
 tests/Run/flexible_array.c	inside	inside	0	
 tests/Run/float_basic.c	inside	inside	0	
 tests/Run/float_constants_rounding.c	inside	inside	0	
-tests/Run/float_constants.c	lunit	init:undefined-constant	0	d4
+tests/Run/float_constants.c	inside	inside	0	
 tests/Run/float_limits.c	inside	inside	0	
 tests/Run/float_ops.c	inside	inside	0	
 tests/Run/float_steps_call.c	inside	inside	0	
@@ -75,7 +75,7 @@ tests/Run/many_args.c	lunit	fun:more-than-8-params	7
 tests/Run/misc.c	lunit	ctx:initializer	55	a : safecc.C.IntKind.int*
 tests/Run/mixed.c	inside	inside	0	
 tests/Run/multichar_thread.c	inside	inside	0	
-tests/Run/offsetof.c	lunit	init:undefined-constant	0	offsets
+tests/Run/offsetof.c	inside	inside	0	
 tests/Run/old_style.c	lunit	file:prototype	5	int add
 tests/Run/ordinary/base64.c	inside	inside	0	
 tests/Run/ordinary/bits.c	inside	inside	0	
@@ -280,6 +280,7 @@ tests/Run/reject/register_addr.c	elab	elab	0	line 2: in function 'main': the ope
 tests/Run/reject/register_member.c	elab	elab	0	line 3: in function 'main': the operand of & designates an object that is declared with register (C17 6.5.3.2p1) | lunit0: decl:register line 3
 tests/Run/reject/register_old.c	elab	elab	0	line 2: in function 'f': the operand of & designates an object that is declared with register (C17 6.5.3.2p1) | lunit0: fundef:old-style line 2
 tests/Run/reject/register_param.c	elab	elab	0	line 2: in function 'f': the operand of & designates an object that is declared with register (C17 6.5.3.2p1) | lunit0: unit:address-of-register-parameter line 
+tests/Run/reject/register_part.c	elab	elab	0	line 7: in function 'main': the operand of & designates an object that is declared with register (C17 6.5.3.2p1) | lunit0: decl:register line 5
 tests/Run/reject/reserved_enum.c	inside	inside	0	
 tests/Run/reject/reserved_member.c	inside	inside	0	
 tests/Run/reject/reserved_object.c	inside	inside	0	
@@ -415,6 +416,7 @@ tests/Run/rewrite_pack_addr.c	inside	inside	0
 tests/Run/rewrite_pack_all.c	lunit	fun:more-than-8-params	3	
 tests/Run/rewrite_s_auto.c	inside	inside	0	
 tests/Run/rewrite_s_extern_static.c	inside	inside	0	
+tests/Run/rewrite_s_qualified.c	inside	inside	0	
 tests/Run/rewrite_s_reg_array_ptr.c	inside	inside	0	
 tests/Run/rewrite_s_typedef.c	inside	inside	0	
 tests/Run/rewrite_t_composite.c	inside	inside	0	

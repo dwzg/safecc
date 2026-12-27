@@ -37,6 +37,7 @@ tests/Run/extern_scopes.c
 tests/Run/flexible_array.c
 tests/Run/float_basic.c
 tests/Run/float_constants_rounding.c
+tests/Run/float_constants.c
 tests/Run/float_limits.c
 tests/Run/float_ops.c
 tests/Run/float_steps_call.c
@@ -56,6 +57,7 @@ tests/Run/kept_volatile.c
 tests/Run/main_args.c
 tests/Run/mixed.c
 tests/Run/multichar_thread.c
+tests/Run/offsetof.c
 tests/Run/ordinary/base64.c
 tests/Run/ordinary/bits.c
 tests/Run/ordinary/bst.c
@@ -98,6 +100,7 @@ tests/Run/rewrite_p_struct_tail.c
 tests/Run/rewrite_pack_addr.c
 tests/Run/rewrite_s_auto.c
 tests/Run/rewrite_s_extern_static.c
+tests/Run/rewrite_s_qualified.c
 tests/Run/rewrite_s_reg_array_ptr.c
 tests/Run/rewrite_s_typedef.c
 tests/Run/rewrite_t_composite.c
