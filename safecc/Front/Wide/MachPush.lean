@@ -64,7 +64,7 @@ theorem castFr_go {f : AllocId → AllocId} {m m' : Mem} (hr : RR f m m') {env e
   · obtain ⟨ks, kd, rfl, rfl, h1, h2⟩ := castFr_nil hne
     refine .inr ⟨?_, ?_⟩
     · rw [hne]; simp only [castE, h1, h2, ite_true, List.nil_append]
-    · show 2 * casts e + (k.length + 1) < 2 * (casts e + 1) + k.length
+    · show 2 * casts e + (wt k + 1) < 2 * (casts e + 1) + wt k
       omega
   · refine .inl (hg.go fun e => ?_)
     injection e with e _
@@ -120,8 +120,9 @@ theorem push_asg (hc : CtxR chk used gs ctx ctx') {f : AllocId → AllocId} {m m
     obtain ⟨⟨rfl, hkw⟩, hfx⟩ := hcond
     have hur := fun g h => hu g (.inr h)
     refine .lv hr he ⟨hokl, fun g h => hu g (.inl h), fun g h => hg g (.inl h)⟩ (.fix hfx) ?_
-      (ok_asgS hc hkw htw (l := l) hW (hpost.imp Eq.symm (·.2.1))
-        ⟨hokr, fun g h => callees_castE hur g (by simp [callF, callees, calleesL, h]), fun g h => hg g (.inr h)⟩ hur he)
+      (ok_asgS hc hkw htw (l := l) hpr hW (hpost.imp Eq.symm (·.2.1))
+        ⟨hokr, callees_swapArg (chk := chk) (op := op) (r := r) fun g h =>
+          callees_castE hur g (by simp [callF, callees, calleesL, h]), fun g h => hg g (.inr h)⟩ hur he)
     exact .one rfl
   | none =>
     simp only [expr, hnn', htw, Bool.false_eq_true, ite_false] at hu ⊢

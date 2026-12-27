@@ -986,6 +986,13 @@ theorem callees_countE {e e' : Expr} {P : Ident → Prop} (h : ∀ g ∈ callees
   · cases chk <;> simp [countW, callF, loE, callees, calleesL, hg]
   · split <;> simp [callees, hg]
 
+theorem callees_swapArg {op : DataModel.ArithOp} {r r' : Expr} {P : Ident → Prop}
+    (h : ∀ g ∈ callees (swapArg .ilp32 chk op r r'), P g) : ∀ g ∈ callees r', P g := by
+  unfold swapArg at h
+  split at h
+  · exact callees_countE h
+  · exact h
+
 theorem callees_arithE {op : DataModel.ArithOp} {k : IntKind} {a b e2 : Expr} {P : Ident → Prop}
     (h : ∀ g ∈ callees (arithE .ilp32 chk op k a b e2), P g) :
     (∀ g ∈ callees a, P g) ∧ ∀ g ∈ callees b, P g := by

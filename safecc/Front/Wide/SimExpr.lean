@@ -880,36 +880,46 @@ theorem sim_rv (hc : CtxR chk used gs ctx ctx') {n : Nat} (ih : Sim chk L used g
         rename_i hcond
         simp only [Bool.and_eq_true, Bool.not_eq_true'] at hcond
         obtain ⟨⟨rfl, hkw⟩, hfx⟩ := hcond
-        obtain ⟨hF, hsh⟩ := swapName_some htw
-        obtain rfl := hkk hsh
+        have hF := swapName_some htw
         have hul : ∀ g ∈ callees (expr .ilp32 chk l), g ∈ used := fun g h => hu g (.inl h)
         have hur := fun g h => hu g (.inr h)
         have huc := callees_castE hur
-        have hu2 : ∀ g ∈ callees (expr .ilp32 chk r), g ∈ used := fun g h =>
+        have huq : ∀ g ∈ callees (swapArg .ilp32 chk op r (expr .ilp32 chk r)), g ∈ used := fun g h =>
           huc g (by simp [callF, callees, calleesL, h])
-        have hu1 : ∀ g ∈ callees (castE .ilp32 (.int lk) (.int k') (.load (ty .ilp32 (.int lk)) (expr .ilp32 chk l))),
+        have hu2 : ∀ g ∈ callees (expr .ilp32 chk r), g ∈ used := callees_swapArg huq
+        have hu1 : ∀ g ∈ callees (castE .ilp32 (.int lk) (.int ck) (.load (ty .ilp32 (.int lk)) (expr .ilp32 chk l))),
           g ∈ used := fun g h => huc g (by simp [callF, callees, calleesL, h])
         obtain ⟨rfl, hfix⟩ := fixed_lv n l p hfx h1
         obtain ⟨o, z, ho, hz, hst, rfl⟩ := assignOpVal_ok hc.dm h6
-        obtain ⟨-, k2, y', z', e1, -, har', e2⟩ := binopVal_ok hz
+        obtain ⟨-, k2, y', z', e1, hkk, har', e2⟩ := binopVal_ok hz
         cases e1; cases e2
         rw [hc.dm] at har'
         let e0 : Expr := .load (.int lk) l
-        let e1 : Expr := .binop op k' (.cast (.int lk) (.int k') e0) r
-        have hc1 : castVal ctx (.int k') old m3 = .ok (.int k' o, m3) :=
+        let e1 : Expr := .binop op ck (.cast (.int lk) (.int ck) e0) r
+        have hc1 : castVal ctx (.int ck) old m3 = .ok (.int ck o, m3) :=
           Compiler.Kit.castVal_opLeft ctx (by rw [hc.dm]; exact ho) m3
-        have hc2 : castVal ctx (.int lk) (.int k' z) m3 = .ok (.int lk (DataModel.ilp32.convert lk z), m3) := by
+        have hc2 : castVal ctx (.int lk) (.int ck z) m3 = .ok (.int lk (DataModel.ilp32.convert lk z), m3) := by
           rw [castVal_int, hc.dm]
         refine Run.succ (d := fun f => evalLv ctx' env' f (expr .ilp32 chk l) >>= fun p => evalRv ctx' env' f
-          (castE .ilp32 (.int k') (.int lk) (callF g S [S, S] [expr .ilp32 chk r, castE .ilp32 (.int lk) (.int k')
+          (castE .ilp32 (.int ck) (.int lk) (callF g S [swapTy op, S] [swapArg .ilp32 chk op r (expr .ilp32 chk r),
+            castE .ilp32 (.int lk) (.int ck)
             (.load (ty .ilp32 (.int lk)) (expr .ilp32 chk l))])) >>=
           fun v => act (assignVal ctx' (ty .ilp32 (.int lk)) p v)) (fun f => by rw [evalRv]) ?_
         refine Run.bind (ih.lv hokl hul (fun g h => hg g (.inl h)) he hr h1) ?_
         rintro q m1' ⟨f1, hq, k2, k3⟩
         -- the right operand, then the old value: the left operand once more
-        have g2 := ev_callF2 hc (huc _ (by simp [callF, callees])) hF (Q := IR k' z)
-          ((ih.rv hokr hu2 (fun g h => hg g (.inr h)) (he.at k3) k2 h3).mono fun _ _ h => PostV.ir h)
-          (P' := IR k' o) (m2 := m3) (fun f2 m2' hr2 hx => by
+        have hrv := ih.rv hokr hu2 (fun g h => hg g (.inr h)) (he.at k3) k2 h3
+        have ha : Ev L ctx' env' (swapArg .ilp32 chk op r (expr .ilp32 chk r)) m1' fun w m2' =>
+            (if op.isShift then ∃ n, HA (.u n) w ∧ CntR chk y n else IR k' y w) ∧ PM f1 m2 m3 m2' := by
+          unfold swapArg at huq ⊢
+          cases hs : op.isShift with
+          | true =>
+            rw [hs] at huq
+            simp only [ite_true] at huq ⊢
+            exact ev_count hc hkr hk'c huq hrv
+          | false => simp only [Bool.false_eq_true, ite_false]; exact hrv.mono fun _ _ h => PostV.ir h
+        have g2 := ev_callF2 hc (huc _ (by simp [callF, callees])) hF (Q := IR ck z) ha
+          (P' := IR ck o) (m2 := m3) (fun f2 m2' hr2 hx => by
             have hold : Ev L ctx' env' (.load (ty .ilp32 (.int lk)) (expr .ilp32 chk l)) m2' (PV f2 m3 m3 old) := by
               refine Run.succ (d := fun f => evalLv ctx' env' f (expr .ilp32 chk l) >>=
                 fun p => act (loadVal ctx' (ty .ilp32 (.int lk)) p)) (fun f => by rw [evalRv]) ?_
@@ -917,12 +927,29 @@ theorem sim_rv (hc : CtxR chk used gs ctx ctx') {n : Nat} (ih : Sim chk L used g
               rintro q m2' ⟨f2, hq, l2, l3⟩
               exact (loadVal_rel hc rfl l2 hq h5).2.2.2.mono fun _ _ ⟨n1, n2⟩ => ⟨f2, n2, n1 ▸ l2, l3⟩
             obtain ⟨-, hko, -⟩ := loadVal_src hc.dm rfl hr2.mr.wf h5
-            exact (ev_castE hc (e := e0) (s := .int lk) (d := .int k') (by simp [srcOk, e0, kindOf]) rfl
+            exact (ev_castE hc (e := e0) (s := .int lk) (d := .int ck) (by simp [srcOk, e0, kindOf]) rfl
               (kr_of (t := .int lk) rfl hko : KR e0 old) hc1 hu1 hold).2.mono fun _ _ h => PostV.ir h)
-          (fun w1 w2 h1 h2 => ⟨_, _, _, swap_spec (wide_iff.1 hkw) htw h2.1 h1.1 har', h1.ha hkw, h2.ha hkw,
-            fun w hw => .ofWide hkw (DataModel.arith_inRange' _ op k' o y z (width_pos k') h2.1 (fun _ => h1.1) har') hw⟩)
-        have g3 := (ev_castE hc (e := e1) (s := .int k') (d := .int lk) (by simp [srcOk, e1, kindOf]) rfl
-          (show KR e1 (.int k' z) from rfl) hc2 hur (g2.mono fun _ _ ⟨h1, h2⟩ => h2.ir h1)).2
+          (fun w1 w2 h1 h2 => by
+            cases hs : op.isShift with
+            | true =>
+              rw [hs] at h1
+              obtain ⟨n, hn, hcn⟩ := h1
+              have h5 := swap_spec (wide_iff.1 hkw) htw h2.1 (by rw [hs]; nofun) har'
+              rw [hs] at h5
+              obtain ⟨h5, h6, h7⟩ := h5
+              rw [hcn.2.1 ⟨h5, h6⟩] at hn
+              exact ⟨_, _, _, h7, hn, h2.ha hkw, fun w hw =>
+                .ofWide hkw (DataModel.arith_inRange' _ op ck o y z (width_pos ck) h2.1 (by rw [hs]; nofun) har') hw⟩
+            | false =>
+              rw [hs] at h1
+              obtain rfl := hkk hs
+              have h1 : IR k' y w1 := h1
+              have h5 := swap_spec (wide_iff.1 hkw) htw h2.1 (fun _ => h1.1) har'
+              rw [hs] at h5
+              exact ⟨_, _, _, h5, h1.ha hkw, h2.ha hkw, fun w hw =>
+                .ofWide hkw (DataModel.arith_inRange' _ op k' o y z (width_pos k') h2.1 (fun _ => h1.1) har') hw⟩)
+        have g3 := (ev_castE hc (e := e1) (s := .int ck) (d := .int lk) (by simp [srcOk, e1, kindOf]) rfl
+          (show KR e1 (.int ck z) from rfl) hc2 hur (g2.mono fun _ _ ⟨h1, h2⟩ => h2.ir h1)).2
         refine Run.andThen g3 ?_
         rintro w m2' ⟨f2, hv, l2, l3⟩
         obtain ⟨hm4, -⟩ := loadVal_src hc.dm rfl l2.mr.wf h5

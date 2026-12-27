@@ -35,7 +35,8 @@ theorem ok0_mid {α : Type} {f0 : AllocId → AllocId} {m0 : Mem} {φ : Frame} {
     Wait}
     {x : Act α} {φ3 : α → Frame} (hs : ∀ v k, step ctx (.retRv v (φ :: k)) = (do return .retRv v (φ3 (← x) :: k)))
     (h : ∀ {f m m' v w old m1}, Ext f0 m0 f m → RR f m m' → VR f m.allocs.length v w → KO κ v → x m = .ok (old, m1) →
-      m1 = m ∧ ∀ k k', ∃ t m1' f1, Go ctx' (.retRv w (fs ++ k'), m') (t, m1') ∧ RR f1 m m1' ∧ Ext f m f1 m ∧
+      m1 = m ∧ ∀ k k', ∃ t m1' f1, Adv ctx' (.retRv v (φ :: k), m) (.retRv v (φ3 old :: k), m) (.retRv w (fs ++ k'), m')
+        (t, m1') ∧ RR f1 m m1' ∧ Ext f m f1 m ∧
         Mid chk ctx ctx' f1 m m1' (.retRv v (φ3 old :: k)) k k' t W)
     (ht : ∀ v, frameTraps ctx.dm v φ = false) : O0 f0 m0 φ fs (.val κ) W := by
   intro f m m' k k' s t h1 h2 h3
@@ -46,7 +47,7 @@ theorem ok0_mid {α : Type} {f0 : AllocId → AllocId} {m0 : Mem} {φ : Frame} {
     obtain ⟨old, h5, rfl⟩ := act_step (g := fun old => .retRv _ (φ3 old :: k)) h4
     obtain ⟨rfl, h6⟩ := h h1 h2 hv hk h5
     obtain ⟨t, m1', f1, h7, h8, h9, h10⟩ := h6 k k'
-    exact ⟨t, m1', f1, .inl h7, h8, h9, .mid ⟨_, _, rfl⟩ h10⟩
+    exact ⟨t, m1', f1, h7, h8, h9, .mid ⟨_, _, rfl⟩ h10⟩
 
 omit hL in
 /-- A state from which the core program does not go on and does not trap. -/
@@ -112,7 +113,7 @@ theorem ok_ptrAssign (hc : CtxR chk used gs ctx ctx') {f0 : AllocId → AllocId}
   cases hnum : v.num? with
   | none =>
     obtain ⟨t1, h7⟩ := narrow_go (ctx' := ctx') (c2 := false) (env := env') (e := n) ⟨_, hload w h6⟩
-    refine ⟨t1, m', f, h7, h2, .refl f _, mid_stuck (fun r h => ?_) fun ⟨v', φ', k2, e, hf⟩ => ?_⟩
+    refine ⟨t1, m', f, .inl h7, h2, .refl f _, mid_stuck (fun r h => ?_) fun ⟨v', φ', k2, e, hf⟩ => ?_⟩
     · obtain ⟨r1, h8, -⟩ := act_step (x := ptrAssignAddVal ctx t post p old v) (g := fun r => .retRv r k) (s1 := r.1)
           (m1 := r.2) h
       obtain ⟨x, hx⟩ := ptrAssign_num h8
@@ -125,7 +126,7 @@ theorem ok_ptrAssign (hc : CtxR chk used gs ctx ctx') {f0 : AllocId → AllocId}
     obtain ⟨-, o', h6', ho'⟩ := loadPtr_rel hc ht k4 ((hq.at g1).at k5) h5
     refine ⟨.retRv w' (.ptrAssign3F (ty .ilp32 t) post q o' :: k'), m1', f2, ?_, k4, k5, fun s1 m1 h => ?_, fun _ ⟨v',
         φ', k2, e, hf⟩ => ?_⟩
-    · rw [List.append_assoc]; exact h7.then (hload w' h6')
+    · rw [List.append_assoc]; exact .inl (h7.then (hload w' h6'))
     · obtain ⟨r1, h8, rfl⟩ := act_step (x := ptrAssignAddVal ctx t post p old v) (g := fun r => .retRv r k) h
       obtain ⟨⟨p1, rfl⟩, k7⟩ := ptrAssignAddVal_rel (L := False) hc ht k4 ((hq.at g1).at k5) ho' hw (narrow_plain hy)
         (fun _ e => by rw [hnum] at e; cases e; rfl) h8
@@ -232,7 +233,7 @@ theorem ok_asgN (hc : CtxR chk used gs ctx ctx') {f0 : AllocId → AllocId} {m0 
       | true => simp only [ite_true]; exact narrow_go ⟨_, hstep w h6⟩
       | false => simp only [Bool.false_eq_true, ite_false]; exact ⟨_, hstep w h6⟩
     obtain ⟨t1, h7⟩ := this
-    exact ⟨t1, m', f, h7, h2, .refl f _, asg_stuck hc.dm hint⟩
+    exact ⟨t1, m', f, .inl h7, h2, .refl f _, asg_stuck hc.dm hint⟩
   obtain ⟨k2, y, rfl⟩ : ∃ k y, v = .int k y := by
     simp only [Classical.not_forall, Classical.not_not] at hint; exact hint
   have hkr := ko_iff.1 h4
@@ -258,7 +259,7 @@ theorem ok_asgN (hc : CtxR chk used gs ctx ctx') {f0 : AllocId → AllocId} {m0 
   obtain rfl := e1.symm
   refine ⟨.retRv w' (.assignOp3F lk op ck post q o' :: k'), _, f2, ?_, k4, k5, fun s1 m1 h => ?_, fun hchk ⟨v', φ',
       k0, e, hf⟩ => ?_⟩
-  · rw [List.append_assoc]; exact h7.then (hstep w' h9)
+  · rw [List.append_assoc]; exact .inl (h7.then (hstep w' h9))
   · obtain ⟨r1, h10, rfl⟩ := act_step (x := assignOpVal ctx lk op ck post p old (.int k2 y)) (g := fun r => .retRv r
         k) h
     obtain ⟨_, _, o1, z, e, ho1, har⟩ := asg_int hc.dm h10
@@ -317,102 +318,162 @@ theorem asg_store {lk ck : IntKind} (hd : ctx.dm = .ilp32) {op : DataModel.Arith
   rw [hd] at har
   exact ⟨o, z, ho, hkk, har, assign_of_store hd (conv_range lk z) hwf hst, hr⟩
 
+/-- The frames of `swapArg`. -/
+def swapFr (chk : Bool) (c : Ctx Stmt) (env : Env) (op : DataModel.ArithOp) (r : Expr) : List Frame :=
+  if op.isShift then countFr chk c env r else []
+
+omit hL in
+theorem push_swap (hc : CtxR chk used gs ctx ctx') {env : Env} {op : DataModel.ArithOp} {r a : Expr}
+    (hu : ∀ g ∈ callees (swapArg .ilp32 chk op r a), g ∈ used) {k : Cont} {m : Mem} :
+    Go0 ctx' (.rv env (swapArg .ilp32 chk op r a) k, m) (.rv env a (swapFr chk ctx' env op r ++ k), m) := by
+  unfold swapArg at hu ⊢
+  unfold swapFr
+  cases hs : op.isShift with
+  | true => simp only [hs, ite_true] at hu ⊢; exact push_count hc hu
+  | false => exact .refl
+
+/-- The first argument of the function of `swapName`: the right operand, or the count of a shift. -/
+theorem thru_swap (hc : CtxR chk used gs ctx ctx') {env : Env} {op : DataModel.ArithOp} {r a : Expr} {ck k : IntKind}
+    (hk : wide .ilp32 ck = true) (hkk : op.isShift = false → k = ck) {y : Int} (hkr : KR r (.int k y))
+    (hpr : k.isChar = false) (hu : ∀ g ∈ callees (swapArg .ilp32 chk op r a), g ∈ used) {w : Value} {m m1 m' : Mem}
+    {f : AllocId → AllocId} (h : PV f m m1 (.int k y) w m') :
+    Thru ctx' (swapFr chk ctx' env op r) w m' fun w' m1' => (∃ v, SwR chk op y v ∧ HA v w') ∧ PM f m m1 m1' := by
+  unfold swapArg at hu
+  unfold swapFr SwR
+  cases hs : op.isShift with
+  | true =>
+    simp only [hs, ite_true] at hu ⊢
+    exact (thru_count hc hkr hpr hu h).mono fun w' m1' ⟨⟨n, h1, h2⟩, h3⟩ => ⟨⟨_, ⟨n, rfl, h2⟩, h1⟩, h3⟩
+  | false =>
+    obtain rfl := hkk hs
+    obtain ⟨h1, h2⟩ := h.ir
+    exact .nil ⟨⟨_, rfl, h1.ha hk⟩, h2⟩
+
+omit hL in
+/-- Without a right operand of the kind of the operation the core program does not go on. -/
+theorem asg_stuck2 (hd : ctx.dm = .ilp32) {lk ck : IntKind} {op : DataModel.ArithOp} {post : Bool} {p : Pointer}
+    {old v : Value} (hv : ¬ ∃ k y, v = .int k y ∧ (op.isShift = false → k = ck)) {f : AllocId → AllocId} {m m' : Mem}
+    {t : State} {k k' : Cont} {W : Wait} :
+    Mid chk ctx ctx' f m m' (.retRv v (.assignOp3F lk op ck post p old :: k)) k k' t W := by
+  refine mid_stuck (fun r h => ?_) fun ⟨v', φ', k2, e, hf⟩ => ?_
+  · obtain ⟨r1, h8, -⟩ := act_step (x := assignOpVal ctx lk op ck post p old v) (g := fun r => .retRv r k) (s1 := r.1)
+        (m1 := r.2) h
+    obtain ⟨o, z, -, hz, -, -⟩ := assignOpVal_ok hd h8
+    obtain ⟨-, k0, y, -, h9, hkk, -⟩ := binopVal_ok hz
+    exact hv ⟨k0, y, h9, hkk⟩
+  · cases e
+    obtain ⟨_, k0, y, _, h9, hkk, -⟩ := asg_trap.1 hf
+    exact hv ⟨k0, y, h9, hkk⟩
+
 /-- **Compound assignment as `l = r op l`** (`twice`), to a place that is the same at any time. -/
 theorem ok_asgS (hc : CtxR chk used gs ctx ctx') {f0 : AllocId → AllocId} {m0 : Mem} {env env' : Env} {lk ck : IntKind}
     (hk : wide .ilp32 ck = true) {op : DataModel.ArithOp} {post : Bool} {g : String}
-    (hg : swapName chk op (DataModel.ilp32.isSigned ck) = some g) {l r : Expr} {W : Wait} (hW : WK (some lk) W)
-    (hpost : post = false ∨ W = .drop) (h2 : EOk chk used gs r)
-    (hu : ∀ h ∈ callees (castE .ilp32 (.int ck) (.int lk) (callF g S [S, S] [expr .ilp32 chk r,
-      castE .ilp32 (.int lk) (.int ck) (.load (ty .ilp32 (.int lk)) (expr .ilp32 chk l))])), h ∈ used)
+    (hg : swapName chk op (DataModel.ilp32.isSigned ck) = some g) {l r : Expr} (hpr : promoted r = true) {W : Wait}
+    (hW : WK (some lk) W) (hpost : post = false ∨ W = .drop) (h2 : EOk chk used gs r)
+    (hu : ∀ h ∈ callees (castE .ilp32 (.int ck) (.int lk) (callF g S [swapTy op, S] [swapArg .ilp32 chk op r
+      (expr .ilp32 chk r), castE .ilp32 (.int lk) (.int ck) (.load (ty .ilp32 (.int lk)) (expr .ilp32 chk l))])), h ∈
+          used)
     (he : EnvR f0 m0.allocs.length env env') :
     O1 f0 m0 (.assignOp1F lk op ck post env r) [.assign1F (ty .ilp32 (.int lk)) env' (castE .ilp32 (.int ck) (.int lk)
-      (callF g S [S, S] [expr .ilp32 chk r, castE .ilp32 (.int lk) (.int ck) (.load (ty .ilp32 (.int lk)) (expr .ilp32
-          chk l))]))]
+      (callF g S [swapTy op, S] [swapArg .ilp32 chk op r (expr .ilp32 chk r), castE .ilp32 (.int lk) (.int ck)
+        (.load (ty .ilp32 (.int lk)) (expr .ilp32 chk l))]))]
       (.lvp (Fix ctx' env' (expr .ilp32 chk l))) W := by
-  obtain ⟨hF, hsh⟩ := swapName_some hg
+  have hF := swapName_some hg
   have huc := callees_castE hu
   have hug : "__safecc_ll_" ++ g ∈ used := huc _ (by simp [callF, callees])
+  have huq : ∀ h ∈ callees (swapArg .ilp32 chk op r (expr .ilp32 chk r)), h ∈ used :=
+    fun h h' => huc h (by simp [callF, callees, calleesL, h'])
   have hu1 : ∀ h ∈ callees (castE .ilp32 (.int lk) (.int ck) (.load (ty .ilp32 (.int lk)) (expr .ilp32 chk l))), h ∈
       used :=
     fun h h' => huc h (by simp [callF, callees, calleesL, h'])
   refine ok1_place (.inr rfl) (φ2 := fun p => .assignOp2F lk op ck post p) (fun _ _ => rfl) he (.val h2) fun {f m m' p
       q} h3 h4 hq hfix k' =>
-    ⟨m', f, (.arg1F env' [castE .ilp32 (.int lk) (.int ck) (.load (ty .ilp32 (.int lk)) (expr .ilp32 chk l))] ::
-      .call2F (.function S [S, S] false) (.ptr (fp ctx' g)) :: castFr ctx' env' (.int ck) (.int lk)) ++ [.assign2F (ty
-          .ilp32 (.int lk)) q],
+    ⟨m', f, swapFr chk ctx' env' op r ++
+      ((.arg1F env' [castE .ilp32 (.int lk) (.int ck) (.load (ty .ilp32 (.int lk)) (expr .ilp32 chk l))] ::
+        .call2F (.function S [swapTy op, S] false) (.ptr (fp ctx' g)) :: castFr ctx' env' (.int ck) (.int lk)) ++
+          [.assign2F (ty .ilp32 (.int lk)) q]),
       (Go.one rfl).trans ((push_castE hc hu).trans (by
-        have := push_call hc hug hF (env := env') (t := S) (ps := [S, S]) (a := expr .ilp32 chk r)
+        have := push_call hc hug hF (env := env') (t := S) (ps := [swapTy op, S])
+          (a := swapArg .ilp32 chk op r (expr .ilp32 chk r))
           (as := [castE .ilp32 (.int lk) (.int ck) (.load (ty .ilp32 (.int lk)) (expr .ilp32 chk l))])
           (k := castFr ctx' env' (.int ck) (.int lk) ++ .assign2F (ty .ilp32 (.int lk)) q :: k') (m := m')
         simp only [List.append_assoc, List.cons_append, List.nil_append]
-        exact this.go0)), h4, .refl f _, ?_⟩
+        exact this.go0.trans (push_swap hc huq))), h4, .refl f _, ?_⟩
   have hfix := hfix rfl
   refine ok0_mid (x := loadVal ctx (.int lk) p) (φ3 := fun old => .assignOp3F lk op ck post p old) (fun _ _ => rfl)
     (fun {f m m' v w old m1} g1 h2 h3 h4 h5 => ?_) fun v => by cases v <;> rfl
-  obtain ⟨e1, hko, -, h6⟩ := loadVal_rel (L := False) hc (t := .int lk) rfl h2 (hq.at g1) h5
+  obtain ⟨e1, hko, -, -⟩ := loadVal_rel (L := False) hc (t := .int lk) rfl h2 (hq.at g1) h5
   obtain rfl := e1.symm
+  refine ⟨rfl, fun k k' => ?_⟩
+  by_cases hint : ∃ k y, v = .int k y ∧ (op.isShift = false → k = ck)
+  case neg =>
+    -- the lowered program waits
+    exact ⟨_, m', f, .inr ⟨rfl, Nat.lt_succ_self _⟩, h2, .refl f _, asg_stuck2 hc.dm hint⟩
+  obtain ⟨k2, y, rfl, hkk⟩ := hint
+  have hkr := ko_iff.1 h4
+  have hpr2 : k2.isChar = false := by unfold promoted at hpr; rw [hkr.kind] at hpr; simpa using hpr
+  have hy : op.isShift = false → DataModel.ilp32.inRange ck y := fun hs => by
+    obtain rfl := hkk hs; exact (IR.of h3).1
+  -- the first argument
+  simp only [List.append_assoc, List.cons_append, List.nil_append]
+  obtain ⟨w', m1', h7, ⟨v, hv, hha⟩, f2, k4, k5⟩ := thru_swap (env := env') hc hk hkk hkr hpr2 huq
+    ⟨f, h3, h2, .refl f m⟩ (.arg1F env' [castE .ilp32 (.int lk) (.int ck) (.load (ty .ilp32 (.int lk))
+      (expr .ilp32 chk l))] :: .call2F (.function S [swapTy op, S] false) (.ptr (fp ctx' g)) ::
+        (castFr ctx' env' (.int ck) (.int lk) ++ .assign2F (ty .ilp32 (.int lk)) q :: k'))
+  have hq2 := (hq.at g1).at k5
+  obtain ⟨-, -, -, h6⟩ := loadVal_rel (L := False) hc (t := .int lk) rfl k4 hq2 h5
   obtain ⟨wo, _, h6, e1, ho⟩ := h6.out
   obtain rfl := e1.symm
-  refine ⟨rfl, fun k k' => ⟨.retRv wo (castFr ctx' env' (.int lk) (.int ck) ++ (arg2 env' (.function S [S, S] false)
-      (fp ctx' g) w ++
-    (castFr ctx' env' (.int ck) (.int lk) ++ .assign2F (ty .ilp32 (.int lk)) q :: k'))), m', f, ?_, h2, .refl f _, ?_⟩⟩
+  refine ⟨.retRv wo (castFr ctx' env' (.int lk) (.int ck) ++ (arg2 env' (.function S [swapTy op, S] false)
+      (fp ctx' g) w' ++
+    (castFr ctx' env' (.int ck) (.int lk) ++ .assign2F (ty .ilp32 (.int lk)) q :: k'))), m1', f2, .inl ?_, k4, k5, ?_⟩
   · -- the left operand once more, and the old value
-    simp only [List.append_assoc, List.cons_append, List.nil_append]
-    refine (Go.one rfl).trans <| (Go.one rfl).go0.trans <| ?_
-    have := push_castE hc hu1 (env := env') (k := arg2 env' (.function S [S, S] false) (fp ctx' g) w ++
-      (castFr ctx' env' (.int ck) (.int lk) ++ .assign2F (ty .ilp32 (.int lk)) q :: k')) (m := m')
+    refine h7.then <| (Go.one rfl).trans <| (Go.one rfl).go0.trans <| ?_
+    have := push_castE hc hu1 (env := env') (k := arg2 env' (.function S [swapTy op, S] false) (fp ctx' g) w' ++
+      (castFr ctx' env' (.int ck) (.int lk) ++ .assign2F (ty .ilp32 (.int lk)) q :: k')) (m := m1')
     simp only [arg2, List.cons_append, List.nil_append] at this ⊢
     refine this.trans <| (Go.one rfl).go0.trans <| (hfix _ _).trans (Go.one ?_).go0
     simp only [step, bind, StateT.bind, Except.bind, h6]; rfl
-  by_cases hint : ∀ k y, v ≠ .int k y
-  · exact asg_stuck hc.dm hint
-  obtain ⟨k2, y, rfl⟩ : ∃ k y, v = .int k y := by
-    simp only [Classical.not_forall, Classical.not_not] at hint; exact hint
   -- the old value converted, for the operation (§6.5.16.2p3)
-  have hcast : ∀ {o : Int}, opLeft? .ilp32 ck old = some o → Thru ctx' (castFr ctx' env' (.int lk) (.int ck)) wo m'
-      (PV f m m (.int ck o)) :=
+  have hcast : ∀ {o : Int}, opLeft? .ilp32 ck old = some o → Thru ctx' (castFr ctx' env' (.int lk) (.int ck)) wo m1'
+      (PV f2 m m (.int ck o)) :=
     fun {o} ho1 => (thru_castE hc (e := .load (.int lk) l) (s := .int lk) (d := .int ck) (by simp [srcOk, kindOf]) rfl
-      (kr_of (t := .int lk) rfl hko) (Compiler.Kit.castVal_opLeft ctx (by rw [hc.dm]; exact ho1) m) hu1 ⟨f, ho, h2,
-          .refl f _⟩).2
+      (kr_of (t := .int lk) rfl hko) (Compiler.Kit.castVal_opLeft ctx (by rw [hc.dm]; exact ho1) m) hu1 ⟨f2, ho, k4,
+          .refl f2 _⟩).2
   refine ⟨fun s1 m1 h => ?_, fun hchk ⟨v', φ', k0, e, hf⟩ => ?_⟩
   · obtain ⟨r1, h10, rfl⟩ := act_step (x := assignOpVal ctx lk op ck post p old (.int k2 y)) (g := fun r => .retRv r
         k) h
-    obtain ⟨o, z, ho1, hkk, har, hst, rfl⟩ := asg_store hc.dm h2.mr.wf h10
-    obtain rfl := hkk hsh
-    obtain ⟨w1, m1', g2, g3⟩ := hcast ho1 (arg2 env' (.function S [S, S] false) (fp ctx' g) w ++
-      (castFr ctx' env' (.int k2) (.int lk) ++ .assign2F (ty .ilp32 (.int lk)) q :: k'))
+    obtain ⟨o, z, ho1, -, har, hst, rfl⟩ := asg_store hc.dm h2.mr.wf h10
+    obtain ⟨w1, m2', g2, g3⟩ := hcast ho1 (arg2 env' (.function S [swapTy op, S] false) (fp ctx' g) w' ++
+      (castFr ctx' env' (.int ck) (.int lk) ++ .assign2F (ty .ilp32 (.int lk)) q :: k'))
     obtain ⟨g4, g5⟩ := g3.ir
-    have h3 := IR.of h3
-    have hz := DataModel.arith_inRange' _ op k2 o y z (width_pos k2) g4.1 (fun _ => h3.1) har
-    obtain ⟨w2, m2', g6, g7, g8⟩ := Thru.arg2 (env := env') (run_callF hc hug g5
-      (swap_spec (wide_iff.1 hk) hg g4.1 h3.1 har) (vs := [w, w1]) ⟨h3.ha hk, g4.ha hk, trivial⟩)
-      (castFr ctx' env' (.int k2) (.int lk) ++ .assign2F (ty .ilp32 (.int lk)) q :: k')
-    obtain ⟨-, g9⟩ := thru_castE (env := env') hc (e := .intConst k2 z) (s := .int k2) (d := .int lk) (by simp [srcOk,
+    have hz := DataModel.arith_inRange' _ op ck o y z (width_pos ck) g4.1 hy har
+    obtain ⟨w2, m3', g6, g7, g8⟩ := Thru.arg2 (env := env') (run_callF hc hug g5
+      (swap_good (wide_iff.1 hk) hg g4.1 hy har hv) (vs := [w', w1]) ⟨hha, g4.ha hk, trivial⟩)
+      (castFr ctx' env' (.int ck) (.int lk) ++ .assign2F (ty .ilp32 (.int lk)) q :: k')
+    obtain ⟨-, g9⟩ := thru_castE (env := env') hc (e := .intConst ck z) (s := .int ck) (d := .int lk) (by simp [srcOk,
         kindOf]) rfl
-      (show KR (.intConst k2 z) (.int k2 z) from rfl) (castVal_wideback hc.dm lk k2 z m) hu (g8.ir (.ofWide hk hz g7))
-    obtain ⟨w3, m3', g10, f3, g11, g12, g13⟩ := g9 (.assign2F (ty .ilp32 (.int lk)) q :: k')
-    obtain ⟨h11, -, h12⟩ := assignVal_rel (L := False) hc (t := .int lk) rfl g12 ((hq.at g1).at g13) g11
+      (show KR (.intConst ck z) (.int ck z) from rfl) (castVal_wideback hc.dm lk ck z m) hu (g8.ir (.ofWide hk hz g7))
+    obtain ⟨w3, m4', g10, f3, g11, g12, g13⟩ := g9 (.assign2F (ty .ilp32 (.int lk)) q :: k')
+    obtain ⟨h11, -, h12⟩ := assignVal_rel (L := False) hc (t := .int lk) rfl g12 (hq2.at g13) g11
       (fun k k' x e1 e2 => by cases e1; cases e2; exact ⟨rfl, id⟩) hst
-    obtain ⟨w4, m4', g14, f4, g15, g16, g17⟩ := h12.out
-    refine ⟨.retRv w4 k', m4', f4, (g2.trans (g6.trans g10)).then (.one ?_), g16, g13.trans g17, ?_⟩
+    obtain ⟨w4, m5', g14, f4, g15, g16, g17⟩ := h12.out
+    refine ⟨.retRv w4 k', m5', f4, (g2.trans (g6.trans g10)).then (.one ?_), g16, g13.trans g17, ?_⟩
     · simp only [step, bind, StateT.bind, Except.bind, g14]; rfl
     · rcases hpost with rfl | rfl
       · exact hW.ret rfl g15
       · exact .drop
   · subst hchk
     cases e
-    obtain ⟨o, _, _, ho1, e, hkk, har⟩ := asg_trap.1 hf
+    obtain ⟨o, _, _, ho1, e, -, har⟩ := asg_trap.1 hf
     cases e
     rw [hc.dm] at ho1 har
-    obtain rfl := hkk hsh
-    obtain ⟨w1, m1', g2, g3⟩ := hcast ho1 (arg2 env' (.function S [S, S] false) (fp ctx' g) w ++
-      (castFr ctx' env' (.int k2) (.int lk) ++ .assign2F (ty .ilp32 (.int lk)) q :: k'))
+    obtain ⟨w1, m2', g2, g3⟩ := hcast ho1 (arg2 env' (.function S [swapTy op, S] false) (fp ctx' g) w' ++
+      (castFr ctx' env' (.int ck) (.int lk) ++ .assign2F (ty .ilp32 (.int lk)) q :: k'))
     obtain ⟨g4, f3, g5, -⟩ := g3.ir
-    have h3 := IR.of h3
-    rw [arith_ok_iff (y := rep y) (wide_iff.1 hk) g4.1 (by unfold ArgR; rw [hsh]; exact ⟨h3.1, rfl⟩)] at har
-    obtain ⟨fd, k1, k3, k4, okx, k5, k6, k7, k8⟩ := swap_bad hg (rep_lt o) (rep_lt y) har
-    exact g2.traps (arg2_traps (fn_traps (hs := [pr (rep y), pr (rep o)]) (vs := [w, w1]) hc k1 k3 hug k5 k4 k6 k7 k8
-      ⟨h3.ha hk, g4.ha hk, trivial⟩ g5 _))
+    obtain ⟨fd, k1, k3, k6, okx, k7, k8, k9, k10⟩ := swap_bad (wide_iff.1 hk) hg g4.1 hy har hv
+    exact g2.traps (arg2_traps (fn_traps (hs := [v, pr (rep o)]) (vs := [w', w1]) hc k1 k3 hug k7 k6 k8 k9 k10
+      ⟨hha, g4.ha hk, trivial⟩ g5 _))
 
 end
 

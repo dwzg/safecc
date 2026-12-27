@@ -69,6 +69,26 @@ theorem sh_ok {fd : FunDef} {f : Nat → Nat → HV} (h1 : (shS f).ty = fd.type)
       obtain ⟨k1, k2⟩ := h a b n ha.1 ha.2.1 ha.2.2
       exact ⟨by rw [h4]; rfl, by rw [← ht]; exact k1, k2⟩
 
+theorem shR_ok {fd : FunDef} {P : Nat → Nat → Prop} {f : Nat → Nat → HV} (h1 : (shR P f).ty = fd.type)
+    (h2 : (fd.params.map (·.1)).Nodup) (h3 : fd.ret ≠ .void) (h4 : fd.params.map (·.2) = [U, S])
+    (h : ∀ a b n, a < 4294967296 → b < 4294967296 → n < 4294967296 → P (a + 4294967296 * b) n →
+      (f (a + 4294967296 * b) n).ty = S ∧
+      wp F fd.body (params fd.params [.u n, .l a b] []) fun o _ => o = .ret (f (a + 4294967296 * b) n)) :
+    FnOk F fd (shR P f) := by
+  have ht : S = fd.ret := by simp only [shR, Fun.type, CType.function.injEq] at h1; exact h1.1
+  refine fnOk h1 h2 h3 (fun d hd => ?_) (fun args ha => ?_)
+  · have : d.2 ∈ fd.params.map (·.2) := List.mem_map.2 ⟨d, hd, rfl⟩
+    rw [h4] at this; simp only [List.mem_cons, List.not_mem_nil, or_false] at this
+    rcases this with e | e <;> rw [e] <;> rfl
+  · match args, ha with
+    | [.u n, .l a b], ha =>
+      obtain ⟨k1, k2⟩ := h a b n ha.1.1 ha.1.2.1 ha.1.2.2 ha.2
+      exact ⟨by rw [h4]; rfl, by rw [← ht]; exact k1, k2⟩
+
+/-- The parameters of a shift, in the order of the operands or the other way round. -/
+def ShEnv (a b n : Nat) (E : Store) : Prop :=
+  E = params [("a", S), ("n", U)] [.l a b, .u n] [] ∨ E = params [("n", U), ("a", S)] [.u n, .l a b] []
+
 theorem pr_eq {x a b : Nat} (ha : a < 4294967296) (h : x = a + 4294967296 * b) : HV.l a b = pr x := by
   unfold pr; congr 1 <;> omega
 
@@ -284,9 +304,10 @@ theorem shl_words {a b n : Nat} (ha : a < 4294967296) (hb : b < 4294967296) (hn 
   rw [← e2] at e3 ⊢
   omega
 
-theorem shl_ok : FnOk F Core.shl (shS fun x n => pr (x * 2 ^ n % 18446744073709551616)) :=
-  sh_ok rfl (by decide) (by decide) rfl fun a b n ha hb hn => ⟨rfl, by
-    vc [Core.shl]
+theorem shl_wp {a b n : Nat} {E : Store} (hE : ShEnv a b n E) (ha : a < 4294967296) (hb : b < 4294967296) (hn : n < 64) :
+    wp F Core.shl.body E fun o _ => o = .ret (pr ((a + 4294967296 * b) * 2 ^ n % 18446744073709551616)) := by
+  rcases hE with rfl | rfl <;>
+  · vc [Core.shl]
     refine ⟨fun h => ?_, fun h => ⟨fun h1 => ?_, fun h1 => ?_⟩⟩
     · subst h; exact pr_eq ha (by omega)
     · have e : (n + 4294967264) % 4294967296 = n - 32 := by omega
@@ -301,7 +322,13 @@ theorem shl_ok : FnOk F Core.shl (shS fun x n => pr (x * 2 ^ n % 184467440737095
       rw [this]; omega
     · have e : (32 + 4294967296 - n) % 4294967296 = 32 - n := by omega
       rw [e]
-      exact ⟨by omega, ⟨by omega, by omega⟩, pr_eq (by omega) (shl_words ha hb (by omega))⟩⟩
+      exact ⟨by omega, ⟨by omega, by omega⟩, pr_eq (by omega) (shl_words ha hb (by omega))⟩
+
+theorem shl_ok : FnOk F Core.shl (shS fun x n => pr (x * 2 ^ n % 18446744073709551616)) :=
+  sh_ok rfl (by decide) (by decide) rfl fun _ _ _ ha hb hn => ⟨rfl, shl_wp (.inl rfl) ha hb hn⟩
+
+theorem rshl_ok : FnOk F Core.rshl (shR (fun _ n => n < 64) fun x n => pr (x * 2 ^ n % 18446744073709551616)) :=
+  shR_ok rfl (by decide) (by decide) rfl fun _ _ _ ha hb _ hn => ⟨rfl, shl_wp (.inr rfl) ha hb hn⟩
 
 /-- `x >> n` for `0 < n < 32`. -/
 theorem shr_words {a b n : Nat} (ha : a < 4294967296) (hn : n ≤ 32) :
@@ -333,9 +360,10 @@ theorem shr_big {a b n : Nat} (ha : a < 4294967296) (h : 32 ≤ n) :
   show _ / 4294967296 = _
   omega
 
-theorem shr_ok : FnOk F Core.shr (shS fun x n => pr (x / 2 ^ n)) :=
-  sh_ok rfl (by decide) (by decide) rfl fun a b n ha hb hn => ⟨rfl, by
-    vc [Core.shr]
+theorem shr_wp {a b n : Nat} {E : Store} (hE : ShEnv a b n E) (ha : a < 4294967296) (hb : b < 4294967296) (hn : n < 64) :
+    wp F Core.shr.body E fun o _ => o = .ret (pr ((a + 4294967296 * b) / 2 ^ n)) := by
+  rcases hE with rfl | rfl <;>
+  · vc [Core.shr]
     refine ⟨fun h => ?_, fun h => ⟨fun h1 => ?_, fun h1 => ?_⟩⟩
     · subst h; exact pr_eq ha (by simp)
     · have e : (n + 4294967264) % 4294967296 = n - 32 := by omega
@@ -344,7 +372,13 @@ theorem shr_ok : FnOk F Core.shr (shS fun x n => pr (x / 2 ^ n)) :=
       rw [shr_big ha h1]; omega
     · have e : (32 + 4294967296 - n) % 4294967296 = 32 - n := by omega
       rw [e]
-      exact ⟨⟨by omega, by omega⟩, by omega, pr_eq (or_bound ha) (shr_words ha (by omega))⟩⟩
+      exact ⟨⟨by omega, by omega⟩, by omega, pr_eq (or_bound ha) (shr_words ha (by omega))⟩
+
+theorem shr_ok : FnOk F Core.shr (shS fun x n => pr (x / 2 ^ n)) :=
+  sh_ok rfl (by decide) (by decide) rfl fun _ _ _ ha hb hn => ⟨rfl, shr_wp (.inl rfl) ha hb hn⟩
+
+theorem rshr_ok : FnOk F Core.rshr (shR (fun _ n => n < 64) fun x n => pr (x / 2 ^ n)) :=
+  shR_ok rfl (by decide) (by decide) rfl fun _ _ _ ha hb _ hn => ⟨rfl, shr_wp (.inr rfl) ha hb hn⟩
 
 /-- A quotient of a negative number, from the quotient of the number
 `2^128` greater. -/
@@ -390,9 +424,10 @@ theorem ones_div {m : Nat} (hm : m ≤ 32) : (18446744073709551615 / 2 ^ m) % 42
     omega
   rw [this]; omega
 
-theorem sar_ok : FnOk F Core.sar (shS fun x n => pr (rep (sgn x / 2 ^ n))) :=
-  sh_ok rfl (by decide) (by decide) rfl fun a b n ha hb hn => ⟨rfl, by
-    vc [Core.sar]
+theorem sar_wp {a b n : Nat} {E : Store} (hE : ShEnv a b n E) (ha : a < 4294967296) (hb : b < 4294967296) (hn : n < 64) :
+    wp F Core.sar.body E fun o _ => o = .ret (pr (rep (sgn (a + 4294967296 * b) / 2 ^ n))) := by
+  rcases hE with rfl | rfl <;>
+  · vc [Core.sar]
     by_cases hs : 2147483648 ≤ b
     · rw [rep_neg (by omega) (by omega) hn]
       simp only [hs, ite_true]
@@ -431,7 +466,13 @@ theorem sar_ok : FnOk F Core.sar (shS fun x n => pr (rep (sgn x / 2 ^ n))) :=
         exact ⟨⟨by omega, by omega⟩, pr_eq (by omega) (by rw [shr_big ha (by omega)]; omega)⟩
       · have e' : (4294967328 - n) % 4294967296 = 32 - n := by omega
         rw [e']
-        exact ⟨⟨by omega, by omega⟩, pr_eq (or_bound ha) (shr_words ha h2)⟩⟩
+        exact ⟨⟨by omega, by omega⟩, pr_eq (or_bound ha) (shr_words ha h2)⟩
+
+theorem sar_ok : FnOk F Core.sar (shS fun x n => pr (rep (sgn x / 2 ^ n))) :=
+  sh_ok rfl (by decide) (by decide) rfl fun _ _ _ ha hb hn => ⟨rfl, sar_wp (.inl rfl) ha hb hn⟩
+
+theorem rsar_ok : FnOk F Core.rsar (shR (fun _ n => n < 64) fun x n => pr (rep (sgn x / 2 ^ n))) :=
+  shR_ok rfl (by decide) (by decide) rfl fun _ _ _ ha hb _ hn => ⟨rfl, sar_wp (.inr rfl) ha hb hn⟩
 
 /-! ## Multiplication -/
 

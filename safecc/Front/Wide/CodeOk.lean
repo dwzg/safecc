@@ -400,6 +400,22 @@ theorem crsubs_ok : FnOk F Core.crsubs (binS S (fun y x => inL (sgn x - sgn y)) 
   bin_ok rfl (by decide) (by decide) rfl fun a b c d ha hb hc hd hp => ⟨rfl, by
     vc [Core.crsubs, F_oksub, F_sub, binS, pr, ha, hb, hc, hd, hp]⟩
 
+theorem crshlu_ok : FnOk F Core.crshlu (shR (fun _ n => n < 64) fun x n => pr (x * 2 ^ n % 18446744073709551616)) :=
+  shR_ok rfl (by decide) (by decide) rfl fun a b n ha hb hn hp => ⟨rfl, by
+    vc [Core.crshlu, F_okshift, F_shl, shI, shS, pr, ha, hb, hn, hp]⟩
+
+theorem crshru_ok : FnOk F Core.crshru (shR (fun _ n => n < 64) fun x n => pr (x / 2 ^ n)) :=
+  shR_ok rfl (by decide) (by decide) rfl fun a b n ha hb hn hp => ⟨rfl, by
+    vc [Core.crshru, F_okshift, F_shr, shI, shS, pr, ha, hb, hn, hp]⟩
+
+theorem crsars_ok : FnOk F Core.crsars (shR (fun _ n => n < 64) fun x n => pr (rep (sgn x / 2 ^ n))) :=
+  shR_ok rfl (by decide) (by decide) rfl fun a b n ha hb hn hp => ⟨rfl, by
+    vc [Core.crsars, F_okshift, F_sar, shI, shS, pr, ha, hb, hn, hp]⟩
+
+theorem crshls_ok : FnOk F Core.crshls (shR okShl fun x n => pr (x * 2 ^ n % 18446744073709551616)) :=
+  shR_ok rfl (by decide) (by decide) rfl fun a b n ha hb hn hp => ⟨rfl, by
+    vc [Core.crshls, F_okshl, F_shl, shI, shS, pr, ha, hb, hn, hp, hp.1]⟩
+
 /-! ## All of them -/
 
 /-- **Every function does what its specification says.** -/
@@ -414,6 +430,8 @@ theorem specs_ok : ∀ fd ∈ Core.funs, ∃ s, F fd.name = some s ∧ FnOk F fd
     ⟨_, rfl, okdivs_ok⟩, ⟨_, rfl, wmul_ok⟩, ⟨_, rfl, okmag_ok⟩, ⟨_, rfl, okmul_ok⟩, ⟨_, rfl, okshift_ok⟩,
     ⟨_, rfl, okshl_ok⟩, ⟨_, rfl, cnegs_ok⟩, ⟨_, rfl, cadds_ok⟩, ⟨_, rfl, csubs_ok⟩, ⟨_, rfl, cmuls_ok⟩,
     ⟨_, rfl, cdivu_ok⟩, ⟨_, rfl, cremu_ok⟩, ⟨_, rfl, cdivs_ok⟩, ⟨_, rfl, crems_ok⟩, ⟨_, rfl, cshlu_ok⟩,
-    ⟨_, rfl, cshru_ok⟩, ⟨_, rfl, csars_ok⟩, ⟨_, rfl, cshls_ok⟩, ⟨_, rfl, rsub_ok⟩, ⟨_, rfl, crsubs_ok⟩⟩
+    ⟨_, rfl, cshru_ok⟩, ⟨_, rfl, csars_ok⟩, ⟨_, rfl, cshls_ok⟩, ⟨_, rfl, rsub_ok⟩, ⟨_, rfl, crsubs_ok⟩,
+    ⟨_, rfl, rshl_ok⟩, ⟨_, rfl, rshr_ok⟩, ⟨_, rfl, rsar_ok⟩, ⟨_, rfl, crshlu_ok⟩, ⟨_, rfl, crshru_ok⟩, ⟨_, rfl, crsars_ok⟩,
+    ⟨_, rfl, crshls_ok⟩⟩
 
 end safecc.Front.Wide

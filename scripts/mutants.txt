@@ -396,9 +396,27 @@ mutant wide-shr-32
 kind backend
 what a right shift of a 64-bit integer by exactly 32 on RV32 takes the branch for less than 32
 edit safecc/Front/Wide/Core.lean
+-  name := "__safecc_ll_shr"
+-  ret := (.composite .struct "__safecc_ll")
+-  params := [("a", (.composite .struct "__safecc_ll")), ("n", (.int .uint))]
+-  body := .block [("r", (.composite .struct "__safecc_ll"))] <|
+-    .seq (.uninit "r" (.composite .struct "__safecc_ll")) <|
+-    .seq (.ite (.cmp .eq .uint (.load (.int .uint) (.var "n")) (.cast (.int .int) (.int .uint)
+-        (.intConst .int 0)))
+-       (.return (some (.load (.composite .struct "__safecc_ll") (.var "a"))))
+-       (.skip)) <|
 -    .seq (.ite (.cmp .ge .uint (.load (.int .uint) (.var "n")) (.cast (.int .int) (.int .uint)
 -        (.intConst .int 32)))
 -       (.seq (.expr (.assign (.int .uint) (.member (.var "r") .struct "__safecc_ll" "lo") (.binop
++  name := "__safecc_ll_shr"
++  ret := (.composite .struct "__safecc_ll")
++  params := [("a", (.composite .struct "__safecc_ll")), ("n", (.int .uint))]
++  body := .block [("r", (.composite .struct "__safecc_ll"))] <|
++    .seq (.uninit "r" (.composite .struct "__safecc_ll")) <|
++    .seq (.ite (.cmp .eq .uint (.load (.int .uint) (.var "n")) (.cast (.int .int) (.int .uint)
++        (.intConst .int 0)))
++       (.return (some (.load (.composite .struct "__safecc_ll") (.var "a"))))
++       (.skip)) <|
 +    .seq (.ite (.cmp .gt .uint (.load (.int .uint) (.var "n")) (.cast (.int .int) (.int .uint)
 +        (.intConst .int 32)))
 +       (.seq (.expr (.assign (.int .uint) (.member (.var "r") .struct "__safecc_ll" "lo") (.binop
@@ -416,6 +434,13 @@ what x -= y with a 64-bit x on RV32 computes y - x
 edit safecc/Front/Wide/Trans.lean
 -  | .sub => some (if chk && sg then "crsubs" else "rsub")
 +  | .sub => some (if chk && sg then "crsubs" else "sub")
+
+mutant wide-rsar
+kind backend
+what x >>= n with a negative 64-bit x on RV32 shifts zeros in
+edit safecc/Front/Wide/Trans.lean
+-  | .shr => some (if chk then (if sg then "crsars" else "crshru") else if sg then "rsar" else "rshr")
++  | .shr => some (if chk then (if sg then "crsars" else "crshru") else "rshr")
 
 mutant wide-chk-count
 kind backend

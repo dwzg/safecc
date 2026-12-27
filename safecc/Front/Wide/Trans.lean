@@ -264,7 +264,17 @@ def swapName (op : DataModel.ArithOp) (sg : Bool) : Option String :=
   | .band => some "band"
   | .bor => some "bor"
   | .bxor => some "bxor"
-  | _ => none
+  | .shl => some (if chk then (if sg then "crshls" else "crshlu") else "rshl")
+  | .shr => some (if chk then (if sg then "crsars" else "crshru") else if sg then "rsar" else "rshr")
+  | .div | .rem => none
+
+/-- The type of the first argument of that function: the right operand, or
+the count of a shift. -/
+def swapTy (op : DataModel.ArithOp) : CType := if op.isShift then U else S
+
+/-- The first argument of that function, `r'` being the translation of the
+right operand `r`. -/
+def swapArg (op : DataModel.ArithOp) (r r' : Expr) : Expr := if op.isShift then countE dm chk r r' else r'
 
 /-- An lvalue that designates the same object whatever the memory holds: a
 variable (§6.5.1p2) or a member of one (§6.5.2.3p3). -/
@@ -320,7 +330,8 @@ def expr : Expr → Expr
       .assignOp lk op ck post (expr l) (if op.isShift then narrowE dm chk r (expr r) else expr r)
     else match twice dm chk post op ck l with
       | some g => .assign (ty dm (.int lk)) (expr l) (castE dm (.int ck) (.int lk)
-          (callF g S [S, S] [expr r, castE dm (.int lk) (.int ck) (.load (ty dm (.int lk)) (expr l))]))
+          (callF g S [swapTy op, S] [swapArg dm chk op r (expr r),
+            castE dm (.int lk) (.int ck) (.load (ty dm (.int lk)) (expr l))]))
       | none => (Gen.upd lk op ck post (rkOf r ck)).call dm [.addrOf (expr l), expr r]
   | .ptrAssignAdd elem post l n => .ptrAssignAdd (ty dm elem) post (expr l) (narrowE dm false n (expr n))
   | .vload t e =>

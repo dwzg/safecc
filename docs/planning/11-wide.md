@@ -184,9 +184,9 @@ The translation is a pure function on expressions.
 
 * **`l op= r`** where the object or the operation has 64 bits. If the
   value is the new one, `l` is a variable or a member of one (`fixedLv`)
-  and the operator is `+`, `-`, `*`, `&`, `|` or `^`: `l = r op' l`, where
-  the function for `op'` takes the operands of `op` the other way round
-  (`twice`; for `-` that is `rsub`). Otherwise a call of a function made
+  and the operator is not `/` or `%`: `l = r op' l`, where the function for
+  `op'` takes the operands of `op` the other way round (`twice`; `rsub`,
+  `rshl`, `rshr` and `rsar` are there for this). Otherwise a call of a function made
   for the combination of types and operator, `upd(&l, r)`: it reads the
   object, computes, stores, and returns the old or the new value. Both have
   the order of the core semantics: the address, the right operand, the old
@@ -247,29 +247,29 @@ of `op=` against the old one:
 
 | Loop on `long long` | more instructions |
 |---|---|
+| `x <<= 1` | 1 % |
 | `x += a[i]`, `g -= a[i]` | 3 % |
 | `a[i] *= x` | 9 % |
 | `*p *= x` | 11 % |
-| `a[i] += x`, `a[i] ^= x`, `x <<= 1` | 11 to 12 % |
+| `a[i] += x`, `a[i] ^= x` | 11 to 12 % |
 | `*p += x` | 14 % |
 
-Of the 32 programs of `tests/Run` with such an assignment the worst needs
-10 % more (`volatile_wide`), and the median 2 %. The size of the code
-changes little. Many programs have them only in the functions for
-floating-point arithmetic (`safecc.Front.Fp`), as shifts of a variable:
-`float_ops` needs 4 % more.
+Of the 24 held-out programs with such an assignment 16 were counted to the
+end. `chacha20_poly1305` needs 12 % more, which adds to elements of an array
+in its inner loop; the others are between 3 % less and 0.4 % more. The size
+of the code grows by 0.7 %.
 
-Of 818 compound assignments in `tests/Run` and the held-out programs, the
-library functions included, 347 have the form without a call; 419 more
-would be right in the old form too, since the right operand has no side
-effect and no operator that may be undefined. Two ways to win the
-difference back, both with a proof:
-- *Functions with swapped operands for shifts* (`x <<= n`, `x >>= n`), as
-  there are for `+` and `-`: about 350 lines. In the programs above most of
-  the 419 are of this kind.
-- *The old form for a right operand like that*, for `a[i] += x`: about 600
-  lines. The simulation then needs that evaluating the right operand ends
-  and leaves the memory as it is, step by step.
+Of the 32 programs of `tests/Run` with such an assignment none needs more
+than 0.3 % more. The first version of the new form had no function for a
+shift with its operands swapped, and `x <<= n` was the call `upd(&x, n)`:
+there the worst program needed 10 % more, since the functions for
+floating-point arithmetic (`safecc.Front.Fp`) are full of such shifts.
+
+What is left is the assignment to an element of an array or through a
+pointer. The old form is right there too if the right operand has no side
+effect and no operator that may be undefined, but the simulation would then
+need that evaluating it ends and leaves the memory as it is, step by step:
+about 600 lines.
 
 ## The proof
 
@@ -341,8 +341,11 @@ simulation (`Compiler.FwdSim`, as every pass has one) of the C machine
    which does not (`NoOOM`).
 4. **The steps** (`MachPush.lean`, `MachStmt.lean`, `MachSim.lean`). The
    lowered program takes at least one step for each step of the core program,
-   but for a conversion between the two kinds of 64 bits, where a measure of
-   the core program decreases.
+   but for two cases, in which a measure of the core program decreases: a
+   conversion between the two kinds of 64 bits, and the step in which a
+   compound assignment reads its object after a right operand that is no
+   integer (the value of a call of a function that ended without `return`,
+   §6.9.1p12), with which neither program goes on.
 
 The interpreter theorem `sim` follows from this one for programs, and could
 go, with `SimExpr.lean`, `SimStmt.lean` and most of `Expr.lean`, once the
