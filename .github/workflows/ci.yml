@@ -35,18 +35,19 @@ jobs:
       # has the `virt` machine, for the programs that write to a device
       # (tests/Device). Until 2026-12-26 this installed qemu-system-misc, which
       # has it no longer, and the test only said so.
-      - name: Install QEMU
+      # llvm has llvm-mc, whose encoding of each instruction is compared with safecc's.
+      - name: Install QEMU and LLVM's assembler
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends qemu-user qemu-system-riscv
+          sudo apt-get install -y --no-install-recommends qemu-user qemu-system-riscv llvm
           qemu-riscv64 --version && qemu-riscv32 --version
           qemu-system-riscv64 --version && qemu-system-riscv32 --version
 
       - name: Build, test, lint
         env:
           SAFECC_SKIP_BRIDGE: "1"
-          # what a missing QEMU skips is a failure here
-          SAFECC_NEED_QEMU: "1"
+          # a missing tool, which leaves a part of the tests out, is a failure here
+          SAFECC_NEED_TOOLS: "1"
         run: scripts/ci.sh
 
   # The Sail bridge (bridge/, and bridge/rv32 for RV32), against the committed

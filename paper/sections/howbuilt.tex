@@ -193,7 +193,9 @@ was rerun and passed. This log then said that sub-agents'
   13~December. The package that CI installed no longer has the emulator, and the test then
   printed that the executables did not run, and passed. They had run on the
   author's machine only. Found by the coordinator, reading the log of a run that had
-  succeeded. & CI installs the right package, and fails if the emulator is missing.\\
+  succeeded. The log of the next one showed the same of the comparison of our instruction encoder with
+  LLVM's assembler, which had not run on GitHub since 11~December. & CI installs both, and
+  fails at the start if a tool that a test uses is missing.\\
 2026-12-26 & The abstract, the introduction and the README said that the executable accesses devices as the
   C program does. The semantics of the source gives no access to a device a meaning, so from the source this said
   nothing. Found by the sub-agent that planned the theorem on control loops. & The texts say

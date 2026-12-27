@@ -5,6 +5,17 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
+echo "== the tools that the tests use"
+# A test leaves out what needs a tool that is not there, and says so. With
+# SAFECC_NEED_TOOLS=1, as on GitHub, that is a failure, here at the start.
+lacks=""
+for tool in gcc clang llvm-mc llvm-objcopy qemu-riscv64 qemu-riscv32 qemu-system-riscv64 qemu-system-riscv32; do
+  command -v "$tool" >/dev/null 2>&1 || lacks="$lacks $tool"
+done
+echo 'int x;' | clang --target=riscv32 -x c -fsyntax-only - >/dev/null 2>&1 || lacks="$lacks clang-for-riscv"
+echo "tools   ${lacks:+not found:}${lacks:-all there}"
+if [ -n "$lacks" ] && [ -n "${SAFECC_NEED_TOOLS:-}" ]; then exit 1; fi
+
 echo "== SPDX headers"
 missing="$(git ls-files '*.lean' '*.sh' | while read -r f; do
   head -3 "$f" | grep -q 'SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception' || echo "$f"
