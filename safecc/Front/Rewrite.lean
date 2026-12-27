@@ -25,7 +25,7 @@ has none of the constructs is its own rewriting (`hoistUnit_same`,
 * `threadUnit`: `_Thread_local` (§6.7.1, §6.2.4p4).
 * `hoistUnit`: declarations with linkage in a block (§6.2.2p4, p5).
 * `storeUnit`: storage-class specifiers that say nothing (§6.7.1), and types
-  that a typedef in a block defines (§6.7.8).
+  that a typedef (§6.7.8) or the declaration of a qualified object (§6.7.3) in a block defines.
 * `packUnit`: the parameters of a function after the seventh (§6.9.1p9).
 * `protoUnit`: the types of the parameters of a prototype (§6.7.8p3).
 -/
@@ -847,7 +847,8 @@ to which such suggestions are effective is implementation-defined" (§6.7.1p6):
 safecc takes no notice of them. All that is left is a constraint: the address of
 such an object is not taken by `&` (§6.5.3.2p1, footnote 124 of §6.7.1), nor by
 the conversion of an array, which is undefined (§6.3.2.1p3). So for an object of
-scalar type in a function in which no operand of `&` names it, the specifier says
+scalar type in a function in which no operand of `&` names it, but for those that
+designate a part of an object or what a pointer points to (`withinTree`), the specifier says
 nothing; elsewhere the elaborator checks the
 constraint.
 
@@ -866,6 +867,20 @@ def addrTrees : Nat → Tree → List Tree
     (if x == .unaryExpression && kids.head?.any (fun k => match k with
         | .node .unaryOperator [.leaf (.punct "&")] => true
         | _ => false) then kids.drop 1 else []) ++ kids.flatMap (addrTrees n)
+
+/-- Whether the operand of a `&` with the tree `t`, in parentheses or not, is
+`E1[E2]`, `E->m`, `E.m` or `*E` (§6.5.2.1, §6.5.2.3, §6.5.3.2). It designates an
+element, a member or what a pointer points to, so its address is not that of an
+object of scalar type that a declaration declares, although `E` may name one:
+`&p->m` does not take the address of the pointer `p` (§6.5.3.2p3). -/
+def withinTree : Nat → Tree → Bool
+  | 0, _ => false
+  | _ + 1, .leaf _ => false
+  | n + 1, .node _ [k] => withinTree n k
+  | n + 1, .node _ [.leaf (.punct "("), k, .leaf (.punct ")")] => withinTree n k
+  | _ + 1, .node .postfixExpression (_ :: .leaf (.punct p) :: _) => p == "[" || p == "." || p == "->"
+  | _ + 1, .node .unaryExpression [.node .unaryOperator [.leaf (.punct "*")], _] => true
+  | _ + 1, .node .. => false
 
 /-- Whether `k` is the only storage-class specifier among the specifiers
 (§6.7.1p2: there is at most one). -/
@@ -894,19 +909,34 @@ def Decl.dropReg (k : Known) (p : List Spec → Declarator → Bool) : Decl → 
     .decl (if onlyStorage "auto" ss && obj then noStorage ss else Ast.dropReg p ss d) [⟨d, i⟩]
   | d => d
 
-/-- The declaration `d` in a block of a typedef name `T` for a structure or union
-type that it defines, `typedef struct { ... } T;`, as two: of the type, with a
+/-- The structure or union type that the declaration specifiers `ss` define
+(§6.7.2.1), where they have `typedef` or qualifiers (§6.7.3) besides and nothing
+else: whether it is a union, its tag, if any, and its members. -/
+def suWith (ss : List Spec) : Option (Bool × Option String × List StructDecl) :=
+  match ss.filter fun
+    | .qual _ => false
+    | .storage k => k != "typedef"
+    | _ => true with
+  | [.su u o ms] => if ss.length == 1 then none else some (u, o, ms)
+  | _ => none
+
+/-- The declaration `d` in a block of a typedef name `x` for a structure or union
+type that it defines, `typedef struct { ... } x;`, or of an object `x` of a
+qualified one, `const struct { ... } x = ...;`, as two: of the type, with a
 tag that is no identifier of the source (§6.4.2.1p1) where it has none
-(§6.7.2.3p6), and of the name. No other declaration of the block has that tag, as
-none declares `T` for another type (§6.7p3). -/
+(§6.7.2.3p6), and of `x`, with the tag in place of the definition (§6.7.2.3p9). The
+qualifiers are of the type of `x` and not of the one defined (§6.7.3p5). No other
+declaration of the block has that tag, as none declares `x` for another type
+(§6.7p3). -/
 def tdefItems (l : Nat) (d : Decl) : List BlockItem :=
   match d with
-  | .decl [.storage "typedef", .su u o ms] [⟨dr, none⟩] =>
-    match dr.name? with
-    | some x =>
+  | .decl ss [⟨dr, i⟩] =>
+    match suWith ss, dr.name? with
+    | some (u, o, ms), some x =>
       let tag := o.getD (x ++ ":type")
-      [.decl l (.decl [.su u (some tag) ms] []), .decl l (.decl [.storage "typedef", .suRef u tag] [⟨dr, none⟩])]
-    | none => [.decl l d]
+      [.decl l (.decl [.su u (some tag) ms] []),
+        .decl l (.decl (ss.map fun | .su .. => .suRef u tag | s => s) [⟨dr, i⟩])]
+    | _, _ => [.decl l d]
   | d => [.decl l d]
 
 mutual
@@ -953,11 +983,12 @@ def ExtDecl.dropExtern (e : ExtDecl) : ExtDecl :=
   | e => e
 
 /-- Whether a unit has what `storeUnit` leaves out or writes in another way:
-`register` or `auto` in a function, a typedef in a function that defines a type,
-or a function that is declared with `extern`. -/
+`register` or `auto` in a function, a typedef or the definition of a structure or
+union type in a function, or a function that is declared with `extern`. -/
 def storeAny (tu : TransUnit) : Bool := tu.any fun
   | .fn l ss d kr body => someX (fun _ => false) (fun
     | .storage k => k == "register" || k == "auto" || k == "typedef"
+    | .su .. => true
     | _ => false) (.fn l ss d kr body)
   | e => e.externFn
 
@@ -973,7 +1004,7 @@ def storeUnit (tu : TransUnit) : TransUnit :=
       let ts := d.paramTrees ++ BlockItem.trees body
       -- the typedef names that the function does not declare again
       let k := { k with scal := k.scal.filter fun x => !ts.any (redeclares false x treeFuel) }
-      let as := if ts.any (kwTree "register" treeFuel) then ts.flatMap (addrTrees treeFuel) else []
+      let as := if ts.any (kwTree "register" treeFuel) then (ts.flatMap (addrTrees treeFuel)).filter (!withinTree treeFuel ·) else []
       let p : Bool → List Spec → Declarator → Bool := fun par ss d =>
         k.scalar par ss d && !as.any (namesTree (d.name?.getD "") treeFuel)
       .fn l ss (d.dropReg (p true)) kr (BlockItem.dropReg k (p false) body)
@@ -1330,7 +1361,7 @@ theorem protoUnit_multi {tu : TransUnit} (h : tu.all extSingle = false) : protoU
   simp [protoUnit, h]
 
 /-- A message of the elaborator without the names that are not of the source:
-the tag that a type of a typedef in a block gets (`tdefItems`), and the members
+the tag that a type defined with a typedef or a qualified object in a block gets (`tdefItems`), and the members
 that are parameters (`packName`). -/
 def plainMsg (m : String) : String :=
   ((m.replace ":type" "").replace ":par" "").replace ":args" ""

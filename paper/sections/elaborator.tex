@@ -130,7 +130,7 @@ semantics already know (\lean{safecc/Front/Rewrite.lean} and
   scope (§6.2.2p4, p5);
 \item \lean{storeUnit} leaves out \lean{register}, \lean{auto} and
   \lean{extern} where they say nothing (§6.7.1), and gives a structure that a
-  typedef in a block defines a declaration of its own;
+  typedef or the declaration of a qualified object in a block defines a declaration of its own;
 \item \lean{packUnit} puts parameters of a function with more than eight into
   one structure, as the core language passes at most eight;
 \item \lean{protoUnit} names the type of a parameter such as

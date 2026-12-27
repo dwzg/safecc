@@ -433,9 +433,10 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
        (§6.2.7p4), and all identifiers and tags in it mean the same there. In
        the function, all that names it has to be in the scope of such a
        declaration, of any block (`linkScope`).
-     - `storeUnit`: `register` of a scalar object that no `&` names, `auto`, and
+     - `storeUnit`: `register` of a scalar object whose address no `&` can
+       take (`&(*p)->next` does not take that of `p`), `auto`, and
        `extern` for a function, say nothing and are left out (§6.7.1); a
-       type that a typedef in a block defines is declared before it.
+       type that a typedef or a qualified object in a block defines is declared before it.
      - `packUnit`: the last parameters of scalar type of a `static` function
        that is only called, but for those that an operand of `&` names, are
        the members of a structure, the last

@@ -252,8 +252,9 @@ Four days later all 80~were inside, and a third corpus was written, again by a s
 project, but for what its environment showed it unasked: \heldThreeAll{} programs (\lean{tests/Heldout3}) by forty kinds of programmers, each in the
 habits of such a person, from a student with a textbook of the 1980s to a hobbyist with an emulator. Of these
 \heldThreeFirstInside{} were inside when first measured (\lean{paper/data/heldout3-first.tsv}), on both targets, and the compiler takes
-all of them. The four that were outside have old-style function definitions, a structure declared \lean{register}, a union
-type defined in a block, and a function that returns a structure with an over-aligned member; the last is inside since. The brief
+all of them. The four that were outside have old-style function definitions; a pointer declared \lean{register} in a function that
+takes the address of a member it points to; a type defined in the declaration of a \lean{const} object in a block; and a
+function that returns a structure with an over-aligned member. All but the first are inside since. The brief
 asked for programs that compilers accept with all pedantic checks. That excluded \lean{int main()} with empty parentheses,
 which many programs have and the fragment did not have then, so this count too is higher than one of programs found in the world would have been.
 
