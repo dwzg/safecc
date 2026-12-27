@@ -307,6 +307,17 @@ theorem updAssign_traps (hc : CtxR true used gs ctx ctx') {lk ck rk : IntKind} {
   exact arith_traps hc hch hrk hno h3 hu1 (show KR (.load (.int rk) (.var "r")) (.int rk y) from rfl) g1 hr hir hkk
       har k
 
+/-- An operator that is computed on the words with checks too is defined on all operands. -/
+theorem onWords_ok {op : DataModel.ArithOp} {k : IntKind} (h : onWords true op (DataModel.ilp32.isSigned k) = true)
+    (a b : Int) : (DataModel.ilp32.arith op k a b).isOk = true := by
+  cases op <;> first | (cases h; done) | skip
+  case add | sub =>
+    simp only [DataModel.arith]
+    rw [isOk_wrap]
+    intro hs
+    rw [hs] at h; cases h
+  all_goals simp [DataModel.arith, Except.isOk, Except.toBool]
+
 /-- **A compound assignment traps in its function.** -/
 theorem upd_traps (hc : CtxR true used gs ctx ctx') {lk ck rk : IntKind} {op : DataModel.ArithOp} {post : Bool}
     (hch : ck.isChar = false) (hrk : rk.isChar = false) (hg : Linked ctx' ((Gen.upd lk op ck post rk).fn .ilp32 true))
@@ -347,9 +358,14 @@ theorem upd_traps (hc : CtxR true used gs ctx ctx') {lk ck rk : IntKind} {op : D
   simp only at h1
   cases post with
   | false =>
+    have hin : onWords true op (DataModel.ilp32.isSigned ck) = false := by
+      cases h : onWords true op (DataModel.ilp32.isSigned ck) with
+      | false => rfl
+      | true => exact absurd (onWords_ok h o y) har
     have hb : fd.body = .return (some (.assign (ty .ilp32 (.int lk)) (.deref (.load (.pointer {}
         (ty .ilp32 (.int lk))) (.var "p"))) (updNew .ilp32 true lk op ck rk (.load (ty .ilp32 (.int lk))
-        (.deref (.load (.pointer {} (ty .ilp32 (.int lk))) (.var "p"))))))) := by rw [← hfd]; rfl
+        (.deref (.load (.pointer {} (ty .ilp32 (.int lk))) (.var "p"))))))) := by
+      rw [← hfd]; simp only [Gen.fn, hin, Bool.and_false, Bool.false_eq_true, ite_false]
     rw [hb] at hu h1
     refine updAssign_traps hc hno (K := [.returnF, .retF fd [ir, ip]]) (h1.go fun k => (Go.one rfl).go0) hko hch hrk
         ho k6 (by simp) rfl k1 k4

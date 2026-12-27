@@ -221,6 +221,30 @@ def updNew (lk : IntKind) (op : DataModel.ArithOp) (ck rk : IntKind) (old : Expr
   castE dm (.int ck) (.int lk)
     (arithE dm chk op ck (castE dm (.int lk) (.int ck) old) (.load (ty dm (.int rk)) (.var "r")) r)
 
+/-- Whether the operator is computed on the two words of the operands, without a call: it is short, and defined for all
+operands or not checked. -/
+def onWords (op : DataModel.ArithOp) (sg : Bool) : Bool :=
+  match op with
+  | .add | .sub => !(chk && sg)
+  | .band | .bor | .bxor => true
+  | _ => false
+
+/-- `x = y op r` on the words of the objects `x`, `y` and `r`, for the operators of `onWords`, and then `k`: as the
+functions `add`, `sub` and so on compute it. -/
+def wordsS (op : DataModel.ArithOp) (x y r : Expr) (k : Stmt) : Stmt :=
+  let ld (e : Expr) (m : String) : Expr := .load U (word e m)
+  let less (e : Expr) : Expr := .cast I U (.cmp .lt .uint (ld e "lo") (ld r "lo"))
+  match op with
+  | .add =>
+    .seq (.expr (.assign U (word x "lo") (.binop .add .uint (ld y "lo") (ld r "lo"))))
+      (.seq (.expr (.assign U (word x "hi") (.binop .add .uint (.binop .add .uint (ld y "hi") (ld r "hi")) (less x)))) k)
+  | .sub =>
+    .seq (.expr (.assign U (word x "hi") (.binop .sub .uint (.binop .sub .uint (ld y "hi") (ld r "hi")) (less y))))
+      (.seq (.expr (.assign U (word x "lo") (.binop .sub .uint (ld y "lo") (ld r "lo")))) k)
+  | op =>
+    .seq (.expr (.assign U (word x "lo") (.binop op .uint (ld y "lo") (ld r "lo"))))
+      (.seq (.expr (.assign U (word x "hi") (.binop op .uint (ld y "hi") (ld r "hi")))) k)
+
 /-- The function that `g` stands for. -/
 def Gen.fn (g : Gen) : FunDef :=
   match g with
@@ -233,6 +257,9 @@ def Gen.fn (g : Gen) : FunDef :=
           .block [("o", T)] (.seq (.expr (.assign T (.var "o") (.load T obj)))
             (.seq (.expr (.assign T obj (updNew dm chk lk op ck rk (.load T (.var "o")))))
               (.return (some (.load T (.var "o"))))))
+        else if wide dm lk && wide dm ck && wide dm rk && onWords chk op (dm.isSigned ck) then
+          -- one call for the assignment, and none in it
+          .block [("o", T)] (wordsS op (.var "o") obj (.var "r") (.return (some (.assign T obj (.load T (.var "o"))))))
         else .return (some (.assign T obj (updNew dm chk lk op ck rk (.load T obj)))) }
   | .sel cs =>
     { name := g.name, ret := I, params := [("v", S)], body := .return (some (selE (.var "v") 1 cs)) }

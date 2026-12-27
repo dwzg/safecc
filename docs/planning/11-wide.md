@@ -188,8 +188,12 @@ The translation is a pure function on expressions.
   `op'` takes the operands of `op` the other way round (`twice`; `rsub`,
   `rshl`, `rshr` and `rsar` are there for this). Otherwise a call of a function made
   for the combination of types and operator, `upd(&l, r)`: it reads the
-  object, computes, stores, and returns the old or the new value. Both have
-  the order of the core semantics: the address, the right operand, the old
+  object, computes, stores, and returns the old or the new value. For the
+  new value and `+`, `-`, `&`, `|` and `^` it computes on the two words
+  itself (`onWords`, `wordsS`), so that the assignment costs one call; with
+  checks only where the operator has nothing to check, so not for signed
+  `+` and `-`. For the other operators it calls their function. Both forms
+  have the order of the core semantics: the address, the right operand, the old
   value, the store. (Until December 2026 the first form was `l = l op r`,
   for more lvalues, if `r` had no side effect. It read the old value before
   `r` was evaluated. Without checks that makes no difference; with them it
@@ -248,31 +252,29 @@ the lowered program does. The driver does not work that way yet.
 Instructions executed on RV32 (qemu-riscv32, December 2026), the new form
 of `op=` against the old one:
 
-| Loop on `long long` | more instructions |
+| Loop on `long long` | instructions |
 |---|---|
-| `x <<= 1` | 1 % |
-| `x += a[i]`, `g -= a[i]` | 3 % |
-| `a[i] *= x` | 9 % |
-| `*p *= x` | 11 % |
-| `a[i] += x`, `a[i] ^= x` | 11 to 12 % |
-| `*p += x` | 14 % |
+| `a[i] += x`, `a[i] ^= x` | -7 % |
+| `*p += x` | -5 % |
+| `x <<= 1` | +1 % |
+| `x += a[i]`, `g -= a[i]` | +3 % |
+| `a[i] *= x` | +9 % |
+| `*p *= x` | +11 % |
 
-Of the 24 held-out programs with such an assignment 16 were counted to the
-end. `chacha20_poly1305` needs 12 % more, which adds to elements of an array
-in its inner loop; the others are between 3 % less and 0.4 % more. The size
-of the code grows by 0.7 %.
+Of the 32 programs of `tests/Run` with such an assignment 31 need between
+1 % less and 0.3 % more. (The other one, `volatile_bitfield_neighbour`,
+needs 5 % more since the changes to volatile bit-fields, with this form of
+`op=` or without.) Of
+the 24 held-out programs with one 16 were counted to the end:
+`chacha20_poly1305` needs 4 % more, the others are between 3 % less and
+0.4 % more. The code grows by 0.6 %.
 
-Of the 32 programs of `tests/Run` with such an assignment none needs more
-than 0.3 % more. The first version of the new form had no function for a
-shift with its operands swapped, and `x <<= n` was the call `upd(&x, n)`:
-there the worst program needed 10 % more, since the functions for
-floating-point arithmetic (`safecc.Front.Fp`) are full of such shifts.
-
-What is left is the assignment to an element of an array or through a
-pointer. The old form is right there too if the right operand has no side
-effect and no operator that may be undefined, but the simulation would then
-need that evaluating it ends and leaves the memory as it is, step by step:
-about 600 lines.
+The first version of the new form called `upd`, which called the function
+of the operator, for everything but `+`, `-`, `*`, `&`, `|` and `^` on a
+variable: up to 14 % more in these loops, 10 % in the worst program of
+`tests/Run`, and 12 % in `chacha20_poly1305`. What is left there is the
+address of the element, which is computed before the calls in the right
+operand, as the core program says, and has to survive them.
 
 ## The proof
 
