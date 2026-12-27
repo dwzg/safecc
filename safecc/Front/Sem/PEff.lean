@@ -1318,7 +1318,7 @@ def qrun (m : Mem) : Ast.Expr → Except Err (SV × Mem × BFoot)
         else if op = "~" then pure (.int (dm.bnot k (dm.convert k x)))
         else if op = "!" then pure (.int (bit (x == 0)))
         else pure (.int (dm.convert k x))) m
-  | .cast tn e => castRun dm (σ.fpAt dm e) tn (qty dm σ e) (fun m => qrun m e >>= qconv dm σ (qty dm σ e)) m
+  | .cast tn e => castRun dm (σ.fpAt dm e) tn (offCast dm σ tn e) (qty dm σ e) (fun m => qrun m e >>= qconv dm σ (qty dm σ e)) m
   | .index a i =>
     match (qty dm σ a).map Cl.vt, (qty dm σ i).map Cl.vt with
     | some (.pointer _ t), _ =>
@@ -1420,7 +1420,7 @@ def qrun (m : Mem) : Ast.Expr → Except Err (SV × Mem × BFoot)
     let (_, m1, fa) ← if voidName tn then
         callRun σ f (qty dm σ f) (fun m => qrun m f >>= qconv dm σ (qty dm σ f))
           (fun ps m => qrunArgs m args ps) true m
-      else castRun dm (σ.fpAt dm (.call f args)) tn (qty dm σ (.call f args)) (fun m =>
+      else castRun dm (σ.fpAt dm (.call f args)) tn (offCast dm σ tn (.call f args)) (qty dm σ (.call f args)) (fun m =>
           callRun σ f (qty dm σ f) (fun m => qrun m f >>= qconv dm σ (qty dm σ f))
             (fun ps m => qrunArgs m args ps) false m >>=
             qconv dm σ (qty dm σ (.call f args))) m >>=
@@ -1428,7 +1428,7 @@ def qrun (m : Mem) : Ast.Expr → Except Err (SV × Mem × BFoot)
     qseq fa (fun m => qrun m b >>= qconv dm σ (qty dm σ b)) m1
   | .comma (.cast tn e) b => do
     let (_, m1, fa) ← if voidName tn then qrun m e >>= qconv dm σ (qty dm σ e)
-      else castRun dm (σ.fpAt dm e) tn (qty dm σ e) (fun m => qrun m e >>= qconv dm σ (qty dm σ e)) m >>=
+      else castRun dm (σ.fpAt dm e) tn (offCast dm σ tn e) (qty dm σ e) (fun m => qrun m e >>= qconv dm σ (qty dm σ e)) m >>=
         qconv dm σ (qty dm σ (.cast tn e))
     qseq fa (fun m => qrun m b >>= qconv dm σ (qty dm σ b)) m1
   | .comma (.call f args) b => do
@@ -1804,7 +1804,7 @@ theorem qty_callId (f : Ast.Expr) (args : List Ast.Expr) :
 
 theorem qrun_cast (m : Mem) (tn : Ast.TypeName) (x : Ast.Expr) :
     qrun dm σ m (.cast tn x) =
-      castRun dm (σ.fpAt dm x) tn (qty dm σ x) (fun m => qrun dm σ m x >>= qconv dm σ (qty dm σ x)) m := by
+      castRun dm (σ.fpAt dm x) tn (offCast dm σ tn x) (qty dm σ x) (fun m => qrun dm σ m x >>= qconv dm σ (qty dm σ x)) m := by
   rw [qrun]
 
 theorem qrun_callId (m : Mem) (f : Ast.Expr) (args : List Ast.Expr) :

@@ -169,6 +169,13 @@ def CstV.neg : CstV → Option CstV
     | .error _ => none
   | .flt k b => some (.flt k (Ieee.neg (fmtOf k) b))
 
+/-- Whether a constant compares unequal to 0, as `!`, `&&`, `||` and `?:` ask
+(§6.5.3.3p5, §6.5.13p3, §6.5.14p3, §6.5.15p4); of a floating type only with
+`ld` (`fcValG`): when the program runs the comparison is an operation. -/
+def CstV.truth (ld : Bool) : CstV → Option Bool
+  | .int _ x => some (x != 0)
+  | .flt k b => if ld then some (Ieee.nonzero (fmtOf k) b) else none
+
 /-- `+c` (§6.5.3.3p2). -/
 def CstV.pos : CstV → CstV
   | .int k x => .int (dm.promote k) (dm.convert (dm.promote k) x)
@@ -466,10 +473,10 @@ integer, character and floating constants (§6.4.4) and the enumeration
 constants `ec` (§6.4.4.3p2), in parentheses, with
 unary `+` and `-`, the binary arithmetic operators and the comparisons, casts to the
 arithmetic types that a list of keywords names (`castPrims`), `sizeof` of such a
-type (§6.5.3.4p2), `~`, `!`, `&&` and `||` on integers, and the
-conditional operator, whose first operand is of integer type. Of the operands of
+type (§6.5.3.4p2), `~`, `!`, `&&`, `||` and the conditional operator. Of the operands of
 `?:`, `&&` and `||` not all are evaluated (§6.5.13p4, §6.5.14p4, §6.5.15p4), but
-all must have a value here. With `ld`, constants of type `long double` and casts to it too: those of
+all must have a value here. With `ld`, a comparison of a floating value with 0 by
+one of these four (`CstV.truth`), and constants of type `long double` and casts to it too: those of
 the initializer of an object with static storage duration (§6.7.9p4), which is
 computed before the program starts. In other expressions they are left to the
 execution, as the implementation makes a value of that type when the program
@@ -482,24 +489,26 @@ def fcValG (ld : Bool) (ec : String → Option Int) : Ast.Expr → Option CstV
   | .unary op e =>
     if op = "-" then (fcValG ld ec e).bind (·.neg dm)
     else if op = "+" then (fcValG ld ec e).map (·.pos dm)
+    else if op = "!" then ((fcValG ld ec e).bind (·.truth ld)).map fun b => .int .int (bit !b)
     else match fcValG ld ec e with
       | some (.int k x) =>
         if op = "~" then some (.int (dm.promote k) (dm.bnot (dm.promote k) (dm.convert (dm.promote k) x)))
-        else if op = "!" then some (.int .int (bit (x == 0)))
         else none
       | _ => none
   | .binary op a b =>
     match cstOp op, fcValG ld ec a, fcValG ld ec b with
     | some aop, some x, some y => CstV.arith dm aop x y
     | none, some x, some y =>
-      match cstCmp op, x, y with
-      | some cop, _, _ => CstV.cmp dm cop x y
-      | none, .int _ x, .int _ y => some (.int .int (bit (if op = .land then x != 0 && y != 0 else x != 0 || y != 0)))
-      | none, _, _ => none
+      match cstCmp op with
+      | some cop => CstV.cmp dm cop x y
+      | none =>
+        match x.truth ld, y.truth ld with
+        | some x, some y => some (.int .int (bit (if op = .land then x && y else x || y)))
+        | _, _ => none
     | _, _, _ => none
   | .cond c a b =>
     match fcValG ld ec c, fcValG ld ec a, fcValG ld ec b with
-    | some (.int _ x), some y, some z => (if x != 0 then y else z).conv dm (CstV.common dm y z)
+    | some x, some y, some z => (x.truth ld).bind fun x => (if x then y else z).conv dm (CstV.common dm y z)
     | _, _, _ => none
   | .cast tn e =>
     match castNum ld tn with

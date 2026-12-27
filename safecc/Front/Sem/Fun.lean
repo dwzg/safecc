@@ -1709,6 +1709,7 @@ def lcrun (ptrs : String → Pointer) (tab : String → Option (Nat × Nat)) (σ
     -- a pointer into no object converted to an integer is its address
     -- (§6.3.2.3p6), as in `offsetof` (§7.19p3)
     | some (.int k), some (.pointer ..) =>
+      if let some o := offCast dm σ tn e then some (.int o) else
       match (lcrun ptrs tab σ e).bind (lcconv (qty dm σ e)) with
       | some (.addr a true) => if k ≠ .bool ∧ dm.inRange k (a : Int) then some (.int a) else none
       | _ => none

@@ -6543,10 +6543,10 @@ theorem qval_rvN {e : Ast.Expr} {c : CstV} (hq : qty dm σ e = some (.rv c.ty)) 
 
 /-- A cast between arithmetic types, one of them a floating type
 (`castRun`). -/
-theorem castRun_flt {tn : Ast.TypeName} {e : Ast.Expr} {t vt : CType} {c : Option Cl}
+theorem castRun_flt {tn : Ast.TypeName} {off : Option Nat} {e : Ast.Expr} {t vt : CType} {c : Option Cl}
     {r : Mem → Except Err (SV × Mem × BFoot)} {m : Mem} (hl : ltyName σ.stags σ.tds tn = some t)
     (hc : c.map Cl.vt = some vt) (hf : fltConv t vt = true) :
-    castRun dm (σ.fpAt dm e) tn c r m = fpConv dm (σ.fpAt dm e).fst t vt (qnum r) m := by
+    castRun dm (σ.fpAt dm e) tn off c r m = fpConv dm (σ.fpAt dm e).fst t vt (qnum r) m := by
   have hl' : ltyName (σ.fpAt dm e).stags (σ.fpAt dm e).tds tn = some t := hl
   unfold castRun
   rw [hl', hc]
@@ -6554,14 +6554,29 @@ theorem castRun_flt {tn : Ast.TypeName} {e : Ast.Expr} {t vt : CType} {c : Optio
 
 /-- The storage of operations on floating types does not matter to another
 cast. -/
-theorem castRun_nf {tn : Ast.TypeName} {e : Ast.Expr} {t vt : CType} (hl : ltyName σ.stags σ.tds tn = some t)
+theorem castRun_nf {tn : Ast.TypeName} {off : Option Nat} {e : Ast.Expr} {t vt : CType} (hl : ltyName σ.stags σ.tds tn = some t)
     {c : Option Cl} (hc : c.map Cl.vt = some vt) (hf : fltConv t vt = false)
     {r : Mem → Except Err (SV × Mem × BFoot)} {m : Mem} :
-    castRun dm (σ.fpAt dm e) tn c r m = castRun dm σ tn c r m := by
+    castRun dm (σ.fpAt dm e) tn off c r m = castRun dm σ tn off c r m := by
   have hl' : ltyName (σ.fpAt dm e).stags (σ.fpAt dm e).tds tn = some t := hl
   unfold castRun
   rw [hl', hl, hc]
   cases t <;> cases vt <;> first | rfl | cases hf
+
+/-- The comparison with 0 of an expression with the value of a constant
+(`CstV.truth`): it is that of an integer, or one before the program starts,
+which uses no storage. -/
+theorem qtest_const {ld : Bool} {ec : String → Option Int} (hσ : CstAt σ ld ec) {c0 : CstV} {b : Bool}
+    {r : Mem → Except Err (SV × Mem × BFoot)} (hr : ∀ m, r m = .ok (c0.sv, m, {})) (ht : c0.truth ld = some b) :
+    ∃ w : Int, (∀ m, qtest dm σ.fst (some (.rv c0.ty)) r m = .ok (.int w, m, {})) ∧ (w != 0) = b := by
+  cases c0 with
+  | int k x => cases ht; exact ⟨x, hr, rfl⟩
+  | flt k u =>
+    simp only [CstV.truth, Option.ite_none_right_eq_some, Option.some.injEq] at ht
+    obtain ⟨hl, rfl⟩ := ht
+    refine ⟨if Ieee.nonzero (fmtOf k) u then 1 else 0, fun m => ?_, by cases Ieee.nonzero (fmtOf k) u <;> rfl⟩
+    refine qbind_ok.2 ⟨_, hr m, qbind_ok.2 ⟨(_, m), runOp_ok.2 ⟨fbit (Ieee.nonzero (fmtOf k) u), ?_, rfl⟩, rfl⟩⟩
+    simp only [fpRun, FOp.val, CstV.sv, SV.toBits, hσ.start hl, leave_nil]
 
 /-- **A constant that is computed at translation is what the semantics
 gives** (`fcValG`, §6.6p2): the type and the value of the expression, which
@@ -6655,8 +6670,24 @@ theorem fcValG_run (hs : PSane dm) {ld : Bool} {ec : String → Option Int}
           simp only [qrun, show ("+" : String) ≠ "&" by decide, h1, fltOf, CstV.ty, Cl.vt, Option.map_some,
             ↓reduceIte, Option.isSome_some, and_self, show ("+" : String) ≠ "-" by decide, false_and]
           exact h1 ▸ h5 m
-      · -- `~` and `!` on an integer (§6.5.3.3p4, p5)
-        rename_i hm hp
+      split at h
+      · -- `!` (§6.5.3.3p5)
+        rename_i hop
+        subst hop
+        obtain ⟨b, hb, rfl⟩ := Option.map_eq_some_iff.1 h
+        obtain ⟨c0, hc0, ht⟩ := Option.bind_eq_some_iff.1 hb
+        obtain ⟨h1, h2, h3, h4, hn⟩ := fcValG_run hs hσ e hc0
+        obtain ⟨w, h5, rfl⟩ := qtest_const (dm := dm) hσ (fun m => qval_rvN h1 (h4 m)) ht
+        refine ⟨?_, inRange_bit hs.sane _, .inl ⟨_, rfl⟩, fun m => ?_, fun _ => by simp [CstV.ty]⟩
+        · cases c0 <;> simp [qty, h1, CstV.ty, Cl.vt]
+        · have h5 := h5 m
+          rw [← h1] at h5
+          simp only [qrun, show ("!" : String) ≠ "&" by decide, show ("!" : String) ≠ "-" by decide,
+            show ("!" : String) ≠ "+" by decide, false_and, ↓reduceIte]
+          refine qmap_of h5 ?_
+          simp [CstV.sv, SV.toInt, pure, Except.pure, bne]
+      · -- `~` on an integer (§6.5.3.3p4)
+        rename_i hm hp hnn
         split at h
         rotate_left
         · cases h
@@ -6674,17 +6705,7 @@ theorem fcValG_run (hs : PSane dm) {ld : Bool} {ec : String → Option Int}
           refine qmap_of (h1 ▸ h5 m) ?_
           simp [show ("~" : String) ≠ "*" by decide, show ("~" : String) ≠ "-" by decide, CstV.sv, SV.toInt,
             kindOfCl, CstV.ty, Cl.vt, pure, Except.pure]
-        · split at h
-          · rename_i hop
-            subst hop
-            cases h
-            refine ⟨by simp [qty, h1, CstV.ty, Cl.vt], inRange_bit hs.sane _, .inl ⟨_, rfl⟩,
-              fun m => ?_, fun _ => by simp [CstV.ty]⟩
-            simp only [qrun, show ("!" : String) ≠ "&" by decide, h1, fltOf, CstV.ty, Cl.vt, Option.map_some,
-                ↓reduceIte, Option.isSome_none, Bool.false_eq_true, and_false, qtest]
-            refine qmap_of (h1 ▸ h5 m) ?_
-            simp [CstV.sv, SV.toInt, pure, Except.pure]
-          · cases h
+        · cases h
   | .binary op a b, c, h => by
     have h0 := h
     simp only [fcValG] at h
@@ -6695,37 +6716,39 @@ theorem fcValG_run (hs : PSane dm) {ld : Bool} {ec : String → Option Int}
     · -- a comparison (§6.5.8, §6.5.9)
       rename_i x y hop hx hy
       rcases hcop : cstCmp op with _ | cop <;> simp only [hcop] at h
-      · -- `&&` and `||` on integers (§6.5.13, §6.5.14)
+      · -- `&&` and `||` (§6.5.13, §6.5.14)
         obtain ⟨a1, a2, a3, a4, an⟩ := fcValG_run hs hσ a hx
         obtain ⟨b1, b2, b3, b4, bn⟩ := fcValG_run hs hσ b hy
-        have a5 := fun m => qval_rvN a1 (a4 m)
-        have b5 := fun m => qval_rvN b1 (b4 m)
-        cases x with
-        | flt => cases h
-        | int ka xa =>
-        cases y with
-        | flt => cases h
-        | int kb xb =>
+        split at h
+        rotate_left
+        · cases h
+        rename_i x' y' htx hty
         cases h
-        simp only [a1, b1, CstV.ty, CstV.sv] at a5 b5
+        obtain ⟨xa, a5, rfl⟩ := qtest_const (dm := dm) hσ (fun m => qval_rvN a1 (a4 m)) htx
+        obtain ⟨xb, b5, rfl⟩ := qtest_const (dm := dm) hσ (fun m => qval_rvN b1 (b4 m)) hty
+        rw [← a1] at a5
+        rw [← b1] at b5
         have hl : op = .land ∨ op = .lor := by cases op <;> simp_all [cstOp, cstCmp]
         refine ⟨?_, inRange_bit hs.sane _, .inl ⟨_, rfl⟩, fun m => ?_, fun _ => by simp [CstV.ty]⟩
-        · rcases hl with rfl | rfl <;> simp [qty, a1, b1, CstV.ty, Cl.vt, testTy]
+        · have ha : testTy x.ty = true := by
+            rcases a3 with ⟨_, h⟩ | ⟨_, h, h'⟩ <;> rw [h] <;> first | rfl | exact h'
+          have hb : testTy y.ty = true := by
+            rcases b3 with ⟨_, h⟩ | ⟨_, h, h'⟩ <;> rw [h] <;> first | rfl | exact h'
+          rcases hl with rfl | rfl <;> simp only [qty, a1, b1, Cl.vt, ha, hb] <;> rfl
         · have hb : ∀ {w : SV}, .int (bit (xb != 0)) = w →
-              qseq {} (qmap (qtest dm σ.fst (some (.rv (.int kb))) fun m => qrun dm σ m b >>= qconvN dm σ (some (.rv (.int kb))))
+              qseq {} (qmap (qtest dm σ.fst (qty dm σ b) fun m => qrun dm σ m b >>= qconvN dm σ (qty dm σ b))
                 fun _ vb => pure (.int (bit (vb.toInt != 0)))) m = .ok (w, m, {}) := by
             rintro w rfl
-            exact qseq_const (qmap_const (v := .int xb)
-              (by simpa only [qtest, Option.map_some, Cl.vt] using b5 m) (by simp [SV.toInt, pure, Except.pure]))
+            exact qseq_const (qmap_const (v := .int xb) (b5 m) (by simp [SV.toInt, pure, Except.pure]))
           rcases hl with rfl | rfl
-          · simp only [qrun, a1, b1, CstV.ty, CstV.sv, ↓reduceIte]
-            refine qbind_ok.2 ⟨(.int xa, m, {}), by simpa only [qtest, Option.map_some, Cl.vt] using a5 m, ?_⟩
+          · simp only [qrun, CstV.sv, ↓reduceIte]
+            refine qbind_ok.2 ⟨(.int xa, m, {}), a5 m, ?_⟩
             by_cases hx0 : xa = 0
             · simp [hx0, SV.toInt, bit, BFoot.settle, pure, Except.pure]
             · simp only [SV.toInt, beq_iff_eq, hx0, ↓reduceIte]
               exact hb (by rw [show (xa != 0) = true by simpa using hx0, Bool.true_and])
-          · simp only [qrun, a1, b1, CstV.ty, CstV.sv, reduceCtorEq, ↓reduceIte]
-            refine qbind_ok.2 ⟨(.int xa, m, {}), by simpa only [qtest, Option.map_some, Cl.vt] using a5 m, ?_⟩
+          · simp only [qrun, CstV.sv, reduceCtorEq, ↓reduceIte]
+            refine qbind_ok.2 ⟨(.int xa, m, {}), a5 m, ?_⟩
             by_cases hx0 : xa = 0
             · simp only [SV.toInt, beq_iff_eq, hx0, ↓reduceIte]
               exact hb (by simp)
@@ -6983,17 +7006,20 @@ theorem fcValG_run (hs : PSane dm) {ld : Bool} {ec : String → Option Int}
     split at h
     rotate_left
     · cases h
-    rename_i k x y z hc ha hb
-    obtain ⟨c1, -, -, c4, -⟩ := fcValG_run hs hσ c0 hc
+    rename_i x0 y z hc ha hb
+    obtain ⟨x', ht, h⟩ := Option.bind_eq_some_iff.1 h
+    obtain ⟨c1, -, c3, c4, -⟩ := fcValG_run hs hσ c0 hc
     obtain ⟨a1, a2, a3, a4, an⟩ := fcValG_run hs hσ a ha
     obtain ⟨b1, b2, b3, b4, bn⟩ := fcValG_run hs hσ b hb
-    have c5 := fun m => qval_rvN c1 (c4 m)
+    obtain ⟨x, c5, rfl⟩ := qtest_const (dm := dm) hσ (fun m => qval_rvN c1 (c4 m)) ht
+    rw [← c1] at c5
     have a5 := fun m => qval_rvN a1 (a4 m)
     have b5 := fun m => qval_rvN b1 (b4 m)
     have hq : qty dm σ (.cond c0 a b) = some (.rv (CstV.common dm y z)) := by
-      simp only [qty, c1, a1, b1, Cl.vt, CstV.ty, condTy]
-      cases y <;> cases z <;> rfl
-    simp only [c1, CstV.sv, CstV.ty] at c5
+      have hx : testTy x0.ty = true := by
+        rcases c3 with ⟨_, h⟩ | ⟨_, h, h'⟩ <;> rw [h] <;> first | rfl | exact h'
+      simp only [qty, c1, a1, b1, Cl.vt, condTy, hx]
+      cases x0 <;> cases y <;> cases z <;> rfl
     by_cases hfl : (∃ k, y.ty = .float k) ∨ ∃ k, z.ty = .float k
     · -- a floating type
       have hK := fcomTy_frag a3 b3 hfl
@@ -7022,7 +7048,7 @@ theorem fcValG_run (hs : PSane dm) {ld : Bool} {ec : String → Option Int}
       refine ⟨by rw [hq, key.1], key.2.1, .inr ⟨K, key.1, hK⟩, fun m => ?_, fun hl => by rw [key.1]; exact hKt hl⟩
       have h3 := key.2.2 m
       simp only [qrun, hq, Option.map_some, Cl.vt]
-      refine qbind_ok.2 ⟨(.int x, m, {}), by simpa only [qtest, c1, Option.map_some, Cl.vt, CstV.ty] using c5 m, ?_⟩
+      refine qbind_ok.2 ⟨(.int x, m, {}), c5 m, ?_⟩
       simp only [SV.toInt]
       by_cases hx : (x != 0) = true
       · simp only [hx, ↓reduceIte] at h3 ⊢
@@ -7044,7 +7070,7 @@ theorem fcValG_run (hs : PSane dm) {ld : Bool} {ec : String → Option Int}
       subst key
       refine ⟨hq, dm.convert_inRange _ _ (hs.sane.width _), .inl ⟨_, rfl⟩, fun m => ?_, fun _ => by simp [CstV.ty]⟩
       simp only [qrun, hq, Option.map_some, Cl.vt]
-      refine qbind_ok.2 ⟨(.int x, m, {}), by simpa only [qtest, c1, Option.map_some, Cl.vt, CstV.ty] using c5 m, ?_⟩
+      refine qbind_ok.2 ⟨(.int x, m, {}), c5 m, ?_⟩
       simp only [SV.toInt]
       by_cases hx : (x != 0) = true
       · simp only [hx, ↓reduceIte]

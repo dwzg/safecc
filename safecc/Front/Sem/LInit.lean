@@ -600,7 +600,7 @@ theorem lcrun_ok (hs : PSane dm) {m : Mem} (hm : LMemOk dm ptrs tab fns m) (hf :
       rw [qrun_cast, castRun_flt hl (by rw [h1]; rfl) hft]
       exact (fpConv_const hs (noStore_fpAt (.ofRun σ) hc) (fun _ => hnt) hft (qnum_of (qval_rv h1 (h4 m)) c.sv_num) hc').1
     rename_i hfc
-    have hrun : qrun dm σ m (.cast tn e) = castRun dm σ tn (qty dm σ e)
+    have hrun : qrun dm σ m (.cast tn e) = castRun dm σ tn (offCast dm σ tn e) (qty dm σ e)
         (fun m => qrun dm σ m e >>= qconv dm σ (qty dm σ e)) m := by
       rw [qrun_cast]
       rcases hl : ltyName σ.stags σ.tds tn with _ | t
@@ -621,6 +621,12 @@ theorem lcrun_ok (hs : PSane dm) {m : Mem} (hm : LMemOk dm ptrs tab fns m) (hf :
     case some.int =>
       rcases oc with _ | ⟨_ | _ | _ | ⟨q, t⟩ | _ | _ | _⟩
       case some.pointer =>
+        generalize offCast dm σ tn e = oo at h ⊢
+        rcases oo with _ | o
+        rotate_left
+        · -- `offsetof` (§7.19p3)
+          cases h
+          exact ⟨_, rfl, rfl⟩
         simp only at h ⊢
         rcases hv : (lcrun dm ptrs tab σ e).bind (lcconv (qty dm σ e)) with _ | v <;> rw [hv] at h
         · cases h

@@ -56,6 +56,22 @@ def fact : String :=
 #guard run "int main(int argc, char **argv) { return argc + (argv[0] == 0) + 5; }\n" == "6"
 -- floating types: the storage of the operations is computed (`fpStore`)
 #guard run "double d = 0.5; int main(void) { d = d * 3 + 1; return d * 2; }\n" == "5"
+-- `offsetof` (§7.19p3) in an expression that is evaluated and in a `static`
+-- initializer: an element of an array has an offset, although the null
+-- pointer is not moved there (§6.5.6p8)
+def offRun (e : String) : String :=
+  "#include <stddef.h>\nstruct s { char c; int x[3]; }; " ++ e ++ "\n"
+#guard run (offRun "int main(void) { return offsetof(struct s, x[2]); }") == "12"
+#guard run (offRun "int main(void) { return offsetof(struct s, x[2]); }") Target.rv32 == "12"
+#guard run (offRun "int f(int n) { return n + (int)offsetof(struct s, x[1]); } int main(void) { return f(1); }") == "9"
+#guard run (offRun "size_t n = offsetof(struct s, x[2]); int main(void) { return n; }") == "12"
+-- another pointer made from the null pointer has no value
+#guard run (offRun "int main(void) { return (int)(long)&((struct s *)0)->x[2]; }") == "undefined: 6.5.6p8"
+-- a floating value compared with 0 before the program starts (§6.5.3.3p5,
+-- §6.5.13p3, §6.5.14p3, §6.5.15p4, §6.6p8): a zero of either sign is 0, a NaN is not
+#guard run ("static double a = !0.0; static int b = !-0.0f + 2 * !0.5, c = (0.0 / 0.0 && 1e-300L) + 4 * (0.0 || 0), d = 0.5 ? 7 : 9;\n" ++
+  "static float e = 0.0L ? 1 : 2.5; int main(void) { return (a == 1) + 10 * b + 100 * c + 1000 * d + 10000 * (e == 2.5f); }\n") == "17111"
+
 -- the lvalue of a compound assignment is evaluated once (§6.5.16.2p3), so its
 -- `p++` is no second access to `p`; with the right operand it is unsequenced
 #guard run "double a[2] = {1, 2}; int main(void) { double *p = a; *p++ += 2.5; return a[0] * 10 + (p - a); }\n" == "36"

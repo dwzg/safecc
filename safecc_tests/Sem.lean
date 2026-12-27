@@ -5072,10 +5072,13 @@ int main(void) { struct cfg c = { \"ab\", 5, { 1, \"xy\" }, { 2, \"pqrs\" }, 0 }
 #guard coreRun offInit == some 204
 -- the address of an object is no integer constant (§6.6p8), nor has an
 -- offset a value that its type does not represent (§6.3.2.3p6), nor one
--- made by moving a pointer that points into no object (§6.5.6p8)
+-- made by moving a pointer that points into no object (§6.5.6p8), unless the
+-- whole is what `offsetof` stands for: of type `size_t` (§7.19p3)
 #guard bothReject "int x; long y = (long)&x; int main(void) { return y == 0; }"
 #guard lunitOf "struct s { char a[300]; char b; }; unsigned char o = (unsigned char)&((struct s *)0)->b; int main(void) { return o; }" == none
-#guard lunitOf "struct s { int a[3]; }; unsigned long o = (unsigned long)&((struct s *)0)->a[1]; int main(void) { return o; }" == none
+#guard lunitOf "struct s { int a[3]; }; long o = (long)&((struct s *)0)->a[1]; int main(void) { return o; }" == none
+#guard coreRun "struct s { int a[3]; }; unsigned long o = (unsigned long)&((struct s *)0)->a[1]; int main(void) { return o; }" == some 4
+#guard lunitOf "struct s { int a[3]; }; unsigned long o = (unsigned long)&((struct s *)0)->a[3]; int main(void) { return o; }" == none
 
 -- a member of a structure or union value that is no lvalue (§6.5.2.3p3):
 -- of the result of an assignment, of `?:` and of a comma

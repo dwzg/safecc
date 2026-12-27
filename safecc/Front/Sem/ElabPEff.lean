@@ -6,6 +6,7 @@ import safecc.Front.Sem.ElabVolAsg
 import safecc.Front.Sem.ElabValMem
 import safecc.Front.Sem.ElabTrailing
 import safecc.Front.Sem.ElabGeneric
+import safecc.Front.Sem.ElabSize
 
 /-!
 # The elaborator on pointers and arrays with side effects
@@ -1202,12 +1203,33 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
       · simp only [Option.some.injEq] at ht
         subst ht
         rw [hvt] at t1 ev1
+        rcases hoff : offCast dm σ tn e with _ | o
+        rotate_left
+        · -- `offsetof` (§7.19p3): the elaborator folds the address
+          obtain ⟨ho1, ho2⟩ := offCast_some dm σ hoff
+          rw [htn] at ho1
+          cases ho1
+          obtain ⟨rfl, -, h4, h5, h6, h7, h8⟩ := elab_offAddr hs.sane e n ha.sz ho2 h1
+          rw [rval_plain h5 h4] at h2
+          cases h2
+          simp only [t1, Elab.cval, bind, StateT.bind, get, getThe, MonadStateOf.get, StateT.get,
+            pure, StateT.pure, Except.pure, Except.bind, ha.dm, ha.tenv, h6, h7, ↓reduceIte,
+            Except.ok.injEq, Prod.mk.injEq] at he
+          obtain ⟨rfl, rfl⟩ := he
+          refine ⟨k1, rfl, rfl, rfl, rfl, ?_⟩
+          rw [dm.convert_of_inRange _ _ (hs.sane.width _) h8]
+          refine (QR.const hc h8).mono fun m _ w m' fp hw => ?_
+          rw [qrun_cast, castRun_nf htn (vt := .pointer q' t') (by rw [hpe, ← hvt]; rfl) rfl] at hw
+          simp only [castRun, htn, hpe, hvt, Option.map_some, hoff, pure, Except.pure,
+            Except.ok.injEq, Prod.mk.injEq] at hw
+          obtain ⟨rfl, rfl, rfl⟩ := hw
+          exact ⟨_, rfl⟩
         have hr : ∀ m w m' fp, qrun dm σ m (.cast tn e) = .ok (w, m', fp) →
             qmapM (fun m => qval dm σ m e) (fun m1 v => pToInt dm k m1 v.toPtr) m =
               .ok (w, m', fp) := by
           intro m w m' fp hw
           rw [qrun_cast, castRun_nf htn (vt := .pointer q' t') (by rw [hpe, ← hvt]; rfl) rfl] at hw
-          simp only [castRun, htn, qval_def] at hw
+          simp only [castRun, htn, qval_def, hoff] at hw
           simpa [hpe, hvt] using hw
         simp only [t1, Elab.cval, bind, StateT.bind, get, getThe, MonadStateOf.get, StateT.get,
           pure,

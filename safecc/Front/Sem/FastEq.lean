@@ -367,8 +367,8 @@ theorem condArm_eq (t : CType) (k : Option Cl) {rF r} (h : Sim rF r) :
   · exact qmap_eq h fun _ _ => rfl
   · exact ptrConvRun_eq _ _ h
 
-theorem castRun_eq (tn : Ast.TypeName) (k : Option Cl) {rF r} (h : Sim rF r) :
-    Sim (castRun dm σ fs tn k rF) (Sem.castRun dm σ tn k r) := fun m => by
+theorem castRun_eq (tn : Ast.TypeName) (off : Option Nat) (k : Option Cl) {rF r} (h : Sim rF r) :
+    Sim (castRun dm σ fs tn off k rF) (Sem.castRun dm σ tn off k r) := fun m => by
   unfold castRun Sem.castRun
   have hq : (qmap (match ltyName σ.stags σ.tds tn with
       | some (.int k) => qnumFor k rF
@@ -399,7 +399,9 @@ theorem castRun_eq (tn : Ast.TypeName) (k : Option Cl) {rF r} (h : Sim rF r) :
     all_goals dsimp only
     all_goals first
       | exact fpConv_eq _ _ _ (qnum_eq h) m
-      | exact qmapM_eq h (fun _ _ => pToInt_eq ..) m
+      | (cases off with
+         | none => exact qmapM_eq h (fun _ _ => pToInt_eq ..) m
+         | some o => rfl)
       | (split
          · exact fpConv_eq _ _ _ (qnum_eq h) m
          · exact h m)
@@ -1034,7 +1036,7 @@ theorem qdisc_qval {e : Ast.Expr} (hn : ∀ f args, e ≠ .call f args) (m : FMe
 
 theorem qrun_cast (m : FMem) (tn : Ast.TypeName) (x : Ast.Expr) :
     qrun dm σ fs c m (.cast tn x) =
-      castRun dm (σ.fpAt dm x) (fs.fpAt dm x) tn (qty dm σ x) (fun m => qrun dm σ fs c m x >>= qconv dm σ (qty dm σ x)) m := by
+      castRun dm (σ.fpAt dm x) (fs.fpAt dm x) tn (offCast dm σ tn x) (qty dm σ x) (fun m => qrun dm σ fs c m x >>= qconv dm σ (qty dm σ x)) m := by
   rw [qrun]
 
 theorem qrun_callId (m : FMem) (f : Ast.Expr) (args : List Ast.Expr) :
@@ -1262,7 +1264,7 @@ theorem qrun_eq (hc : CallsEq c σ.call) : ∀ (e : Ast.Expr) (m : FMem),
       · rfl
   | .cast tn e, m => by
     simp only [qrun, Sem.qrun]
-    exact castRun_eq _ _ (V! e) m
+    exact castRun_eq _ _ _ (V! e) m
   | .index a i, m => by
     simp only [qrun, Sem.qrun]
     cases (qty dm σ a).map Cl.vt with

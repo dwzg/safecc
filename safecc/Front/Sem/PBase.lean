@@ -1730,16 +1730,97 @@ def condArm (t : CType) (c : Option Cl) (r : Mem → Except Err (SV × Mem × BF
   | .pointer .., some (.int _) => qmap r fun _ v => .ok (.ptr v.toPtr)
   | _, _ => ptrConvRun dm σ t c r
 
+/-- The structure or union type `T` of the expression `((T *)0)`, in which
+the expansion of `offsetof` designates a member (`offLv`, §7.19p3): of an
+integer constant 0 cast to a pointer to it, in parentheses or not. -/
+def offBase : Ast.Expr → Option (CompositeKind × String)
+  | .paren e => offBase e
+  | .cast tn (.const (.int v _)) =>
+    match ltyName σ.stags σ.tds tn with
+    | some (.pointer _ (.composite k tag)) => if v = 0 then some (k, tag) else none
+    | _ => none
+  | _ => none
+
+/-- The type of the member `f` of the structure or union type of the kind `k` and the
+core tag `tag`, and its offset (§6.5.2.3p3, §6.7.2.1p15, p16): of an ordinary member
+(`PEnv.member?`), or of the flexible array member (`PEnv.flexOf?`, §6.7.2.1p18), an
+array of unknown size. -/
+def offMem (k : CompositeKind) (tag f : String) : Option (CType × Nat) :=
+  match σ.member? k tag f with
+  | some (o, t, _) => some (t, o)
+  | none =>
+    match σ.flexOf? k tag f with
+    | some (o, t, _) => if dm.inRange (pdKind dm) (o : Int) then some (.array t 0, o) else none
+    | none => none
+
+/-- The type of the subobject that the member designator of an `offsetof`
+designates (§7.19p3), and its offset in bytes from the beginning of the
+structure or union: the operand of `&` in its expansion, a member of
+`((T *)0)` (`offBase`), a member of such a subobject, at its offset in it
+(`offMem`, §6.5.2.3p3), or an element of such an
+array, designated by an integer constant expression (§6.5.2.1p2). A
+bit-field has no offset (§7.19p3), nor has an element the array does not
+have: `&(t.member-designator)` is to be an address constant (§7.19p3,
+§6.6p9). No object is accessed: only the types matter. -/
+def offLv : Ast.Expr → Option (CType × Nat)
+  | .paren e => offLv e
+  | .member e true f =>
+    match offBase σ e with
+    | some (k, tag) => offMem dm σ k tag f
+    | none => none
+  | .member e false f =>
+    match offLv e with
+    | some (.composite k tag, o) => (offMem dm σ k tag f).map fun r => (r.1, o + r.2)
+    | _ => none
+  | .index a i =>
+    match offLv a, iceVal dm σ i with
+    | some (.array t n, o), some (_, x) =>
+      match sizeAlign dm σ.tags t with
+      | some (s, _) => if 0 ≤ x ∧ x < n then some (t, o + x.toNat * s) else none
+      | none => none
+    | _, _ => none
+  | _ => none
+
+/-- The offset that the address `&((T *)0)->m` is, in an address space of
+pointers of `dm` (`offLv`, §7.19p3), where `size_t` represents it. -/
+def offAddr : Ast.Expr → Option Nat
+  | .paren e => offAddr e
+  | .unary "&" e =>
+    match offLv dm σ e with
+    | some (_, o) =>
+      if o < 2 ^ (8 * dm.sizeofPointer) ∧ dm.inRange (szKind dm) (o : Int) then some o else none
+    | none => none
+  | _ => none
+
+/-- The value of the cast `(tn)e` where it is an `offsetof` as `<stddef.h>`
+expands it (§7.19p3): the offset, of the type `size_t`, that the member
+designator gives (`offAddr`). The operand of `&` designates no object, so the
+rules for the pointers to one (§6.5.6p8) do not give this value: §7.19p3 does. -/
+def offCast (tn : Ast.TypeName) (e : Ast.Expr) : Option Nat :=
+  if ltyName σ.stags σ.tds tn = some (.int (szKind dm)) then offAddr dm σ e else none
+
+theorem offCast_some {tn : Ast.TypeName} {e : Ast.Expr} {o : Nat} (h : offCast dm σ tn e = some o) :
+    ltyName σ.stags σ.tds tn = some (.int (szKind dm)) ∧ offAddr dm σ e = some o := by
+  unfold offCast at h
+  split at h
+  · exact ⟨by assumption, h⟩
+  · cases h
+
 /-- A cast to the type name `tn` of an operand of the classification `c`,
 which `r` evaluates (§6.5.4p5): an integer converted as §6.3.1.3 says,
 with the result the implementation defines where §6.3.1.3p3 leaves it to
 it (`convert`), a pointer to an integer as `pToInt` says, to a
 pointer as `pconv` says, and between arithmetic types, one of them a
-floating type, as `fpConv` says (§6.3.1.4, §6.3.1.5). -/
-def castRun (tn : Ast.TypeName) (c : Option Cl) (r : Mem → Except Err (SV × Mem × BFoot))
+floating type, as `fpConv` says (§6.3.1.4, §6.3.1.5). The pointer that
+`offsetof` converts to `size_t` is not evaluated: the result is `off`
+(`offCast`, §7.19p3). -/
+def castRun (tn : Ast.TypeName) (off : Option Nat) (c : Option Cl) (r : Mem → Except Err (SV × Mem × BFoot))
     (m : Mem) : Except Err (SV × Mem × BFoot) :=
   match ltyName σ.stags σ.tds tn, c.map Cl.vt with
-  | some (.int k), some (.pointer ..) => qmapM r (fun m1 v => pToInt dm k m1 v.toPtr) m
+  | some (.int k), some (.pointer ..) =>
+    match off with
+    | some o => pure (.int (o : Int), m, {})
+    | none => qmapM r (fun m1 v => pToInt dm k m1 v.toPtr) m
   | some (.float k), some vt => if fltConv (.float k) vt then fpConv dm σ.fst (.float k) vt (qnum r) m else r m
   | some (.int k), some (.float k') => fpConv dm σ.fst (.int k) (.float k') (qnum r) m
   | _, _ =>

@@ -116,68 +116,6 @@ def szShape : Ast.Expr → Bool
   | .index a i => szShape a && (iceVal dm σ i).isSome
   | _ => false
 
-/-- The structure or union type `T` of the expression `((T *)0)`, in which
-the expansion of `offsetof` designates a member (`offLv`, §7.19p3): of an
-integer constant 0 cast to a pointer to it, in parentheses or not. -/
-def offBase : Ast.Expr → Option (CompositeKind × String)
-  | .paren e => offBase e
-  | .cast tn (.const (.int v _)) =>
-    match ltyName σ.stags σ.tds tn with
-    | some (.pointer _ (.composite k tag)) => if v = 0 then some (k, tag) else none
-    | _ => none
-  | _ => none
-
-/-- The type of the member `f` of the structure or union type of the kind `k` and the
-core tag `tag`, and its offset (§6.5.2.3p3, §6.7.2.1p15, p16): of an ordinary member
-(`PEnv.member?`), or of the flexible array member (`PEnv.flexOf?`, §6.7.2.1p18), an
-array of unknown size. -/
-def offMem (k : CompositeKind) (tag f : String) : Option (CType × Nat) :=
-  match σ.member? k tag f with
-  | some (o, t, _) => some (t, o)
-  | none =>
-    match σ.flexOf? k tag f with
-    | some (o, t, _) => if dm.inRange (pdKind dm) (o : Int) then some (.array t 0, o) else none
-    | none => none
-
-/-- The type of the subobject that the member designator of an `offsetof`
-designates (§7.19p3), and its offset in bytes from the beginning of the
-structure or union: the operand of `&` in its expansion, a member of
-`((T *)0)` (`offBase`), a member of such a subobject, at its offset in it
-(`offMem`, §6.5.2.3p3), or an element of such an
-array, designated by an integer constant expression (§6.5.2.1p2). A
-bit-field has no offset (§7.19p3), nor has an element the array does not
-have: `&(t.member-designator)` is to be an address constant (§7.19p3,
-§6.6p9). No object is accessed: only the types matter. -/
-def offLv : Ast.Expr → Option (CType × Nat)
-  | .paren e => offLv e
-  | .member e true f =>
-    match offBase σ e with
-    | some (k, tag) => offMem dm σ k tag f
-    | none => none
-  | .member e false f =>
-    match offLv e with
-    | some (.composite k tag, o) => (offMem dm σ k tag f).map fun r => (r.1, o + r.2)
-    | _ => none
-  | .index a i =>
-    match offLv a, iceVal dm σ i with
-    | some (.array t n, o), some (_, x) =>
-      match sizeAlign dm σ.tags t with
-      | some (s, _) => if 0 ≤ x ∧ x < n then some (t, o + x.toNat * s) else none
-      | none => none
-    | _, _ => none
-  | _ => none
-
-/-- The offset that the address `&((T *)0)->m` is, in an address space of
-pointers of `dm` (`offLv`, §7.19p3), where `size_t` represents it. -/
-def offAddr : Ast.Expr → Option Nat
-  | .paren e => offAddr e
-  | .unary "&" e =>
-    match offLv dm σ e with
-    | some (_, o) =>
-      if o < 2 ^ (8 * dm.sizeofPointer) ∧ dm.inRange (szKind dm) (o : Int) then some o else none
-    | none => none
-  | _ => none
-
 /-- The values of the `sizeof` and `_Alignof` expressions in an integer
 constant expression (§6.6p6, §6.5.3.4p2, p3), and of `offsetof` as
 `<stddef.h>` expands it, an integer constant expression of the type
@@ -196,7 +134,7 @@ def szScope : Ast.Expr → Option Nat
     else none
   | .sizeofT tn => (ltyName σ.stags σ.tds tn).bind (szVal dm σ.tags false)
   | .alignofT tn => (ltyName σ.stags σ.tds tn).bind (szVal dm σ.tags true)
-  | .cast tn e => if ltyName σ.stags σ.tds tn = some (.int (szKind dm)) then offAddr dm σ e else none
+  | .cast tn e => offCast dm σ tn e
   | _ => none
 
 /-- The type of the controlling expression `c` of a generic selection in an integer
@@ -2842,7 +2780,7 @@ theorem iceT_congr {dm : DataModel} {σ τ : PEnv} (h : σ.SE τ) (ht : σ.tags 
     (hs : σ.stags = τ.stags) (hm : σ.member? = τ.member?) (hf : σ.flex = τ.flex) : iceT dm σ = iceT dm τ := by
   have hz : szScope dm σ = szScope dm τ := by
     funext e
-    cases e <;> simp only [szScope, szShape_se h, pty_congr h ht hm, ht, hs, h.tds,
+    cases e <;> simp only [szScope, szShape_se h, pty_congr h ht hm, ht, hs, h.tds, offCast,
       offAddr_congr h ht hs hm hf]
   have hv : ∀ g, iceValS dm σ τ.tds (szScope dm τ) g = iceValS dm τ τ.tds (szScope dm τ) g := fun g =>
     funext (iceValS_congrE dm τ _ _ _ fun y => congrFun h.ecs y)

@@ -422,10 +422,13 @@ def condArm (t : CType) (c : Option Cl) (r : FMem → Except Err (SV × FMem × 
   | _, _ => ptrConvRun dm σ fstF t c r
 
 /-- `Sem.castRun`, on an `FMem`. -/
-def castRun (tn : Ast.TypeName) (c : Option Cl) (r : FMem → Except Err (SV × FMem × BFoot))
+def castRun (tn : Ast.TypeName) (off : Option Nat) (c : Option Cl) (r : FMem → Except Err (SV × FMem × BFoot))
     (m : FMem) : Except Err (SV × FMem × BFoot) :=
   match ltyName σ.stags σ.tds tn, c.map Cl.vt with
-  | some (.int k), some (.pointer ..) => qmapM r (fun m1 v => pToInt dm k m1 v.toPtr) m
+  | some (.int k), some (.pointer ..) =>
+    match off with
+    | some o => pure (.int (o : Int), m, {})
+    | none => qmapM r (fun m1 v => pToInt dm k m1 v.toPtr) m
   | some (.float k), some vt => if fltConv (.float k) vt then fpConv dm fstF (.float k) vt (qnum r) m else r m
   | some (.int k), some (.float k') => fpConv dm fstF (.int k) (.float k') (qnum r) m
   | _, _ =>
@@ -1048,7 +1051,7 @@ def qrun (m : FMem) : Ast.Expr → Except Err (SV × FMem × BFoot)
         else if op = "~" then pure (.int (dm.bnot k (dm.convert k x)))
         else if op = "!" then pure (.int (bit (x == 0)))
         else pure (.int (dm.convert k x))) m
-  | .cast tn e => castRun dm (σ.fpAt dm e) (fstF.fpAt dm e) tn (qty dm σ e) (fun m => qrun m e >>= qconv dm σ (qty dm σ e)) m
+  | .cast tn e => castRun dm (σ.fpAt dm e) (fstF.fpAt dm e) tn (offCast dm σ tn e) (qty dm σ e) (fun m => qrun m e >>= qconv dm σ (qty dm σ e)) m
   | .index a i =>
     match (qty dm σ a).map Cl.vt, (qty dm σ i).map Cl.vt with
     | some (.pointer _ t), _ =>
@@ -1147,7 +1150,7 @@ def qrun (m : FMem) : Ast.Expr → Except Err (SV × FMem × BFoot)
     let (_, m1, fa) ← if voidName tn then
         callRun σ callF f (qty dm σ f) (fun m => qrun m f >>= qconv dm σ (qty dm σ f))
           (fun ps m => qrunArgs m args ps) true m
-      else castRun dm (σ.fpAt dm (.call f args)) (fstF.fpAt dm (.call f args)) tn (qty dm σ (.call f args)) (fun m =>
+      else castRun dm (σ.fpAt dm (.call f args)) (fstF.fpAt dm (.call f args)) tn (offCast dm σ tn (.call f args)) (qty dm σ (.call f args)) (fun m =>
           callRun σ callF f (qty dm σ f) (fun m => qrun m f >>= qconv dm σ (qty dm σ f))
             (fun ps m => qrunArgs m args ps) false m >>=
             qconv dm σ (qty dm σ (.call f args))) m >>=
@@ -1155,7 +1158,7 @@ def qrun (m : FMem) : Ast.Expr → Except Err (SV × FMem × BFoot)
     qseq fa (fun m => qrun m b >>= qconv dm σ (qty dm σ b)) m1
   | .comma (.cast tn e) b => do
     let (_, m1, fa) ← if voidName tn then qrun m e >>= qconv dm σ (qty dm σ e)
-      else castRun dm (σ.fpAt dm e) (fstF.fpAt dm e) tn (qty dm σ e) (fun m => qrun m e >>= qconv dm σ (qty dm σ e)) m >>=
+      else castRun dm (σ.fpAt dm e) (fstF.fpAt dm e) tn (offCast dm σ tn e) (qty dm σ e) (fun m => qrun m e >>= qconv dm σ (qty dm σ e)) m >>=
         qconv dm σ (qty dm σ (.cast tn e))
     qseq fa (fun m => qrun m b >>= qconv dm σ (qty dm σ b)) m1
   | .comma (.call f args) b => do

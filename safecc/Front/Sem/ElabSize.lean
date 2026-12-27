@@ -831,7 +831,8 @@ theorem SzScope.agrees (hs : Sane dm) {s : Elab.St} (h : SzScope dm σ s) :
       exact szVal_inRange hz
     · obtain ⟨t, -, hz⟩ := Option.bind_eq_some_iff.1 hz
       exact szVal_inRange hz
-    · split at hz
+    · unfold offCast at hz
+      split at hz
       · exact offAddr_inRange _ hz
       · cases hz
     · cases hz
@@ -885,6 +886,7 @@ theorem SzScope.agrees (hs : Sane dm) {s : Elab.St} (h : SzScope dm σ s) :
       cases he
       exact ⟨rfl, by rw [h.ice.dm, szKind_eq]⟩
     · rename_i tn e
+      unfold offCast at hz
       split at hz
       · rename_i ht
         rw [elabExpr] at he
