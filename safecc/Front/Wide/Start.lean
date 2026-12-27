@@ -600,9 +600,16 @@ theorem startup_mr {dm : DataModel} {cs : List CompositeDef} {gs : List GlobalVa
 
 /-! ## The programs -/
 
-/-- A function of the core language that the program never calls. It takes
-the place of the function `g` of the lowering in the memory. -/
-def dummy (g : FunDef) : FunDef := { g with ret := S, params := [], body := .skip }
+/-- A function that the program never calls. It only stands for a name: the
+memory has an address for the function `g` of the lowering, and the core
+program, which does not have `g`, has this one there. It returns nothing and
+does nothing. Its parameter has a type that no program has (`tyOk`), since
+the structure of the lowering is in it, so no program can call the function,
+not through a pointer either (§6.5.2.2p9). It is in the safe profile
+(`safecc.Safe.check`), so that the check can be asked of a program with such
+functions. -/
+def dummy (g : FunDef) : FunDef :=
+  { g with ret := .void, params := [("x", .pointer {} (.pointer {} S))], body := .skip }
 
 /-- The program with a function in front for each one of the lowering: it
 has the objects and functions of the lowered program at the same

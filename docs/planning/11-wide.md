@@ -237,8 +237,11 @@ check of the safe profile (`Safe.check`) runs on the lowered program, and
 follows assignments object by object: of the 162 programs in the profile
 that have 64-bit integers it accepts 161 as `Checked.lean` lowers them and 7
 as `lowered` does. It accepts all 162 before any lowering. So the check has
-to move in front of the lowering first; the theorem below carries its
-result over to RV32.
+to move in front of the lowering. That this is right is proved
+(`Safe/Wide.lean`): `Safe.compileSafe_wide` and `Safe.compileBounded_wide`
+ask the check, and the bound on the memory, of the core program with the
+empty functions in front (`Wide.withAdded`), and say what the executable of
+the lowered program does. The driver does not work that way yet.
 
 ### What the order costs
 

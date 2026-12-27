@@ -323,6 +323,7 @@ import safecc.Safe.Static
 import safecc.Safe.Sound
 import safecc.Safe.Trap
 import safecc.Safe.Thm
+import safecc.Safe.Wide
 import safecc.Safe.EndToEnd
 import safecc.Front.Calls
 import safecc.Front.Moves

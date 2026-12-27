@@ -490,8 +490,8 @@ theorem src_step (hf : ∀ id fd, ctx.funcs.lookup id = some fd → Dummy fd ∨
     rcases hf id _ hid with hd | hok
     · exfalso
       unfold Dummy at hd
-      rw [Fun.type, hd] at hty
-      simp [tyOk, S] at hty
+      rw [hd] at hty
+      cases hty
     · have hs : okS .ilp32 ctx.tenv (r.1.ret != .void) r.1.body = true := by
         simp only [okFn, Bool.and_eq_true] at hok; exact hok.1.2
       exact ⟨_, _, _, rfl, leaveFun_kind hok (fun v hv => by simpa using ih.exec hs h2 v hv) (act_ok h4)⟩

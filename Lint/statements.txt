@@ -128,6 +128,8 @@ theorem safecc.Front.Sem.elabUnit_runStart
 ## Safe profile
 theorem safecc.Safe.compileSafe_correct
 theorem safecc.Safe.compileBounded_correct
+theorem safecc.Safe.compileSafe_wide
+theorem safecc.Safe.compileBounded_wide
 theorem safecc.Safe.checked_fault
 theorem safecc.Safe.elabUnit_compileChecked_exit_src
 theorem safecc.Safe.elabUnit_compileBounded
@@ -178,6 +180,7 @@ def safecc.Front.Wide.narrowTy
 def safecc.Front.Wide.changes
 def safecc.Front.Wide.Behaves
 def safecc.Front.Wide.mainCall
+def safecc.Front.Wide.LowerOk
 def safecc.Front.Wide.addedFuns
 def safecc.Front.Wide.withAdded
 def safecc.Front.Wide.dummy
