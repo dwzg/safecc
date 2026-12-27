@@ -6680,4 +6680,115 @@ def dv (ty : String) (n : Nat) (e : String) : Option Int :=
 #guard keptOf "int a[3]; double f(void) { return 1; } int main(void) { a[(int)f()] += f(); return 0; }" == [0, 1]
 #guard inRun "int a[3]; typedef float F; typedef F G[3]; G b; F f(void) { return 1.5f; } int i(void) { return 1; } int main(void) { a[i()] += f(); b[i()] += i(); return a[i()] * 10 + (int)b[i()]; }" 11
 
+/-! ## Functions defined with an empty list (§6.7.6.3p14, `Ast.voidUnit`) -/
+
+-- a function without parameters, declared with an empty list or `(void)` and only called without arguments
+#guard inRun "int f() { return 3; } int main() { return f() - 3; }" 0
+#guard inRun "int f(); int g(void) { return f(); } int f() { return 4; } int f(void); int main() { return g() - 4; }" 0
+#guard inRun "static char *s(); static char *s() { return \"a\"; } int main() { return s()[0] - 97; }" 0
+#guard inRun "static int n; static void f() { n++; } static int fact() { return n < 3 ? (n++, fact() + 1) : 0; } int main() { f(); return fact() - 2; }" 0
+#guard inRun "int f(); int main() { return f(); } int f(void) { return 7; }" 7
+-- a call with arguments is undefined (§6.5.2.2p6) and gets no meaning; one that is not executed is no error
+#guard lunitOf "int f() { return 1; } int main(void) { return f(1); }" == none
+#guard coreRunF "int f() { return 1; } int main(void) { return f(1); }" == none
+#guard outRun "int f() { return 1; } int main(void) { if (0) f(1); return f(); }" 1
+-- its type can be seen where it is a value or an operand (§6.3.2.1p4, §6.5.1.1p2)
+#guard outRun "int f() { return 1; } int main(void) { int (*p)() = f; return p(); }" 1
+#guard outRun "int f() { return 1; } int main(void) { int (*p)(void); p = f; return p(); }" 1
+#guard outRun "int f() { return 1; } int main(void) { return (&f)(); }" 1
+#guard outRun "int f() { return 1; } int main(void) { return _Generic(f, int (*)(void): 2, default: 1); }" 2
+-- in the compatibility with another declaration (§6.7.6.3p15)
+#guard outRun "int f(); int f(int a) { return a; } int main(void) { return f(3); }" 3
+#guard (lunitOf "int f(int); int f() { return 1; } int main(void) { return 0; }").isNone
+#guard coreRunF "int f(int); int f() { return 1; } int main(void) { return 0; }" == none
+-- a declaration in a block, and a name that is also that of a parameter or a member
+#guard outRun "int main(void) { int f(); return f(); } int f() { return 4; }" 4
+#guard outRun "int f() { return 4; } int main(void) { extern int f(void); return f(); }" 4
+#guard outRun "int f() { return 1; } int g(int f) { return f; } int main(void) { return g(f()); }" 1
+#guard outRun "struct s { int f; }; int f() { return 1; } int main(void) { struct s x = {2}; return f() + x.f; }" 3
+-- a unit without such functions is its own rewriting, one with them is not
+#guard match Id.run (safecc.Front.parseFile Target.rv64 (fun _ => (none : Option String)) "main.c" "int f(); int f(int a) { return a; } int main(void) { return f(3); }\n") with
+  | .ok tu => Ast.voidFns tu == [] && Ast.plainUnit tu
+  | .error _ => false
+#guard match Id.run (safecc.Front.parseFile Target.rv64 (fun _ => (none : Option String)) "main.c" "int f(); int g(); int f(void) { return 1; } int main() { return f(); }\n") with
+  | .ok tu => Ast.voidFns tu == ["f", "main"] && !Ast.plainUnit tu
+  | .error _ => false
+
+/-! ## Everyday C
+
+One construct in each program, which exits with 0. They were chosen to look for gaps, so they are no measure of
+what is covered. The first list is of the fragment. -/
+
+def everyday : List String := [
+  "struct s { int a; }; static struct s *p = &(struct s){ 9 }; int main(void) { return p->a - 9; }",
+  "struct s { int a; }; int main(void) { struct s x, y = {3}; return (x = y).a - 3; }",
+  "int main(void) { double m = 2; return (int)(const double)m - 2; }",
+  "struct s { int a; }; int main(void) { struct s x = {1}; void *p = &x; return ((struct s *)p)->a - 1; }",
+  "struct p { int x, y; }; static int f(struct p p) { return p.y; } int main(void) { return f((struct p){1, 2}) - 2; }",
+  "int v = 3; static int f(void) { extern int v; return v; } int main(void) { return f() - 3; }",
+  "int main(void) { extern int g(int); return g(1) - 2; } int g(int x) { return x + 1; }",
+  "struct s { int d[2]; }; static struct s mk(void) { struct s s = {{1, 2}}; return s; } int main(void) { return mk().d[1] - 2; }",
+  "static int a(int x) { return x; } static int b(int x) { return -x; } static int (*const t[2])(int) = { a, b }; int main(void) { return t[1](0); }",
+  "typedef int (*fn)(int); static int a(int x) { return x; } static fn c(int i) { return a; } static fn (*const t[1])(int) = { c }; int main(void) { return t[0](1)(0); }",
+  "static const int t[3]; static int f(void) { return t[1]; } static const int t[3] = {1, 2}; int main(void) { return f() - 2; }",
+  "#define T(x) _Generic((x), int: 1, double: 2, char *: 3, default: 0)\nint main(void) { return T(1) + T(1.0) + T(\"a\") - 6; }",
+  "int main(void) { int i = 0; for (;;) { if (++i > 3) goto out; } out: return i - 4; }",
+  "int main() { return 0; }",
+  "typedef enum { A, B } e; static int f(e x) { return x == B; } int main(void) { return f(B) - 1; }",
+  "int f(); int main(void) { return f() - 3; } int f(void) { return 3; }",
+  "static int f() { return 3; } int main(void) { return f() - 3; }",
+  "#include <stddef.h>\nstruct s { int a, i; }; static const size_t o[] = { offsetof(struct s, a), offsetof(struct s, i) }; int main(void) { return (int)o[1] - 4; }",
+  "static int f(int a, int b, int c, int d, int e, int g, int h, int i, int j) { return a + j; } int main(void) { return f(1, 2, 3, 4, 5, 6, 7, 8, 9) - 10; }",
+  "static int f(int p[][3], int n) { return p[n][1]; } int main(void) { int b[2][3] = {{1, 2, 3}}; return f(b, 0) - 2; }",
+  "typedef int row[3]; static int f(row *p) { return (*p)[1]; } int main(void) { int b[3] = {1, 2, 3}; return f(&b) - 2; }",
+  "static int f(int a[const 2]) { return a[1]; } int main(void) { int b[2] = {1, 2}; return f(b) - 2; }",
+  "static int inc(int x) { return x + 1; } static int call(int (*f)(int), int x) { return f(x); } int main(void) { return call(inc, 2) - 3; }",
+  "static void cp(char *restrict d, const char *restrict s) { while ((*d++ = *s++)) ; } int main(void) { char b[3]; cp(b, \"a\"); return b[1]; }",
+  "int main(void) { int g(int); return g(1) - 2; } int g(int x) { return x + 1; }",
+  "static const char *const n[] = {\"a\", \"b\"}; int main(void) { const char *const *p = n; return p[1][0] - 98; }",
+  "static int inc(int x) { return x + 1; } static int (*pick(int w))(int) { return w ? inc : 0; } int main(void) { return pick(1)(2) - 3; }",
+  "typedef int (*fn)(int); static int inc(int x) { return x + 1; } static fn pick(int w) { return w ? inc : 0; } int main(void) { return pick(1)(2) - 3; }",
+  "_Static_assert(sizeof(int) == 4, \"int\" \" is 4\"); int main(void) { return 0; }",
+  "#include <stddef.h>\nstruct s { int a, i; }; _Static_assert(offsetof(struct s, i) == 4, \"o\"); int main(void) { return 0; }",
+  "struct s { int a; }; int main(void) { static struct s t[2] = {{1}, {2}}; return t[1].a - 2; }",
+  "int main(void) { const char *s = u8\"ab\"; return s[1] != 98; }",
+  "union u { int i; float f; }; static union u mk(void) { union u u; u.i = 0; return u; } int main(void) { union u x = mk(); return x.i; }",
+  "#include <stdarg.h>\nstruct p { int x, y; }; static int f(int n, ...) { va_list a; va_start(a, n); struct p q = va_arg(a, struct p); va_end(a); return q.y; } int main(void) { struct p q = {1, 2}; return f(1, q) - 2; }"]
+#guard everyday.all fun src => inRun src 0
+
+/-- The programs outside the fragment, by what is missing: a list that shrinks. -/
+def everydayOut : List (String × List String) := [
+  ("declarators of parameters, and declarators in parentheses", [
+    "static int f(int (*p)[3]) { return (*p)[1]; } int main(void) { int b[3] = {1, 2, 3}; return f(&b) - 2; }",
+    "static int inc(int x) { return x + 1; } static int call(int f(int), int x) { return f(x); } int main(void) { return call(inc, 2) - 3; }",
+    "static int inc(int x) { return x + 1; } static int app(int (*g)(int), int x) { return g(x); } static int call(int (*f)(int (*)(int), int), int x) { return f(inc, x); } int main(void) { return call(app, 2) - 3; }",
+    "static int (max)(int a, int b) { return a > b ? a : b; } int main(void) { return (max)(1, 2) - 2; }"]),
+  ("arrays of unknown size and incomplete structures at file scope", [
+    "extern int t[]; static int f(void) { return t[1]; } int t[2] = {1, 2}; int main(void) { return f() - 2; }",
+    "static int t[]; static int f(void) { return t[1]; } static int t[] = {1, 2}; int main(void) { return f() - 2; }",
+    "struct list; static struct list *head; struct list { int v; struct list *next; }; int main(void) { return head != 0; }",
+    "int one[]; int main(void) { return one[0]; }"]),
+  ("type names with array and function declarators", [
+    "static int f(int x) { return x; } int main(void) { return _Generic(&f, int (*)(int): 0, default: 1); }"]),
+  ("`_Alignas` in a block, `register` structures", [
+    "int main(void) { _Alignas(16) char b[16]; b[0] = 0; return b[0]; }",
+    "struct s { int a; }; int main(void) { register struct s v = { 4 }; return v.a - 4; }"]),
+  ("tags defined in expressions", [
+    "struct s { int a; } *p = &(struct s){ 9 }; int main(void) { return p->a - 9; }",
+    "int main(void) { return (int)sizeof(struct s { int a; }) - 4; }"]),
+  ("identifier lists", [
+    "int f(a, b) int a; char b; { return a + b; } int main(void) { return f(1, 2) - 3; }"]),
+  ("a pointer converted to `_Bool`", [
+    "int main(void) { int a; int *p = &a; _Bool b = p; if (!b) return 1; b = p; return b != 1; }",
+    "static _Bool has(const int *p) { return p; } int main(void) { int a = 0; return !has(&a); }"]),
+  ("`long double` for `...`", [
+    "#include <stdarg.h>\nstatic int f(int n, ...) { va_list a; va_start(a, n); long double x = va_arg(a, long double); va_end(a); return (int)x; } int main(void) { return f(1, 2.0L) - 2; }"]),
+  ("volatile floating objects, pointers and parameters, and wide string literals", [
+    "struct s { volatile unsigned a : 3; }; int main(void) { struct s s = {0}; s.a += 1.5; return s.a - 1; }",
+    "volatile float g; int main(void) { g = 1.5f; return g != 1.5f; }",
+    "static int f(volatile int n) { return n; } int main(void) { return f(0); }",
+    "static int a[2] = {1, 2}; int *volatile p = a; int main(void) { p++; return *p - 2; }",
+    "#include <stddef.h>\nint main(void) { const wchar_t *s = L\"ab\"; return s[1] != 98; }"])]
+#guard everydayOut.all fun (_, srcs) => srcs.all fun src => outRun src 0
+
 end SemTests

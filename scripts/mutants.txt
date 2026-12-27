@@ -724,6 +724,14 @@ edit safecc/Front/Sem/VolBit.lean
 -  ([IntKind.ullong, .uint, .ushort, .uchar].filter fun uk => dm.sizeOf uk ≤ dm.sizeOf b.kind).findSome?
 +  ([IntKind.ullong, .uint, .ushort, .uchar].filter fun uk => dm.sizeOf uk < dm.sizeOf b.kind).findSome?
 
+mutant spec-void-anywhere
+kind spec
+what a function that is defined with () gets a prototype also where the program can see the difference (§6.7.6.3p14, §6.5.2.2p6)
+follow the elaborator and the semantics read the same rewritten unit: a program that is right is rejected, as if (0) f(1), or _Generic selects by another type
+edit safecc/Front/Rewrite.lean
+-    fs.filter (!xs.contains ·)
++    fs.filter fun f => xs.contains f || true
+
 mutant spec-value-missed
 kind spec
 what a function with an assignment to a bit-field declares no object for the value (Ast.valueDecls)

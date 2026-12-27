@@ -20,6 +20,7 @@ has none of the constructs is its own rewriting (`hoistUnit_same`,
 `storeUnit_same`, `packUnit_same`, `protoUnit_same`, and all of them together,
 `unitDecls_plain`), so the meaning of such a unit does not depend on them.
 
+* `voidUnit`: functions that are defined without parameters, `int f() {...}` (§6.7.6.3p14).
 * `threadUnit`: `_Thread_local` (§6.7.1, §6.2.4p4).
 * `hoistUnit`: declarations with linkage in a block (§6.2.2p4, p5).
 * `storeUnit`: storage-class specifiers that say nothing (§6.7.1), and types
@@ -168,6 +169,86 @@ end
 def ExtDecl.mapE (f : Expr → Expr) : ExtDecl → ExtDecl
   | .fn l ss d kr body => .fn l (Spec.mapL f ss) (d.mapE f) (kr.map (·.mapE f)) (BlockItem.mapL f body)
   | .decl l d => .decl l (d.mapE f)
+
+/-! ## Functions without parameters
+
+"An identifier list declares only the identifiers of the parameters of the function. An empty list in a function
+declarator that is part of a definition of that function specifies that the function has no parameters" (§6.7.6.3p14).
+"The special case of an unnamed parameter of type `void` as the only item in the list specifies that the function
+has no parameters" (§6.7.6.3p10). So `int f() {...}` and `int f(void) {...}` define the same function.
+
+What differs is the type: that of the first has no prototype. A program can see this in three places, and
+`voidUnit` writes `(void)` only where the unit has none of them:
+* *A call with arguments.* For `(void)` it violates a constraint (§6.5.2.2p2); for `()` it is undefined if it is
+  executed (§6.5.2.2p6), and the program that does not execute it is right. All calls of `f` in the unit have to be
+  `f()`: for these the number of the arguments is that of the parameters, so both give the call the same meaning
+  (§6.5.2.2p6, p7).
+* *Another declaration of `f`.* Whether it is compatible depends on the prototype (§6.7.6.3p15), and so does the
+  composite type (§6.2.7p3). All others in the unit have to be at file scope and `T f();` or `T f(void);`, which are
+  compatible with both; the first is written as the second, as it says nothing of the parameters
+  (§6.7.6.3p14), and the definition says that there are none.
+* *`f` as a value or an operand,* in `p = f`, `&f`, or a generic selection (§6.5.1.1p2), which has the type. `f` has to
+  occur nowhere but in these calls and declarations.
+The declarations of `f` in other translation units are compared with the type at file scope when the units are put
+together; one with parameters is an error for both, as the number of the parameters has to agree (§6.7.6.3p15). -/
+
+/-- The function whose declarator has an empty list, with `false`, or `(void)`, with `true`. -/
+def Declarator.noPars : Declarator → Option (String × Bool)
+  | .mk _ (.func (.ident f) [] false) => some (f, false)
+  | .mk _ (.func (.ident f) [.mk [.prim "void"] (.mk [] .none)] false) => some (f, true)
+  | _ => none
+
+/-- The declarator of a function without parameters with `(void)`. -/
+def Declarator.withVoid : Declarator → Declarator
+  | .mk ptrs (.func d [] false) => .mk ptrs (.func d [.mk [.prim "void"] (.mk [] .none)] false)
+  | d => d
+
+/-- The function without parameters that an external declaration defines (with `true`) or declares, and whether the
+list is `(void)` (`Declarator.noPars`). -/
+def ExtDecl.noPars : ExtDecl → Option (Bool × String × Bool)
+  | .fn _ _ d [] _ => d.noPars.map (true, ·)
+  | .decl _ (.decl _ [⟨d, none⟩]) => d.noPars.map (false, ·)
+  | _ => none
+
+/-- The external declaration without the declarator that `ExtDecl.noPars` reads. -/
+def ExtDecl.dropNoPars (e : ExtDecl) : ExtDecl :=
+  match e.noPars, e with
+  | some _, .fn l ss _ kr body => .fn l ss (.mk [] .none) kr body
+  | some _, .decl l (.decl ss _) => .decl l (.decl ss [])
+  | _, e => e
+
+/-- The functions that the unit defines without parameters, and declares with an empty list somewhere, and which
+occur in it nowhere but in the declarations that `ExtDecl.noPars` reads and in calls without arguments. -/
+def voidFns (tu : TransUnit) : List String :=
+  let ds := tu.filterMap ExtDecl.noPars
+  match (ds.filterMap fun (dfn, f, _) => if dfn && ds.any (fun (_, g, v) => g == f && !v) then some f else none) with
+  | [] => []
+  | fs =>
+    -- the unit without these declarators and these calls
+    let xs := tu.flatMap fun e => identsTree treeFuel (e.dropNoPars.mapE fun
+      | .call (.ident f) [] => if fs.contains f then .const (.int 0 .int) else .call (.ident f) []
+      | e => e).tree
+    fs.filter (!xs.contains ·)
+
+/-- The translation unit with `(void)` for the empty lists of its functions `voidFns`, if it has one declarator in
+each declaration (`extSingle`). -/
+def voidUnit (tu : TransUnit) : TransUnit :=
+  match voidFns tu with
+  | [] => tu
+  | fs =>
+    if tu.all extSingle then tu.map fun e =>
+      match e.noPars, e with
+      | some (_, f, false), .fn l ss d kr body => if fs.contains f then .fn l ss d.withVoid kr body else e
+      | some (_, f, false), .decl l (.decl ss [⟨d, i⟩]) => if fs.contains f then .decl l (.decl ss [⟨d.withVoid, i⟩]) else e
+      | _, e => e
+    else tu
+
+/-- A unit without such a function is its own `voidUnit`. -/
+theorem voidUnit_same {tu : TransUnit} (h : voidFns tu = []) : voidUnit tu = tu := by
+  rw [voidUnit, h]
+
+theorem voidUnit_multi {tu : TransUnit} (h : tu.all extSingle = false) : voidUnit tu = tu := by
+  unfold voidUnit; split <;> simp [h]
 
 /-! ## Objects of thread storage duration
 
