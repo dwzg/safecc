@@ -869,6 +869,10 @@ def tail (e : String) : String :=
 #guard both (tail "g(&a[i])")
 #guard both (tail "a[4] + i")
 
+-- an object of the program is one, whatever its name; the names of the implementation's own cannot be declared (7.1.3p2)
+#guard out "int main(void) { int __x = 1; return __x++ + __x; }" "unsequenced"
+#guard (core "int main(void) { int __safecc_value = 1; return __safecc_value++ + __safecc_value; }") matches .error _
+
 /-! ## The address of a bit-field that is stored in several steps
 
 `p->f = 1` keeps the address of the bytes in an object of the elaborator,
@@ -885,7 +889,7 @@ its assignment `(.place = l, e)`: to the assignment of `.place` and to `e`. -/
 def placed (h : Expr → Expr → Expr) : Except String Unit := do
   let p ← core "struct s { unsigned a : 9; int b; }; static unsigned f(void) { return 3; } static struct s x[2]; int main(void) { int i = 1; x[i].a = f(); return (int)x[1].a; }"
   let rec go : Expr → Expr
-    | .comma (.assign t (.var ".place") l) e => h (.assign t (.var ".place") l) e
+    | .comma (.assign t (.var x) l) e => if x == Safe.adrName then h (.assign t (.var x) l) e else .comma (.assign t (.var x) l) (go e)
     | .comma a b => .comma a (go b)
     | e => e
   let rec st : Stmt → Stmt
@@ -905,9 +909,9 @@ def placedOut (frag : String) (h : Expr → Expr → Expr) : Bool :=
 def callF : Expr := .call (.function (.int .uint) [] false) (.funcAddr "f") []
 
 #guard placed .comma matches .ok ()
--- not while a function is called, which may assign it too
+-- also while a function is called, which has an object of its own (it was one for the program before)
 #guard placed (fun p e => .comma callF (.comma p e)) matches .ok ()
-#guard placedOut "is unassigned where f is called" fun p e => .comma p (.comma callF e)
+#guard placed (fun p e => .comma p (.comma callF e)) matches .ok ()
 -- not twice, and not read after the expression or without it
 #guard placedOut "assigned inside an expression" fun p e => .comma p (.comma p e)
 #guard placed (fun p e => .comma (.comma p e) (.comma p e)) matches .ok ()

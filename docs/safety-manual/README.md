@@ -69,9 +69,31 @@ So give the fields of a 32-bit register a type of 32 bits, and end each register
 is tested with the machine code of all these types (`scripts/volatile-accesses.py`), but for the
 last row.
 
-Do not run code of safecc in the handler of an interrupt or a signal (C17 5.2.3): assignments to
-bit-fields, among others, keep values in static objects of the compiler, so a handler that assigns
-to a bit-field can make the assignment that it interrupts store a wrong value.
+**Handlers of interrupts and signals.** safecc does not provide one: it has neither `signal` nor a way to
+write the entry of a handler. Whoever adds an entry in assembly that calls code of safecc has to see to this;
+no theorem and no run-time check speaks of a program that is interrupted.
+- *Registers.* The entry saves all registers of the interrupted code and restores them at the end, `fcsr` too if the
+  handler or what it calls changes it.
+- *`sp`* stays as it is, and the handler goes on below it: the generated code keeps nothing there.
+- *`tp`* stays as it is, and the handler goes on above it: there the generated code has the second stack, of
+  saved values, which grows upwards, and 16 MiB further up, moving with it, the return addresses. So the entry itself
+  keeps the registers below `sp`, not above `tp`. The stacks need room for the handler on top of
+  what the program needs. The bound that `--bounded` gives does not contain it.
+- *`gp`* has to point to buffers of the handler's own, as large as those of the program: the distance from `gp` to
+  `tp` where `main` is called. The code keeps structure values there while it copies them, at the same
+  places in every function, so a handler with the program's `gp` could change a value that the interrupted
+  code is copying. One set of buffers for each level at which handlers interrupt each other.
+- *Sharing.* The handler and the program may share volatile objects whose type has one access in the
+  table above. A 64-bit object on RV32, a `long double` or a structure can be seen half written, and
+  the store of a bit-field writes its whole unit, so it undoes what a handler stored to another bit-field of the unit
+  in between. All other objects that the interrupted code was changing have unspecified values in the handler, and
+  those that the handler changes become indeterminate in the program (C17 5.1.2.3p5).
+- *The safe profile* checks a program as if no handler ran: that an object is assigned, that an index is in
+  range and that two accesses are sequenced is checked for the program alone and for the handler's
+  functions alone, not for objects that they share.
+
+The compiler's own objects need no care: they are automatic, so a handler that assigns to a bit-field has its own
+(C17 5.2.3; docs/planning/16-implementation-objects.md).
 
 ## 5. Unsupported features and limitations
 *To be written.* It will list:

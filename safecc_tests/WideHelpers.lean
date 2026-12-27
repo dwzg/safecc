@@ -21,7 +21,7 @@ deriving instance BEq for Fun
 
 /-- The functions of a C text, elaborated for the target `t`. -/
 def ofText (t : Target) (src : String) (guard : Bool := false) : List FunDef :=
-  match Id.run (elabFile t (fun _ => (none : Option String)) "<64-bit integers>" src guard) with
+  match Id.run (elabFile t (fun _ => (none : Option String)) "<64-bit integers>" src guard (own := true)) with
   | .ok p => p.funs.filter (·.name != "main")
   | .error _ => []
 

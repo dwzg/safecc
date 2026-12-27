@@ -37,8 +37,8 @@ theorem relChecks_ok {loose : Bool} {dm : DataModel} {p q : Program} (h : relChe
     refine ⟨T, hT, h5.1, fun x hx => ?_⟩
     have := h5.2 x hx
     simp only [relF, Bool.and_eq_true, decide_eq_true_eq] at this
-    obtain ⟨⟨⟨h6, h7, h8, h9⟩, h11⟩, h10⟩ := this
-    exact ⟨h6, h7, h8, h9, h11, relS_sound _ _ _ h10⟩
+    obtain ⟨⟨h6, h7, h8, h9⟩, h10⟩ := this
+    exact ⟨h6, h7, h8, h9, relS_sound _ _ _ h10⟩
   · cases h5
 
 theorem names_rel {loose : Bool} {dm : DataModel} {T : TypeEnv} {main : Ident} {G : Scope} :
@@ -84,11 +84,12 @@ theorem ObjAt.keeps {ctx : Ctx Stmt} {m m' : Mem} {p : Pointer} {t : CType} (h :
 /-- Start-up allocates the objects of static storage duration, the last one
 first in the list of their pointers, each of the size of its type
 (§5.1.2p1, §6.2.4p3). -/
-theorem startup_objs {dm : DataModel} {xlen : Nat} {cs : List CompositeDef} {gs : List GlobalVar}
+theorem startup_objs' {dm : DataModel} {xlen : Nat} {cs : List CompositeDef} {gs : List GlobalVar}
     {fs : List Ident} {pf : Platform} {r : Startup}
     (hz : ∀ t s a, sizeAlign dm r.tenv t = some (s, a) → 0 < s) (h : startup dm xlen cs gs fs pf = .ok r) :
-    ∀ x t p, List.lookup x (gs.map fun g => (g.name, g.ty)).reverse = some t → r.globals.lookup x = some p →
-      ∀ z al, sizeAlign dm r.tenv t = some (z, al) → ∃ id, p.prov = .alloc id ∧ r.mem.places[id]? = some (p.addr, z) := by
+    (∀ x t p, List.lookup x (gs.map fun g => (g.name, g.ty)).reverse = some t → r.globals.lookup x = some p →
+      ∀ z al, sizeAlign dm r.tenv t = some (z, al) → ∃ id, p.prov = .alloc id ∧ r.mem.places[id]? = some (p.addr, z)) ∧
+    ∀ x p, r.globals.lookup x = some p → ∃ id, p.prov = .alloc id ∧ id < r.mem.places.length := by
   unfold startup at h
   simp only [bind, Except.bind] at h
   split at h
@@ -147,6 +148,26 @@ theorem startup_objs {dm : DataModel} {xlen : Nat} {cs : List CompositeDef} {gs 
           rw [← e, List.getElem?_append_left (List.getElem?_eq_some_iff.1 h5).1]; exact h5
       · cases hf
     · cases hf
+  have g0 : ∀ x p, v1.2.1.lookup x = some p → ∃ id, p.prov = .alloc id ∧ id < v1.1.places.length := by
+    refine safecc.Compiler.RegStart.forIn_inv gs (fun s : Mem × List (Ident × Pointer) × List (Ident × AllocId) =>
+      ∀ x p, s.2.1.lookup x = some p → ∃ id, p.prov = .alloc id ∧ id < s.1.places.length) (fun g s r hs hf => ?_) _ _
+      (fun x p h => by cases h) hv1
+    split at hf
+    · split at hf
+      · rename_i m' id hal
+        cases hf
+        obtain ⟨hid, a, hm', -⟩ := safecc.Safe.alloc_last hal
+        have hl : m'.places.length = s.1.places.length + 1 := by simp [Mem.places, hm']
+        intro x p h
+        have h : List.lookup x ((g.name, _) :: s.2.1) = some p := h
+        simp only [List.lookup] at h
+        split at h
+        · cases h
+          exact ⟨id, rfl, show id < m'.places.length by rw [hl, hid]; simp [Mem.places]⟩
+        · obtain ⟨id', h3, h4⟩ := hs x p h
+          exact ⟨id', h3, show id' < m'.places.length by rw [hl]; exact Nat.lt_succ_of_lt h4⟩
+      · cases hf
+    · cases hf
   -- what follows keeps the allocations
   have g2 : Keeps v1.1 v2.1 := by
     refine safecc.Compiler.RegStart.forIn_inv fs (fun s => Keeps v1.1 s.1) ?_ _ _
@@ -187,12 +208,23 @@ theorem startup_objs {dm : DataModel} {xlen : Nat} {cs : List CompositeDef} {gs 
           rw [← safecc.Compiler.SelStart.places_readOnly s ‹_›]; exact List.prefix_refl _)
       · cases hf; exact hs
     · cases hf; exact hs
-  intro x t p h1 h2 z al h3
-  rw [List.append_nil, List.map_reverse] at g1
-  obtain ⟨id, h4, h5⟩ := g1 x t p h1 h2 z al h3
-  obtain ⟨r, e⟩ := g4
-  refine ⟨id, h4, ?_⟩
-  rw [← e, List.getElem?_append_left (List.getElem?_eq_some_iff.1 h5).1]; exact h5
+  refine ⟨?_, fun x p hx => ?_⟩
+  · intro x t p h1 h2 z al h3
+    rw [List.append_nil, List.map_reverse] at g1
+    obtain ⟨id, h4, h5⟩ := g1 x t p h1 h2 z al h3
+    obtain ⟨r, e⟩ := g4
+    refine ⟨id, h4, ?_⟩
+    rw [← e, List.getElem?_append_left (List.getElem?_eq_some_iff.1 h5).1]; exact h5
+  · -- each has an allocation
+    obtain ⟨id, h1, h2⟩ := g0 x p hx
+    exact ⟨id, h1, Nat.lt_of_lt_of_le h2 g4.length_le⟩
+
+theorem startup_objs {dm : DataModel} {xlen : Nat} {cs : List CompositeDef} {gs : List GlobalVar}
+    {fs : List Ident} {pf : Platform} {r : Startup}
+    (hz : ∀ t s a, sizeAlign dm r.tenv t = some (s, a) → 0 < s) (h : startup dm xlen cs gs fs pf = .ok r) :
+    ∀ x t p, List.lookup x (gs.map fun g => (g.name, g.ty)).reverse = some t → r.globals.lookup x = some p →
+      ∀ z al, sizeAlign dm r.tenv t = some (z, al) → ∃ id, p.prov = .alloc id ∧ r.mem.places[id]? = some (p.addr, z) :=
+  (startup_objs' hz h).1
 
 theorem startup_layouts {dm : DataModel} {xlen : Nat} {cs : List CompositeDef} {gs : List GlobalVar}
     {fs : List Ident} {pf : Platform} {r : Startup} (h : startup dm xlen cs gs fs pf = .ok r) :
@@ -337,9 +369,10 @@ theorem startProgram_checks {t : safecc.Target} (ht : t ∈ safecc.Target.all) {
           rw [← Option.some.inj h2] at h1
           exact sizeAlign_posE (safecc.Front.Sem.psane_target ht).1 hTp t' h1
         have h1 := startup_objs hz hsu
-        exact ⟨fun x t' p h2 h3 => h1 x t' p h2 (by simpa using h3),
-          fun x t' p h2 h3 => h1 x t' p h2 (by simpa using h3), startup_paged hsu, ⟨rfl, rfl⟩,
-          fun p' q' h2 h3 => startup_sep hsu _ _ _ _ (by decide) h2 h3⟩
+        refine ⟨fun x t' p h2 h3 => h1 x t' p h2 (by simpa using h3),
+          fun x t' p h2 h3 => h1 x t' p h2 (by simpa using h3), startup_paged hsu, ?_, ?_⟩ <;>
+        exact ⟨fun x p' h2 => (startup_objs' hz hsu).2 x p' (by simpa using h2),
+          fun p' q' h2 h3 => startup_sep hsu placeVar valueVar _ _ (by decide) (by simpa using h2) (by simpa using h3)⟩
 
 /-- **`main` in the program with checks** (§5.1.2.2.3): when `main` returns
 `v` with the memory `m'` in the program `q`, and `p` is `q` with checks put

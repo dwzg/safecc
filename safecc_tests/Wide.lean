@@ -296,6 +296,6 @@ def profile (src : String) : Bool :=
 /-! ## Refused -/
 
 #guard rejects "int __safecc_ll_add(int x) { return x; } int main(void) { return __safecc_ll_add(1); }"
-  "is reserved"
+  "are reserved"
 
 end WideTests

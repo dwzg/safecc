@@ -1200,9 +1200,7 @@ divergence or undefined behaviour; the memory `m` the hypothesis `hr`
 starts from is the core start-up's, which `elabUnit_run_mem` shows is the
 memory the program starts with, `InitMem`, defined from the source.) A translation
 unit of function definitions and declarations of functions of the
-fragment, without objects of its own (`lunit`, §6.9.1, §6.7.6.3: its
-only object is the implementation's, `scratchObj`, which the start-up
-puts at `ctx.globals`), with `int
+fragment, without objects of its own (`lunit`, §6.9.1, §6.7.6.3), with `int
 main(void)` or `int main(int argc, char **argv)` (§5.1.2.2.1p1), means
 what the core program the elaborator gives for it computes (§5.1.1.2,
 §5.1.2.2): when the core program starts (the start-up may fail on a lack
@@ -1218,7 +1216,7 @@ theorem elabUnit_run {t : Target} {pf : Platform} {frame : String → Nat}
     {ctx : Ctx Stmt} {m : Mem} {mainPtr : Pointer} (hs : PSane t.dataModel)
     (hu : lunit t.dataModel frame (fun x => (ctx.globals.lookup x).getD default)
       { ids := fun _ => none } (Ast.splitUnit tu) =
-        some (fs, [scratchObj ((ctx.globals.lookup scratchId).getD default)]))
+        some (fs, []))
     (hmain : ∀ f, fs.lookup "main" = some f →
       f.params = [] ∨ f.params.map (·.2) = [.int .int, argvParamTy])
     (he : Elab.elabUnit t.dataModel tu = .ok (prog, used))
@@ -1230,15 +1228,15 @@ theorem elabUnit_run {t : Target} {pf : Platform} {frame : String → Nat}
       runMain t prog pf n = .ok (.int .int v.toInt, m') ∧
         runProgram t prog n pf = .ok v.toInt := by
   change lunit t.dataModel frame (fun x => (ctx.globals.lookup x).getD default) _ _ =
-    some (fs, [scratchObj ((fun x => (ctx.globals.lookup x).getD default) scratchId)]) at hu
+    some (fs, []) at hu
   change LProg.Returns _ _ ((fun x => (ctx.globals.lookup x).getD default) ".argv") m v m' at hr
   generalize hptrs : (fun x => (ctx.globals.lookup x).getD default) = ptrs at hu hr
-  generalize hos : [scratchObj (ptrs scratchId)] = os at hu
+  generalize hos : ([] : List LObj) = os at hu
   have hptrs' : ∀ x p, ctx.globals.lookup x = some p → ptrs x = p := fun x p h => by
     rw [← hptrs]; simp [h]
-  have hnone : ∀ o ∈ os, o.init = none := by rw [← hos]; simp [scratchObj]
-  have hconst : ∀ o ∈ os, o.const = false := by rw [← hos]; simp [scratchObj]
-  have hprot : ∀ m, lprotect ptrs os m = m := fun m => by rw [← hos]; simp [lprotect, scratchObj]
+  have hnone : ∀ o ∈ os, o.init = none := by rw [← hos]; simp
+  have hconst : ∀ o ∈ os, o.const = false := by rw [← hos]; simp
+  have hprot : ∀ m, lprotect ptrs os m = m := fun m => by rw [← hos]; simp [lprotect]
   obtain ⟨E, hco, hpos, -, hft, hot, f, hfm, hret, funs, hfnames, hel, hcase⟩ :=
     elabUnit_progG hs frame ptrs hu hmain he
   have hob := lunit_objs hu
@@ -1310,33 +1308,33 @@ theorem elabUnit_run {t : Target} {pf : Platform} {frame : String → Nat}
 /-- The memory `elabUnit_run` starts `main` from, the core start-up's,
 is the memory the program starts with (`InitMem`, §5.1.2p1, §6.2.4p3,
 §6.7.9p10), defined from the translation unit and the platform: its
-only object is the implementation's (`scratchObj`), and the object for
-the arguments of `main` if it has parameters (§5.1.2.2.1p2), neither
-with an initializer nor `const`, so their initializations and
-protections change nothing. -/
+only object is that for
+the arguments of `main` if it has parameters (§5.1.2.2.1p2), which has no
+initializer and is not `const`, so its initialization and
+protection change nothing. -/
 theorem elabUnit_run_mem {t : Target} {pf : Platform} {frame : String → Nat}
     {tu : Ast.TransUnit} {fs : List (String × LFun)} {prog : Program} {used : List String}
     {ctx : Ctx Stmt} {m : Mem} {mainPtr : Pointer} (hs : PSane t.dataModel)
     (hdmt : t.dataModel = .lp64 ∨ t.dataModel = .ilp32)
     (hu : lunit t.dataModel frame (fun x => (ctx.globals.lookup x).getD default)
       { ids := fun _ => none } (Ast.splitUnit tu) =
-        some (fs, [scratchObj ((ctx.globals.lookup scratchId).getD default)]))
+        some (fs, []))
     (hmain : ∀ f, fs.lookup "main" = some f →
       f.params = [] ∨ f.params.map (·.2) = [.int .int, argvParamTy])
     (he : Elab.elabUnit t.dataModel tu = .ok (prog, used))
     (hst : startProgram t prog pf = .ok (ctx, m, mainPtr)) (hfr : pf.frame = frame) :
     (∃ m0, InitMem t.dataModel t.xlen pf
-      ([scratchObj ((ctx.globals.lookup scratchId).getD default)] ++ argvObjs (fs.lookup "main"))
+      (argvObjs (fs.lookup "main"))
       (startFuns fs) m0) ∧
     ∀ m0, InitMem t.dataModel t.xlen pf
-      ([scratchObj ((ctx.globals.lookup scratchId).getD default)] ++ argvObjs (fs.lookup "main"))
+      (argvObjs (fs.lookup "main"))
       (startFuns fs) m0 → m = m0 := by
   obtain ⟨m0, hi, -, hm, -⟩ := elabUnit_runStaticM hs hdmt hu hmain he hst hfr
   refine ⟨⟨m0, hi⟩, fun m0' hi' => ?_⟩
   obtain rfl : m0' = m0 := Option.some.inj (hi'.symm.trans hi)
-  have := hm m0' (linitObjs_none _ _ _ (by simp [scratchObj]))
+  have := hm m0' (linitObjs_none _ _ _ (by simp))
   rw [this]
-  simp [lprotect, scratchObj]
+  simp [lprotect]
 
 /-- `elabUnit_runStatic` with the hypothesis on the unit itself, as
 before declarations were given one declarator each: `lunit` takes the
@@ -1371,7 +1369,7 @@ theorem elabUnit_run' {t : Target} {pf : Platform} {frame : String → Nat}
     {ctx : Ctx Stmt} {m : Mem} {mainPtr : Pointer} (hs : PSane t.dataModel)
     (hu : lunit t.dataModel frame (fun x => (ctx.globals.lookup x).getD default)
       { ids := fun _ => none } tu =
-        some (fs, [scratchObj ((ctx.globals.lookup scratchId).getD default)]))
+        some (fs, []))
     (hmain : ∀ f, fs.lookup "main" = some f →
       f.params = [] ∨ f.params.map (·.2) = [.int .int, argvParamTy])
     (he : Elab.elabUnit t.dataModel tu = .ok (prog, used))

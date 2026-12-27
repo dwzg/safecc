@@ -1513,9 +1513,9 @@ were three ways to close that:
   and its proof change. This is the way taken. It removes the difference
   instead of proving it harmless.
 
-**The check.** A static object of type `void *` without an initialiser is an
-*address object* (`Var.adr`): the elaborator's. (The program may declare one
-too, but no rule lets it use it.) An expression may name it in two places only:
+**The check.** The object `__safecc_place` of a function is its
+*address object* (`Var.adr`, `Safe.adrName`): the elaborator's, as no program may declare a name of this kind
+(`Ast.reservedDecl`). It was a static object, known by its type, until 2026-12-27. An expression may name it in two places only:
 
 - `(P = &l, e)`, or with an array converted to a pointer (§6.3.2.1p3), with `l`
   an lvalue that the check takes (`chkLv`) or an integer object
@@ -1533,7 +1533,8 @@ object still, which the profile does not take.
 
 The entry for `P` is no other object: no name finds it (`Scope.find`), so no
 rule reads or assigns it otherwise. Another assignment of `P` in `e` is
-rejected, and so is a call of a function that may assign `P` too.
+rejected, and so was a call of a function that may assign `P` too. Since `P` is an object of the
+function (16-implementation-objects.md) no function that is called can assign it, and `e` may have calls.
 
 **Quiet functions.** Some calls in `e` cannot be avoided: the operators on
 floating types are calls (stage 31), and on RV32 those on 64-bit integers
@@ -1571,8 +1572,8 @@ conversion of an array and an addition of a constant that is not negative keep
 evaluated without an access through `P` before anything else but the
 elaborator's `.scratch` is assigned (`usesPl`, `usesPl_ne`), which is so for every
 assignment the elaborator writes. For that the simulation knows that `P` and
-`.scratch` are two objects (`startup_sep`) and that no function has an object
-of these names (`ownFree`). So a driver that sets the bits of a structure through
+`.scratch` are two objects, which it has from the environment of the function (`Own`): the
+two are declared by it, each once. So a driver that sets the bits of a structure through
 a pointer has the second theorem: its executable ends with the value of the
 source.
 

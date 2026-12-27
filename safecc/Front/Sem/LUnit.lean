@@ -1395,47 +1395,31 @@ theorem lunitA_distinct :
         cases h2
     · exact hd y hy o ho
 
-/-! ## Translation units, from the implementation's own object on -/
+/-! ## Translation units -/
 
 theorem lunit_some {σ : PEnv} {tu : Ast.TransUnit} {r : List (String × LFun) × List LObj}
-    (h : lunit dm frame ptrs σ tu = some r) :
-    ldeclOk dm (scratchObj (ptrs scratchId)).σ scratchId (.int .ullong) = true ∧
-      lunitA dm frame ptrs (withScratch σ (ptrs scratchId)) [(scratchObj (ptrs scratchId), true)]
-        (Ast.unitDecls tu) = some r := by
+    (h : lunit dm frame ptrs σ tu = some r) : lunitA dm frame ptrs σ [] (Ast.unitDecls tu) = some r := by
   unfold lunit at h
-  split at h
-  · refine ⟨by assumption, ?_⟩
-    obtain ⟨r', h1, h2⟩ := Option.bind_eq_some_iff.1 h
-    split at h2
-    · cases h2; exact h1
-    · cases h2
-  · cases h
+  obtain ⟨r', h1, h2⟩ := Option.bind_eq_some_iff.1 h
+  split at h2
+  · cases h2; exact h1
+  · cases h2
 
-/-- The implementation's own object has what the objects declared so far
-have (`AccOk`). -/
-theorem accOk_scratch {σ : PEnv}
-    (h : ldeclOk dm (scratchObj (ptrs scratchId)).σ scratchId (.int .ullong) = true) :
-    AccOk dm ptrs (withScratch σ (ptrs scratchId)) [(scratchObj (ptrs scratchId), true)] := by
-  intro p hp
-  rw [List.mem_singleton] at hp
-  subst hp
-  refine .inl ⟨bind_ids_self, ⟨_, _, bind_ids_self⟩, h, ?_,
-    by simp [scratchObj, scratchId, implName]; decide⟩
-  intro i hi
-  simp [scratchObj] at hi
+/-- No object has been declared before the unit (`AccOk`). -/
+theorem accOk_nil {σ : PEnv} : AccOk dm ptrs σ [] := fun p hp => by cases hp
 
 theorem lunit_names (tu : Ast.TransUnit) (σ : PEnv) (fs : List (String × LFun)) (os : List LObj)
     (h : lunit dm frame ptrs σ tu = some (fs, os)) : (fs.map (·.1)).Nodup :=
-  lunitA_names (Ast.unitDecls tu) _ _ fs os (lunit_some h).2
+  lunitA_names (Ast.unitDecls tu) _ _ fs os (lunit_some h)
 
 theorem lunit_mem {σ : PEnv} {tu : Ast.TransUnit} {fs : List (String × LFun)} {os : List LObj}
     (h : lunit dm frame ptrs σ tu = some (fs, os)) :
     ∀ x f, fs.lookup x = some f → f.frame = frame x ∧ lfunOk dm f.σ f.ret f.params f.consts f.body = true :=
-  lunitA_mem (lunit_some h).2
+  lunitA_mem (lunit_some h)
 
 theorem lunit_noImpl {σ : PEnv} {tu : Ast.TransUnit} {fs : List (String × LFun)} {os : List LObj}
     (h : lunit dm frame ptrs σ tu = some (fs, os)) : ∀ y ∈ fs.map (·.1), implName y = false :=
-  lunitA_noImpl (lunit_some h).2
+  lunitA_noImpl (lunit_some h)
 
 /-- The objects `lunit` reads from a translation unit: the declaration of
 each is of the fragment, with its type after the unit (§6.9.2p2),
@@ -1444,21 +1428,21 @@ theorem lunit_objs {σ : PEnv} {tu : Ast.TransUnit} {fs : List (String × LFun)}
     (h : lunit dm frame ptrs σ tu = some (fs, os)) :
     ∀ o ∈ os, ldeclOk dm o.σ o.name o.ty = true ∧
       ∀ i, o.init = some i → linitSOk dm o.σ o.ty i = true ∧ lstaticOk o.σ.tags o.ty i = true :=
-  fun o ho => (lunitA_objs (lunit_some h).2 (accOk_scratch (lunit_some h).1) o ho).1
+  fun o ho => (lunitA_objs (lunit_some h) accOk_nil o ho).1
 
 /-- No object of a translation unit of the fragment has a name of the
 implementation (`implName`), such as `.argv`. -/
 theorem lunit_objImpl {σ : PEnv} {tu : Ast.TransUnit} {fs : List (String × LFun)}
     {os : List LObj} (h : lunit dm frame ptrs σ tu = some (fs, os)) :
     ∀ o ∈ os, implName o.name = false :=
-  fun o ho => (lunitA_objs (lunit_some h).2 (accOk_scratch (lunit_some h).1) o ho).2
+  fun o ho => (lunitA_objs (lunit_some h) accOk_nil o ho).2
 
 /-- The objects of a translation unit have distinct identifiers, and no
 function has the identifier of an object (§6.9p3, §6.9p5, §6.7p3). -/
 theorem lunit_distinct {σ : PEnv} {tu : Ast.TransUnit} {fs : List (String × LFun)}
     {os : List LObj} (h : lunit dm frame ptrs σ tu = some (fs, os)) :
     (os.map (·.name)).Nodup ∧ ∀ y ∈ fs.map (·.1), ∀ o ∈ os, y ≠ o.name :=
-  lunitA_distinct (lunit_some h).2 (accOk_scratch (lunit_some h).1) (by simp)
+  lunitA_distinct (lunit_some h) accOk_nil (by simp)
 
 /-! ## The functions in scope of the initializers -/
 
@@ -1643,13 +1627,6 @@ theorem lunitA_fnsIn {F : List String} :
 theorem lunit_fnsIn {tu : Ast.TransUnit} {fs : List (String × LFun)} {os : List LObj}
     (h : lunit dm frame ptrs { ids := fun _ => none } tu = some (fs, os)) :
     ∀ o ∈ os, FnsIn (fs.map (·.1)) o.σ := by
-  have h0 : FnsIn (fs.map (·.1)) (withScratch { ids := fun _ => none } (ptrs scratchId)) :=
-    FnsIn.bind (σ := { ids := fun _ => none }) (fun _ _ _ _ h => by cases h)
-      (fun _ _ _ e => by cases e)
-  refine lunitA_fnsIn (lunit_some h).2 (fun _ h => h) h0 fun p hp => ?_
-  simp only [List.mem_singleton] at hp
-  subst hp
-  exact FnsIn.bind (σ := { ids := fun _ => none }) (fun _ _ _ _ h => by cases h)
-      (fun _ _ _ e => by cases e)
+  exact lunitA_fnsIn (lunit_some h) (fun _ h => h) (fun _ _ _ _ h => by cases h) fun p hp => by cases hp
 
 end safecc.Front.Sem

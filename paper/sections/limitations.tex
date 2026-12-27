@@ -38,10 +38,14 @@ and the limits found while writing this paper.
   reports a read of an indeterminate value for a program that is defined, and no theorem
   covers the program. In a program with volatile bit-fields this can
   come from the padding of their units too.
-\item Assignments to bit-fields and some others keep values in static objects of the
-  implementation. The handler of an interrupt or a signal that made such an assignment
-  could make the one that it interrupts store a wrong value, against §5.2.3 of C17. No
-  program that safecc builds has a handler.
+\item No theorem speaks of a program that the handler of an interrupt or a signal interrupts (§5.1.2.3p5, §5.2.3), and
+  no program that safecc builds has a handler. The objects in which the implementation keeps values
+  during an assignment are automatic, so a handler has its own; but structure values are copied through buffers at
+  fixed places, and the entry of a handler would have to set up others. The safety manual says what it has to do.
+\item Where the semantics keeps a value in an object of the implementation, it checks that the object still holds it,
+  and fails with an error of its own if not (\lean{Err.clobbered}). The theorem on the elaborator says nothing about a
+  program for which that happens. That it never happens, as no pointer of the program designates such an
+  object, is tested with all programs of the suites and not proved.
 \end{itemize}
 
 \paragraph{Unproved parts of the compiler.}

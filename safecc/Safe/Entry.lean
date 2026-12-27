@@ -203,6 +203,110 @@ theorem Vars.moveAll {n : Nat} {m : Mem} {Γ : Scope} {tl : Env} (ms ns cs cl : 
       · rcases v.move_cases ms ns cs cl kind with e | ⟨_, _, _, -, -, -, -, e, -⟩ | ⟨-, e, -⟩ | ⟨_, _, -, -, -, -, -, -, -, e⟩ <;> rw [e] <;> exact g3
       · exact h6.retype (fun i hm => Typing.tag_ne fun e => hid (e ▸ hm)) hlow (fun _ => rfl) rfl rfl rfl
 
+omit [PtrInv] in
+/-- The ways an entry of a block is taken (`Var.hold`): as it was, or as the elaborator's object for an address. -/
+theorem Var.hold_cases (v : Var) :
+    v.hold = v ∨ v.agg = some (.pointer {} .void) ∧ v.init = false ∧ v.mv = none ∧ v.tgt = none ∧
+      v.hold = { v with agg := none, adr := some .free } := by
+  unfold Var.hold
+  split
+  · rename_i h; exact .inr ⟨h.2.1, h.2.2.1, h.2.2.2.1, h.2.2.2.2, rfl⟩
+  · exact .inl rfl
+
+omit [PtrInv] in
+theorem Var.hold_name (v : Var) : v.hold.name = v.name := by
+  rcases v.hold_cases with e | ⟨-, -, -, -, e⟩ <;> rw [e]
+
+/-- The new objects of a block, the elaborator's object for an address among them with a type in the ghost typing that
+no object of the profile has (`adrTy`). -/
+theorem Vars.holdAll {n : Nat} {m : Mem} {Γ : Scope} {tl : Env} :
+    ∀ {vs : Scope} {env : Env}, vs.length = env.length → Vars ctx.dm ctx.tenv Θ n m (vs ++ Γ) (env ++ tl) →
+      (∀ v ∈ vs, v.adr = none) → (∀ i ∈ ids env, n ≤ i) →
+      ∃ Θ' : Typing, (∀ i, i ∉ ids env → Θ' i = Θ i) ∧ Θ'.cnt = Θ.cnt ∧ Θ'.op = Θ.op ∧ Θ'.fn = Θ.fn ∧ Θ'.adr = Θ.adr ∧
+        Vars ctx.dm ctx.tenv Θ' n m (vs.map Var.hold ++ Γ) (env ++ tl)
+  | [], [], _, h, _, _ => ⟨Θ, fun _ _ => rfl, rfl, rfl, rfl, rfl, h⟩
+  | [], _ :: _, hl, _, _, _ => by simp at hl
+  | _ :: _, [], hl, _, _, _ => by simp at hl
+  | v :: vs, (x, p) :: env, hl, h, hp, hi => by
+    obtain ⟨hx, ⟨id, hh, hid, hat⟩, ht⟩ := h
+    have hpv := hh.prov
+    have hmem : ∀ i ∈ ids env, i ∈ ids ((x, p) :: env) := fun i hm => by
+      simp only [ids, hpv]; exact List.mem_cons_of_mem _ hm
+    have hmem0 : id ∈ ids ((x, p) :: env) := by simp only [ids, hpv]; exact List.mem_cons_self
+    obtain ⟨Θ1, h1, h2, h3, h4, h5, h6⟩ := Vars.holdAll (by simpa using hl) ht
+      (fun w hw => hp w (List.mem_cons_of_mem _ hw)) (fun i hm => hi i (hmem i hm))
+    have hid' : id ∉ ids env := fun hm => hid (by
+      show id ∈ ids (env ++ tl)
+      rw [ids_append]; exact List.mem_append_left _ hm)
+    have hlow1 : ∀ i, i < n → Θ1 i = Θ i := fun i hlt => h1 i fun hm => absurd hlt (Nat.not_lt_of_le (hi i (hmem i hm)))
+    have ha := hp v List.mem_cons_self
+    rcases v.hold_cases with e | ⟨hl', hin, hm, htg, e⟩
+    · refine ⟨Θ1, fun i hni => h1 i fun hm => hni (hmem i hm), h2, h3, h4, h5, (v.hold_name).trans hx, ⟨id, ?_, hid, ?_⟩, h6⟩
+      · rw [e]; exact .of_slot ((hh.slot ha).retype (h1 id hid') hlow1 (fun c => by rw [h2]) h3 h4) ha
+      · rw [e]; exact hat
+    · obtain ⟨⟨-, hcell, -⟩, -⟩ := (Slot.ptr_iffg hl').1 (hh.slot ha)
+      refine ⟨Θ1.tag id (adrTy ctx.dm), fun i hni => ?_, h2, h3, h4, h5, (v.hold_name).trans hx, ⟨id, ?_, hid, ?_⟩, ?_⟩
+      · simp only [ids, hpv, List.mem_cons, not_or] at hni
+        rw [Typing.tag_ne hni.1, h1 i hni.2]
+      · rw [e]; exact .of_adr rfl ⟨hcell, Typing.tag_eq _ _ _⟩ rfl
+      · rw [e]; exact AtOK.none (.inr htg)
+      · exact h6.retype (fun i hm => Typing.tag_ne fun e => hid (e ▸ hm))
+          (fun i hlt => Typing.tag_ne (Nat.ne_of_lt (Nat.lt_of_lt_of_le hlt (hi id hmem0)))) (fun _ => rfl) rfl rfl rfl
+
+/-- The elaborator's object for an address in a scope that begins with the objects of the function. -/
+theorem Vars.find_adr_in {n : Nat} {m : Mem} {tl : Env} {x : Ident} {r : Adr} : ∀ {Γ : Scope} {env : Env},
+    Vars ctx.dm ctx.tenv Θ n m Γ (env ++ tl) → Scope.findAdr (Γ.take env.length) x = some r →
+    ∃ id p, (env ++ tl).lookup x = some p ∧ AdrSlot ctx.dm Θ m r id p ∧ id ∈ ids env
+  | _, [], _, hf => by simp [Scope.findAdr] at hf
+  | [], _ :: _, h, _ => h.elim
+  | w :: Γ, (y, p) :: env, h, hf => by
+    obtain ⟨hy, ⟨id, hh, -, -⟩, ht⟩ := h
+    have hpv := hh.prov
+    simp only [List.length_cons, List.take_succ_cons] at hf
+    cases hwx : (w.name == x) with
+    | true =>
+      simp only [Scope.findAdr, hwx, ↓reduceIte] at hf
+      have hxy : (x == y) = true := by rw [← hy]; exact beq_iff_eq.2 (beq_iff_eq.1 hwx).symm
+      exact ⟨id, p, by simp only [List.cons_append, List.lookup, hxy], hh.adr hf, by simp only [ids, hpv]; exact List.mem_cons_self⟩
+    | false =>
+      simp only [Scope.findAdr, hwx, Bool.false_eq_true, ↓reduceIte] at hf
+      obtain ⟨id', p', h1, h2, h3⟩ := Vars.find_adr_in ht hf
+      have hxy : (x == y) = false := by
+        rw [← hy, beq_eq_false_iff_ne]
+        exact fun e => (beq_eq_false_iff_ne.1 hwx) e.symm
+      exact ⟨id', p', by simp only [List.cons_append, List.lookup, hxy]; exact h1, h2, by
+        simp only [ids, hpv]; exact List.mem_cons_of_mem _ h3⟩
+
+/-- A change of the elaborator's object for an address, while the check knows nothing of what it holds, changes no other
+object. -/
+theorem Vars.upd_adr {n : Nat} (hptr : 0 < ctx.dm.sizeofPointer) {m m' : Mem} {id : AllocId} {p : Pointer} (hu : Upd id m m')
+    (hc : CellP ctx.dm m id p) (ht : Θ id = adrTy ctx.dm) : ∀ {Γ : Scope} {env : Env},
+    Vars ctx.dm ctx.tenv Θ n m Γ env → (∀ i, i < n → i ≠ id) → Vars ctx.dm ctx.tenv Θ n m' Γ env
+  | [], [], _, _ => trivial
+  | [], _ :: _, h, _ => h.elim
+  | _ :: _, [], h, _ => h.elim
+  | v :: Γ, (x, q) :: env, h, hn => by
+    obtain ⟨hx, ⟨j, hj, hjd, hjt⟩, hr⟩ := h
+    have hself : adrTy ctx.dm ≠ heldTy := fun e => by simp [adrTy, heldTy] at e
+    by_cases e : j = id
+    · subst e
+      -- it is the elaborator's object
+      cases ha : v.adr with
+      | none => exact absurd ht ((hj.slot ha).ne_adr hptr hc)
+      | some a =>
+        have hs := hj.adr ha
+        have hl := hj.adr_agg ha
+        refine ⟨hx, ⟨j, ?_, hjd, fun h1 h2 x k h3 => ?_⟩, Vars.upd_adr hptr hu hc ht hr hn⟩
+        rotate_left
+        · obtain ⟨⟨_, _, h⟩, -⟩ := hjt h1 h2 x k h3
+          rw [hl] at h; cases h
+        cases a with
+        | free => exact .of_adr hl ⟨hu.cell ctx.dm _ _ hs.1, hs.2⟩ ha
+        | held _ => exact absurd (ht.symm.trans hs.2.1) hself
+        | far _ _ => exact absurd (ht.symm.trans hs.2.1) hself
+        | lock => exact absurd (ht.symm.trans hs.2) hself
+    · refine ⟨hx, ⟨j, hj.upd e hu.2 (.inl (Nat.le_of_not_lt fun h => hn id h rfl)), hjd, hjt.of_eq (hu.2 j e)⟩, Vars.upd_adr hptr hu hc ht hr hn⟩
+
 /-! ## The facts in a longer and in a shorter environment -/
 
 omit [PtrInv] in

@@ -996,9 +996,7 @@ theorem quietOf_ok {dm : DataModel} {tenv : TypeEnv} {funs : List FunDef} {G : S
       ∃ M, ∀ fd ∈ quietOf dm tenv funs G dev main,
         chkFun dm tenv (quietOf dm tenv funs G dev main) G.lock dev { outs := M, calls := false } main fd = .ok () := by
     unfold quietOf
-    split
-    · exact ⟨List.nil_sublist _, fun _ => [], fun _ h => by cases h⟩
-    · exact ⟨(quietOf_iter _ _).1.trans List.filter_sublist, (quietOf_iter _ _).2⟩
+    exact ⟨(quietOf_iter _ _).1.trans List.filter_sublist, (quietOf_iter _ _).2⟩
   refine ⟨_, M, h1, h2, fun g hg => ?_⟩
   rw [h, List.any_eq_true] at hg
   exact hg.imp fun fd h => by

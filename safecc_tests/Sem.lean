@@ -1116,17 +1116,16 @@ def lunitOf (src : String) : Option (List String) :=
   (lunitIn (fun _ => default) src).map (·.1.map (·.1))
 
 /-- The identifiers of the objects `lunit` reads from a source text, each
-with whether it has an initializer, but the implementation's own object
-(`scratchObj`), which is the first of each unit. -/
+with whether it has an initializer. -/
 def lobjsOf (src : String) : Option (List (String × Bool)) :=
   (lunitIn (fun _ => default) src).map fun r =>
-    (r.2.drop 1).map fun o => (o.name, o.init.isSome)
+    r.2.map fun o => (o.name, o.init.isSome)
 
--- each unit has the implementation's own object first, without an initializer
+-- a unit has no object of the implementation that keeps a value
 #guard (lunitIn (fun _ => default) "int x; int main(void) { return x; }").map
-  (·.2.map fun o => (o.name, o.init.isSome)) == some [(".scratch", false), ("x", false)]
+  (·.2.map fun o => (o.name, o.init.isSome)) == some [("x", false)]
 #guard (lunitIn (fun _ => default) "int main(void) { return 0; }").map
-  (·.2.map (·.name)) == some [".scratch"]
+  (·.2.map (·.name)) == some []
 
 -- recursion: the identifier of a function is in scope in its body (§6.2.1p4)
 #guard lunitOf "int fact(int n) { if (n <= 1) return 1; return n * fact(n - 1); }
@@ -1180,7 +1179,7 @@ def lobjsOf (src : String) : Option (List (String × Bool)) :=
 -- `const` objects (§6.7.3), which start-up places in read-only storage (§6.7.3p6)
 #guard lobjsOf "const int c = 1; int main(void) { return c - 1; }" == some [("c", true)]
 #guard (lunitIn (fun _ => default) "const int c = 1; int main(void) { return c - 1; }").map
-  (·.2.map (·.const)) == some [false, true]
+  (·.2.map (·.const)) == some [true]
 #guard lobjsOf "const int t[3] = {1, 2, 3}; int main(void) { return t[2] - 3; }"
   == some [("t", true)]
 #guard lobjsOf "int x; int *const p = &x; const int z; int main(void) { *p = 1; return x - 1; }"
@@ -1201,14 +1200,13 @@ def lobjsOf (src : String) : Option (List (String × Bool)) :=
 /-! ## Constant initializers (`Elab.constVal`, `constVal_eval`) -/
 
 /-- The integer items of the constant initializer of the first object of
-a source text, each with its offset (after the elaborator's own object,
-`.scratch`, which is the first of the core program, and the arrays of the
+a source text, each with its offset (after the arrays of the
 string literals, `Ast.strDecls`). -/
 def initOf (src : String) : Option (List (Nat × Int)) :=
   match Id.run (safecc.Front.parseFile Target.rv64 (fun _ => (none : Option String)) "main.c"
       (src ++ "\n")) with
   | .ok tu => match Elab.elabUnit Target.rv64.dataModel tu with
-    | .ok (p, _) => ((p.globals.filter (!·.name.startsWith ".lit")).drop 1).head?.map
+    | .ok (p, _) => (p.globals.filter (!·.name.startsWith ".lit")).head?.map
       (·.init.filterMap fun | .int o _ v => some (o, v) | _ => none)
     | .error _ => none
   | .error _ => none
@@ -1338,27 +1336,41 @@ def peffThen (e r : Ast.Expr) : Option Int :=
 
 /-! ## `main` with parameters (§5.1.2.2.1) -/
 
+/-- The objects of the implementation that the block items declare first (`Ast.valueDecls`), with their types, and the
+other items. -/
+def ownDecls : List Ast.BlockItem → List (String × CType) × List Ast.BlockItem
+  | .decl l (.decl ss [⟨.mk ps (.ident x), none⟩]) :: rest =>
+    match [(".scratch", .int .ullong), (".wide", .float .longDouble), (".unit", .int .ullong), (".place", .pointer {} .void)].lookup x with
+    | some t => ((x, t) :: (ownDecls rest).1, (ownDecls rest).2)
+    | none => ([], .decl l (.decl ss [⟨.mk ps (.ident x), none⟩]) :: rest)
+  | body => ([], body)
+
+/-- The memory with these objects, and the environment in which their names denote them. -/
+def withOwn (objs : List (String × CType)) (m : Mem) (σ : PEnv) : Mem × PEnv :=
+  objs.foldl (fun (m, σ) (x, t) =>
+    let n := if t == .float .longDouble then 16 else 8
+    match m.alloc .object n n false (List.replicate n (.byte 0 .empty)) with
+    | some (m, i) => (m, σ.bind x (.obj t {} ⟨.alloc i, (m.allocs.getD i default).base⟩))
+    | none => (m, σ)) (m, σ)
+
 /-- The value `main` returns, when its body is one `return` statement,
 from the call `LProg.Returns` makes: with the object for the arguments
 (`argvObj`, zero bytes, §6.7.9p10) in the memory, `argc` 0 and `argv`
 pointing to it (§5.1.2.2.1p2); without arguments if `main` has no
 parameters. -/
 def mainRet (src : String) (fst : FpStore := fun _ _ => none) : Option Int :=
-  -- the implementation's own object (`scratchObj`) is `m0`'s only one
-  let (m0, sc) := match (Mem.empty 64).alloc .object 8 8 false (List.replicate 8 (.byte 0 .empty)) with
-    | some (m, i) => (m, (⟨.alloc i, (m.allocs.getD i default).base⟩ : Pointer))
-    | none => (Mem.empty 64, default)
-  match m0.alloc .object 8 8 false (List.replicate 8 (.byte 0 .empty)) with
+  match (Mem.empty 64).alloc .object 8 8 false (List.replicate 8 (.byte 0 .empty)) with
   | some (m, i) =>
     let ap : Pointer := ⟨.alloc i, (m.allocs.getD i default).base⟩
-    match (lunitIn (fun x => if x == ".scratch" then sc else default) src).bind fun r => r.1.lookup "main" with
+    match (lunitIn (fun _ => default) src).bind fun r => r.1.lookup "main" with
     | some f =>
       let args : List SV := match f.params with | [] => [] | _ :: _ => [.int 0, .ptr ap]
       match lalloc dm f.σ.tags m (f.params.map (·.2)) with
       | some (m1, ps) =>
-        match lstores dm f.σ (f.params.map (·.2)) ps args m1, f.body with
-        | .ok m2, [.stmt _ (.return (some e))] =>
-          match qval dm (f.env (fun _ => none) (fun _ _ _ => .error .unseq) ps fst) m2 e with
+        match lstores dm f.σ (f.params.map (·.2)) ps args m1, ownDecls f.body with
+        | .ok m2, (own, [.stmt _ (.return (some e))]) =>
+          let (m3, σ) := withOwn own m2 (f.env (fun _ => none) (fun _ _ _ => .error .unseq) ps fst)
+          match qval dm σ m3 e with
           | .ok (v, _, _) => some (retConv dm f.ret v).toInt
           | .error _ => none
         | _, _ => none
@@ -2064,7 +2076,7 @@ def σv : PEnv :=
 
 /-- The identifiers and types of the objects `lunit` reads from a source text. -/
 def lobjTys (src : String) : Option (List (String × CType)) :=
-  (lunitIn (fun _ => default) src).map fun r => (r.2.drop 1).map fun o => (o.name, o.ty)
+  (lunitIn (fun _ => default) src).map fun r => r.2.map fun o => (o.name, o.ty)
 
 -- an object with static storage duration of an array of unknown size has
 -- the elements up to the last its initializer initializes (§6.7.9p22, §6.9.2)
@@ -3048,7 +3060,7 @@ def bunseq (e : Ast.Expr) : Bool :=
 
 /-- The types of the objects `lunit` reads from a source text. -/
 def ltysOf (src : String) : Option (List CType) :=
-  (lunitIn (fun _ => default) src).map fun r => (r.2.drop 1).map (·.ty)
+  (lunitIn (fun _ => default) src).map fun r => r.2.map (·.ty)
 
 -- tentative definitions and a definition: one object, defined by it (§6.9.2p2)
 #guard lobjsOf "int x; int x = 3; int x; int main(void) { return x - 3; }" == some [("x", true)]
@@ -3942,7 +3954,7 @@ def bothReject (src : String) : Bool := lunitOf src == none && !elabOk src
   some ["main"]
 #guard coreRun "int main(void) { char *p = \"xyz\"; return p[1] + (int)sizeof \"xyz\"; }" == some 125
 #guard (lunitIn (fun _ => default) "int main(void) { return \"a\"[0]; }").map
-  (·.2.map fun o => (o.name, o.const)) == some [(".scratch", false), (".lit.97", true)]
+  (·.2.map fun o => (o.name, o.const)) == some [(".lit.97", true)]
 -- the empty literal is an array of one null character
 #guard lunitOf "int main(void) { return \"\"[0]; }" == some ["main"]
 #guard coreRun "int main(void) { return \"\"[0]; }" == some 0
@@ -3990,7 +4002,7 @@ def bothReject (src : String) : Bool := lunitOf src == none && !elabOk src
 #guard (lunitIn (fun _ => default) "int days(int m) {
     static const int d[12] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31}; return d[m]; }
   int main(void) { return days(1); }").map (·.2.map fun o => (o.name, o.const)) ==
-  some [(".scratch", false), ("d.0", true)]
+  some [("d.0", true)]
 #guard coreRun "int days(int m) {
     static const int d[12] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31}; return d[m]; }
   int main(void) { return days(1); }" == some 28
@@ -5524,16 +5536,17 @@ it holds, are those of the program, and a call returns its first
 argument. -/
 def surfTrace (objs : List (String × List Nat)) (src : String) :
     Option (Int × List (Bool × Nat × Nat × Int)) :=
-  let (m, ps) := ((".scratch", List.replicate 8 0) :: objs).foldl (fun (m, ps) (x, bs) =>
+  let (m, ps) := objs.foldl (fun (m, ps) (x, bs) =>
     match m.alloc .object bs.length 8 false (bs.map fun b => .byte (UInt8.ofNat b) .empty) with
     | some (m, i) => (m, ps ++ [(x, (⟨.alloc i, (m.allocs.getD i default).base⟩ : Pointer))])
     | none => (m, ps)) (Mem.empty 64, ([] : List (String × Pointer)))
   match (lunitIn (fun x => (ps.lookup x).getD default) src).bind fun r =>
       (r.1.lookup "main").map ((LProg.ofList r.1 0).sigs, ·) with
   | some (sigs, f) =>
-    match f.body with
-    | [.stmt _ (.return (some e))] =>
-      match qval dm (f.env sigs (fun _ vs m => .ok (vs.head?, m)) [] fun _ _ => none) m e with
+    match ownDecls f.body with
+    | (own, [.stmt _ (.return (some e))]) =>
+      let (m, σ) := withOwn own m (f.env sigs (fun _ vs m => .ok (vs.head?, m)) [] fun _ _ => none)
+      match qval dm σ m e with
       | .ok (v, m', _) => some ((retConv dm f.ret v).toInt, numbered m'.events.reverse)
       | .error _ => none
     | _ => none
@@ -5798,7 +5811,7 @@ def volBitPre : String := "struct s { volatile unsigned a : 3, b : 5; int c; }; 
 #guard volBitExprs.all fun (e, r, tr) => (lunitOf (volBitPre ++ e ++ "; }")).isSome &&
   coreTrace .rv64 (volBitPre ++ e ++ "; }") == some (r, tr) && coreTrace .rv32 (volBitPre ++ e ++ "; }") == some (r, tr)
 -- and by the surface semantics itself, but for those through the pointer
-def volBitObjs : List (String × List Nat) := [(".unit", List.replicate 8 0), (".place", List.replicate 8 0), ("g", [43, 0, 0, 0, 9, 0, 0, 0])]
+def volBitObjs : List (String × List Nat) := [("g", [43, 0, 0, 0, 9, 0, 0, 0])]
 #guard volBitExprs.all fun (e, r, tr) => e.contains 'p' || surfTrace volBitObjs (volBitPre ++ e ++ "; }") == some (r, tr)
 -- two volatile bit-fields of one unit are two objects, so unsequenced accesses to them are defined; two accesses
 -- to one are not (§5.1.2.3p2, §6.5p2)
@@ -6094,7 +6107,7 @@ def genOut : List (String × Int) := [
 /-- The objects of a unit that `lunit` reads, with the alignment that their
 declarations ask for. -/
 def alignsOf (src : String) : Option (List (String × Nat)) :=
-  (lunitIn (fun _ => default) src).map fun r => (r.2.drop 1).map fun o => (o.name, o.align)
+  (lunitIn (fun _ => default) src).map fun r => r.2.map fun o => (o.name, o.align)
 
 #guard alignsOf "_Alignas(16) char a[3]; static _Alignas(8) _Alignas(int) char b; _Alignas(0) int c; char d; int main(void) { return 0; }"
   == some [("a", 16), ("b", 8), ("c", 0), ("d", 0)]
@@ -6549,8 +6562,8 @@ def bfDs : String := "struct c { unsigned m : 2, o : 3; signed s : 4; unsigned w
 -- an assignment through an address in the right operand of another, and in a
 -- function that it calls
 #guard inRun (bfDs ++ "int f(int i) { g[i].c.o = 6; return g[i].c.o++; } int main(void) { g[k].c.w = (g[k + 1].c.w = 4100) + 1; g[k].c.o += f(k + 1); return (g[0].c.w == 4101) + 2 * (g[1].c.w == 4100) + 4 * (g[0].c.o == 6) + 8 * (g[1].c.o == 7); }") 15
--- the object for the address, where a unit may need it
-#guard lobjsOf "struct s { int f : 9; } v[2]; int i; int main(void) { v[i].f = 1; return 0; }" == some [(".place", false), ("v", false), ("i", false)]
+-- the object for the address is one of the function, so no unit has an object of the implementation
+#guard lobjsOf "struct s { int f : 9; } v[2]; int i; int main(void) { v[i].f = 1; return 0; }" == some [("v", false), ("i", false)]
 #guard lobjsOf "struct s { int f : 9; } v; int i; int main(void) { v.f = 1; return 0; }" == some [("v", false), ("i", false)]
 #guard lobjsOf "struct s { int f; } v[2]; int i; int main(void) { v[i].f = 1; return 0; }" == some [("v", false), ("i", false)]
 
@@ -6570,15 +6583,23 @@ def bfDs : String := "struct c { unsigned m : 2, o : 3; signed s : 4; unsigned w
 -- another, and in a function that the right operand calls
 #guard inRun "double a[2] = {1, 2}, b[2] = {3, 4}; int main(void) { double *p = a, *q = b; double r = *p++ += *q++ += 0.5; return (int)(r * 10) + (int)(b[0] * 10) + (p - a) + (q - b); }" 82
 #guard inRun "double a[2] = {1, 2}, b[2] = {3, 4}; double f(void) { double *q = b; *q++ *= 2; return b[0]; } int main(void) { double *p = a; *p++ += f(); *p-- -= f(); return (int)(a[0] * 100 + a[1]) + (p == a); }" 691
--- one object `.place` where a unit has such an assignment and mentions a
--- floating type, and none elsewhere
-#guard lobjsOf "double a[2]; int main(void) { double *p = a; *p++ += 1; return 0; }" == some [(".place", false), ("a", false)]
+-- the implementation's objects of `main`, where it may need them (`Ast.valueDecls`)
+def mainOwn (src : String) : Option (List String) :=
+  ((lunitIn (fun _ => default) src).bind fun r => r.1.lookup "main").map fun f => (ownDecls f.body).1.map (·.1)
+#guard mainOwn "struct s { int f : 9; } v[2]; int i; int main(void) { v[i].f = 1; return 0; }" == some [".scratch", ".place"]
+#guard mainOwn "struct s { int f : 9; } v[2]; int i; int main(void) { return v[i].f; }" == some []
+#guard mainOwn "struct s { int f; } v[2]; int i; int main(void) { v[i].f = 1; return 0; }" == some []
+#guard mainOwn "struct s { volatile int f : 9; } v; int main(void) { v.f |= 1; return 0; }" == some [".scratch", ".unit"]
+#guard mainOwn "int f(int x) { x += 1; return x; } int main(void) { return f(1); }" == some []
+#guard lobjsOf "double a[2]; int main(void) { double *p = a; *p++ += 1; return 0; }" == some [("a", false)]
 #guard lobjsOf "double a[2]; int main(void) { double *p = a; *p += 1; p++; return 0; }" == some [("a", false)]
 #guard lobjsOf "int a[2]; int main(void) { int *p = a; *p++ += 1; return 0; }" == some [("a", false)]
+#guard mainOwn "double a[2]; int main(void) { double *p = a; *p++ += 1; return 0; }" == some [".scratch", ".place"]
+#guard mainOwn "long double a[2]; int main(void) { long double *p = a; *p++ += 1; return 0; }" == some [".scratch", ".wide", ".place"]
 -- the surface semantics itself, on the value of an expression, with the objects
 -- `objs` as in `surfTrace`
 def surfRet (objs : List (String × List Nat)) (src : String) : Option Int :=
-  (surfTrace ((".place", List.replicate 8 0) :: objs) src).map (·.1)
+  (surfTrace objs src).map (·.1)
 def zs (n : Nat) : List Nat := List.replicate n 0
 /-- Two elements with a bit-field of two bytes, which hold 0 and 3. -/
 def tv (e : String) : Option Int :=

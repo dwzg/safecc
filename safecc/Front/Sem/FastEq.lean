@@ -2511,9 +2511,7 @@ theorem lunit_nocall {tu : Ast.TransUnit} {fs : List (String × LFun)} {os : Lis
     ∀ o ∈ os, CallsEq nocall o.σ.call ∧ StEq .no o.σ.fst := by
   intro o ho
   have : (o.σ.call, o.σ.fst) = ((fun _ _ _ => .error .unseq), fun _ _ => none) :=
-    lunitA_call (lunit_some h).2 rfl (fun p hp => by
-      simp only [List.mem_singleton] at hp
-      subst hp; rfl) o ho
+    lunitA_call (lunit_some h) rfl (fun p hp => by cases hp) o ho
   obtain ⟨h1, h2⟩ := Prod.ext_iff.1 this
   dsimp only at h1 h2
   rw [h1, h2]

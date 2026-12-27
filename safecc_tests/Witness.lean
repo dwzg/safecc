@@ -165,9 +165,9 @@ def os1 : List LObj := (lu1.get lu1_some).2
 theorem hu1 : lunit dm pf1.frame ptrs1 { ids := fun _ => none } (Ast.splitUnit tu1) =
     some (fs1, os1) :=
   (Option.some_get lu1_some).symm
--- the objects: the implementation's, `g` and `k`, which is `const`
+-- the objects: `g` and `k`, which is `const`
 #guard os1.map (fun o => (o.name, o.init.isSome, o.const)) ==
-  [(".scratch", false, false), ("g", true, false), ("k", true, true)]
+  [("g", true, false), ("k", true, true)]
 
 theorem main1 : (fs1.lookup "main").map (·.params.isEmpty) = some true := by decide +kernel
 theorem hmain1 : ∀ f, fs1.lookup "main" = some f →
@@ -295,8 +295,8 @@ def os2 : List LObj := (lu2.get lu2_some).2
 theorem hu2 : lunit dm pf2.frame ptrs2 { ids := fun _ => none } (Ast.splitUnit tu2) =
     some (fs2, os2) :=
   (Option.some_get lu2_some).symm
-/-- The unit's only object is the implementation's. -/
-theorem os2_eq : os2 = [scratchObj ((ctx2.globals.lookup scratchId).getD default)] := rfl
+/-- The unit has no object. -/
+theorem os2_eq : os2 = [] := rfl
 
 theorem main2 : (fs2.lookup "main").map (fun f => f.params.map (·.2) == [.int .int, argvParamTy]) =
     some true := by decide +kernel
@@ -315,7 +315,7 @@ theorem init2 :
     InitMem dm Target.rv64.xlen pf2 (os2 ++ argvObjs (fs2.lookup "main")) (startFuns fs2) m02 :=
   (Option.some_get im2_some).symm
 -- the object for the arguments is allocated, and the start-up function
-#guard (os2 ++ argvObjs (fs2.lookup "main")).map (·.name) == [".scratch", ".argv"]
+#guard (os2 ++ argvObjs (fs2.lookup "main")).map (·.name) == [".argv"]
 #guard startFuns fs2 == ["main", ".start"]
 
 def P2 : LProg :=
@@ -398,15 +398,15 @@ theorem witness2 : ∃ N, ∀ n, N ≤ n → runProgram Target.rv64 prog2 n pf2 
 (`elabUnit_run_mem`), where its objects need no initialization. -/
 theorem mem2_eq : mem2 = ms2 := by
   have hu : lunit dm pf2.frame ptrs2 { ids := fun _ => none } (Ast.splitUnit tu2) =
-      some (fs2, [scratchObj ((ctx2.globals.lookup scratchId).getD default)]) := hu2
+      some (fs2, []) := hu2
   obtain ⟨-, h⟩ := elabUnit_run_mem psane_lp64 (.inl rfl) hu hmain2 he2 hst2 rfl
   rw [h m02 init2]
   have : mi2 = m02 := by
     have := hli2
-    rw [linitObjs_none _ _ _ (by rw [os2_eq]; simp [scratchObj])] at this
+    rw [linitObjs_none _ _ _ (by rw [os2_eq]; simp)] at this
     exact (Except.ok.inj this).symm
   rw [ms2, this, os2_eq]
-  simp [lprotect, scratchObj]
+  simp [lprotect]
 
 /-- **`elabUnit_run` gives the core result** for `main` with
 parameters, from the memory the program starts with. -/
@@ -450,7 +450,7 @@ def lu3 := lunit dm pf3.frame ptrs3 { ids := fun _ => none } (Ast.splitUnit tu3)
 theorem lu3_some : lu3.isSome = true := by decide +kernel
 def fs3 : List (String × LFun) := (lu3.get lu3_some).1
 theorem hu3 : lunit dm pf3.frame ptrs3 { ids := fun _ => none } (Ast.splitUnit tu3) =
-    some (fs3, [scratchObj ((ctx3.globals.lookup scratchId).getD default)]) :=
+    some (fs3, []) :=
   (Option.some_get lu3_some).symm
 
 theorem main3 : (fs3.lookup "main").map (·.params.isEmpty) = some true := by decide +kernel
@@ -461,7 +461,7 @@ theorem hmain3 : ∀ f, fs3.lookup "main" = some f →
   rw [hf] at h
   exact .inl (List.isEmpty_iff.1 (Option.some.inj h))
 
-def os3 : List LObj := [scratchObj ((ctx3.globals.lookup scratchId).getD default)]
+def os3 : List LObj := []
 def im3 := (allocObjs dm (os3 ++ argvObjs (fs3.lookup "main")) (emptyMem 64 pf3)).bind
   (allocFuns (startFuns fs3))
 theorem im3_some : im3.isSome = true := by decide +kernel

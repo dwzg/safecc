@@ -802,14 +802,14 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
      elaborator's numbering of temporaries. The one taken is (b) in its
      smallest form: the value temporary of a bit-field store is now one
      object of the elaborator, `.scratch` (`Elab.scratchVar`, an
-     `unsigned long long` with static storage duration, declared at
-     the start of every unit, with external linkage, so it is the
-     first object of every program, and bound at file scope). Its value is live
+     `unsigned long long`). It was static at first, the first object of every program; since 2026-12-27
+     it is an automatic object that `Ast.keepUnit` declares in each function that may need it
+     (16-implementation-objects.md). Its value is live
      only between the store of the new value and the stores of the
      bytes, where no source expression is evaluated, so one object
-     serves every store. The surface semantics knows it as an object of
+     serves every store of a function. The surface semantics knows it as an object of
      `σ.ids` (`scratchPtr`), so `PAgrees.obj` relates it as any other
-     static object with no new invariant, and `qbfStore` writes the
+     object with no new invariant, and `qbfStore` writes the
      same value to it, so the memories stay equal. The program cannot
      name it (its name is no identifier), and a store through the
      lvalue to its allocation is undefined in the surface semantics
@@ -817,11 +817,8 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
      proof of the byte stores needs. Since `Small` does not carry
      `Mem.WF`, the surface semantics reads back the object and each
      byte after it writes them, as the core's assignment does.
-     The statement level has it too: `lunit` declares it
-     (`scratchObj`, at `ptrs scratchId`, `withScratch`) before the
-     declarations of the unit, as the first of its objects, and the
-     elaborator declares it first in each unit (`elabUnits`), so the
-     invariant of the unit (`UInv`) holds from its start and the
+     Its declaration is one of the rewritten unit (`Ast.unitDecls`), which both the elaborator and the semantics
+     read, so nothing at file scope mentions it, and the
      end-to-end theorems cover bit-field stores
      (`struct S { int a : 3; } g; int main(void) { g.a = 1; return
      g.a; }`). It costs every program 8 bytes of `.bss`. `elabUnit_run`
@@ -853,9 +850,9 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
      with the pointer undefined. Now the elaborator evaluates the lvalue
      once, after the right operand, and keeps its address in a second
      object of its own, `.place` (`Elab.bitPlace`), unless it is at a fixed
-     address (`fixedLv`). `Ast.placeDecls` declares it, a `static void *`,
-     in a unit that has an assignment to a member of a structure that is
-     not an object the program names, and a bit-field; or a compound
+     address (`fixedLv`). `Ast.valueDecls` declares it, a `void *`,
+     in a function that has an assignment to a member of a structure that is
+     not an object the program names, or a compound
      assignment for which it is needed (`09-floats.md`). The surface
      semantics does the same (`qbfPlaced`): it evaluates the lvalue once,
      and an access of it that the store changes is no error. The proof

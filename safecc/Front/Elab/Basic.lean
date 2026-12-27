@@ -481,8 +481,8 @@ that an assignment must not evaluate twice (§6.5.16.2p3): that of `E1` in
 `E1 op= E2`, where an operand has a floating type and `E1` has a side effect
 (`Sem.formWay`), and that of a bit-field of a structure that is not an object
 the program names, as the bytes of the bit-field are stored one after the
-other. It is a pointer to `void` with static storage duration, which
-`Ast.placeDecls` declares in a unit that has such an assignment. It starts
+other. It is a pointer to `void`, an automatic object of the function, which
+`Ast.valueDecls` declares in one that has such an assignment. It starts
 with a `.`, so no identifier of the source is that name (§6.4.2.1p1). -/
 def placeName : String := ".place"
 
@@ -500,8 +500,7 @@ its own, and starts with a `.`, so no identifier of the source is that name
 def keptName (n : Nat) : String := ".kept" ++ toString n
 
 /-- The name of the implementation's object that keeps the address of an lvalue
-that is found by the way `w` of `Sem.formWay`, `r` being the right operand: the one of
-the unit, if `r` is evaluated before, or leaves it as it is (`Sem.calmE`); else that
+that is found by the way `w` of `Sem.formWay`, `r` being the right operand: `placeName`, if `r` is evaluated before, or leaves it as it is (`Sem.calmE`); else that
 of the function for the level of the assignment. The latter outlives the calls in
 `r`, as each call of a function has objects of its own (§6.2.4p7), and the
 assignments in `r`, which have smaller levels. -/
@@ -519,17 +518,22 @@ def placeWay (vol : Bool) (w : Sem.LvWay) : Sem.LvWay := if vol then .before els
 /-- Whether an identifier is a name of `keptName`. -/
 def isKeptName (x : String) : Bool := x.startsWith ".kept"
 
+/-- The name of the elaborator's own object `.scratch`, an `unsigned long
+long`, an automatic object of the function (`Ast.valueDecls`): no identifier of the source has it
+(§6.4.2.1). -/
+def scratchName : String := ".scratch"
+
 /-- The name of the implementation's object that keeps a value of type
 `long double`, which does not fit in the one of `scratchName`, while an
 assignment `E1 op= E2` evaluates `E1` (§6.5.16.2p3), and the old value of `E++`
-(§6.5.2.4p2). `Ast.wideDecls` declares it, with static storage duration, in a
-unit that has such an operator and names the type. No identifier of the source
+(§6.5.2.4p2). `Ast.valueDecls` declares it, an automatic object, in a
+function that has such an operator, if the unit names the type. No identifier of the source
 is that name (§6.4.2.1p1). -/
 def wideName : String := ".wide"
 
 /-- The elaborator's own object for the unit of a volatile bit-field that a compound
 assignment, `++` or `--` has loaded and stores again (`unitAssign`), an
-`unsigned long long` with static storage duration (`Ast.unitObjs`), whose name
+`unsigned long long`, an automatic object of the function (`Ast.valueDecls`), whose name
 no program can write (§6.4.2.1). -/
 def unitName : String := ".unit"
 
@@ -559,11 +563,17 @@ literal outside the body of a function, which has static storage duration
 which no identifier of the source is (§6.4.2.1p1). -/
 def statLitName (n : Nat) : String := ".static." ++ toString n
 
+/-- The core names of the implementation's objects that keep a value in a function (`Ast.valueDecls`): no
+program may declare them (§7.1.3p1, `Ast.reservedDecl`), so the safe profile knows the objects by them (`Safe.ownName`). -/
+def valueNames : List (String × Ident) :=
+  [(scratchName, "__safecc_value"), (wideName, "__safecc_wide"), (unitName, "__safecc_unit"), (placeName, "__safecc_place")]
+
 /-- What the core name of the automatic object `x` of a function is made
 from (`localName`): its identifier, or `lit` for the object of a compound
-literal and `kept` for one that keeps an address, as no object of a function has a
-name with a `.` (`dotted`). -/
-def autoName (x : String) : String := if isLitName x then "lit" else if isKeptName x then "kept" else x
+literal, `kept` for one that keeps an address and that of `valueNames` for one that keeps a value, as no object of
+a function has a name with a `.` (`dotted`). -/
+def autoName (x : String) : String :=
+  if isLitName x then "lit" else if isKeptName x then "kept" else (valueNames.lookup x).getD x
 
 /-- The name of the last parameter that the implementation gives a function
 that takes a variable number of arguments (§6.7.6.3p9): it points to the

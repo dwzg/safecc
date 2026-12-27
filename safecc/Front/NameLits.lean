@@ -669,11 +669,12 @@ def stepAsg (vol : Bool) : Expr → Bool
 /-- An assignment to a member of a structure or union that is not an object
 the program names, nor a member of one (`Sem.bfBase`), or `++` or `--` on
 such a member; or a member of a structure or union that an expression designates
-that has side effects by its form (`Sem.pureE`), or, with `flt`, a cast. -/
-def memAsg (flt : Bool) : Expr → Bool
+that has side effects by its form (`Sem.pureE`), or, with `flt`, a cast. Only members whose identifier `m` holds
+of. -/
+def memAsg (m : String → Bool) (flt : Bool) : Expr → Bool
   | .assign _ (.member e a f) _ | .prefix _ (.member e a f) | .postfix _ (.member e a f) =>
-    !Sem.bfBase (.member e a f)
-  | .member e _ _ => !Sem.pureE e || flt && castIn e
+    m f && !Sem.bfBase (.member e a f)
+  | .member e _ f => m f && (!Sem.pureE e || flt && castIn e)
   | _ => false
 
 /-- Whether `p` holds of one of the declaration specifiers `ss`, or one is a typedef
@@ -705,6 +706,29 @@ where
   ofDecl : Decl → List (List Spec × Declarator)
     | .decl ss ds => ds.map fun d => (ss, d.d)
     | .assert .. => []
+
+/-- Whether an identifier is the implementation's: it begins with `__safecc_` (§7.1.3p1). The core program has
+objects, functions and types of such names (`Elab.valueNames`, `Elab.tempVar`, `Front.Fp`, `Front.Wide`), and the safe
+profile knows objects by them (`Safe.ownName`). A macro may have such a name: it is replaced before the elaborator reads
+the program (§5.1.1.2p1), so it hides none of these, and what it is replaced by is checked. -/
+def reservedName (x : String) : Bool := x.startsWith "__safecc_"
+
+/-- Whether a specifier declares or names a tag, a member or an enumeration constant of such a name. -/
+def reservedS : Spec → Bool
+  | .su _ t ms => t.any reservedName || ms.any fun
+    | .field _ ds => ds.any fun | .mk d _ => d.name?.any reservedName
+    | .assert .. => false
+  | .suRef _ t | .enumRef t => reservedName t
+  | .enum t items _ => t.any reservedName || items.any fun | .mk x _ => reservedName x
+  | _ => false
+
+/-- What the unit declares with a name of the implementation (`reservedName`), which is undefined (§7.1.3p2): an object,
+a function, a parameter or a type by its name, or a tag, a member or an enumeration constant. -/
+def reservedDecl (tu : TransUnit) : Option String :=
+  match (allDeclrs tu).findSome? fun (_, d) => d.name?.filter reservedName with
+  | some x => some s!"the identifier '{x}'"
+  | none =>
+    if tu.any (someX (fun _ => false) reservedS) then some "a tag, a member or an enumeration constant" else none
 
 /-- The identifiers that a unit declares in some scope as an object of a type that
 has a specifier or qualifier for which `p` holds, or as a typedef name of one; with
@@ -826,20 +850,6 @@ def volAsg (ns : KeepNames) : Expr → Bool
   | .prefix _ l | .postfix _ l => volOnce ns l
   | _ => false
 
-/-- The declaration of the implementation's object that keeps the address of
-an lvalue (`Elab.placeName`), `static void *NAME;`, for a unit that has an
-assignment that may need it: one of the form `stepAsg`, where a floating type
-is mentioned, or of the form `memAsg`, where a bit-field is, or of the form `volAsg`.
-The operands decide whether it is used (`Elab.fpPlaceOp`, `Elab.bitPlace`,
-`Elab.volatilePlace`). -/
-def placeDecls (tu : TransUnit) : TransUnit :=
-  let no : Spec → Bool := fun _ => false
-  if tu.any (someX (stepAsg (tu.any (someX (fun _ => false) volS))) no) && tu.any (someX floatE floatS) ||
-      tu.any (someX (memAsg (tu.any (someX floatE floatS))) no) && tu.any (someX (fun _ => false) bitS) ||
-      tu.any (someX (fun _ => false) volS) && tu.any (someX (volAsg (.of tu)) no) then
-    [.decl 0 (.decl [.storage "static", .prim "void"] [⟨.mk [[]] (.ident Elab.placeName), none⟩])]
-  else []
-
 /-- Whether `e` is a member (§6.5.2.3), in parentheses or not, whose identifier `m`
 holds of. -/
 def bitMember (m : String → Bool) : Expr → Bool
@@ -870,20 +880,128 @@ def keepDecls (ns : KeepNames) (l : Nat) (body : List BlockItem) : List BlockIte
     | _ => false) (fun _ => false) body).map fun n =>
     .decl l (.decl [.prim "void"] [⟨.mk [[]] (.ident (Elab.keptName n)), none⟩])
 
-/-- A function definition with `keepDecls` at the start of its body. -/
-def keepExt (ns : KeepNames) : ExtDecl → ExtDecl
-  | .fn l specs d kr body => .fn l specs d kr (keepDecls ns l body ++ body)
+/-- The typedef name `x` (§6.7.8p3) as a type specifier. -/
+def namedS (x : String) : Spec → Bool
+  | .typedefName y => y == x
+  | _ => false
+
+/-- The declaration of `max_align_t` (§7.19p2) in the header `<stddef.h>`,
+which has a member of type `long double`. -/
+def alignDecl : ExtDecl → Bool
+  | .decl _ (.decl _ [⟨d, _⟩]) => d.name? == some "max_align_t"
+  | _ => false
+
+/-- The unit without the declaration of `max_align_t`, if nothing names that type: a program that includes
+`<stddef.h>` has no value of its members. -/
+def noAlign (tu : TransUnit) : TransUnit :=
+  if tu.any (someX (fun _ => false) (namedS "max_align_t")) then tu else tu.filter (!alignDecl ·)
+
+/-- Whether the unit may have a value of type `long double`: it has a constant
+of it, or a declaration with the type specifiers `long` and `double`. -/
+def mayWide (tu : TransUnit) : Bool :=
+  let no : Expr → Bool := fun _ => false
+  tu.any (someX ldE fun _ => false) || tu.any fun e => someX no longS e && someX no floatS e
+
+/-- What a unit has that decides which objects of the implementation its functions need (`valueDecls`): bit-fields,
+floating types, the qualifier `volatile`, and values of type `long double` (`mayWide`). -/
+structure ValueUse where
+  bit : Bool
+  flt : Bool
+  vol : Bool
+  wide : Bool
+  /-- The identifiers with floating or volatile types. -/
+  names : KeepNames
+
+/-- What the unit `tu` has. -/
+def ValueUse.of (tu : TransUnit) : ValueUse :=
+  let no : Expr → Bool := fun _ => false
+  let tu := noAlign tu
+  { bit := tu.any (someX no bitS), flt := tu.any (someX floatE floatS), vol := tu.any (someX no volS), wide := mayWide tu,
+    names := .of tu }
+
+/-- An assignment, `++` or `--` whose operand may be a bit-field, by its identifier. -/
+def ValueUse.setsBit (u : ValueUse) : Expr → Bool
+  | .assign _ l _ | .prefix _ l | .postfix _ l => bitMember u.names.bitM l
+  | _ => false
+
+/-- Whether the type of `e` may be a floating one, by its form and the identifiers in it (`typeHas`). -/
+def ValueUse.isFlt (u : ValueUse) (e : Expr) : Bool := u.flt && typeHas floatS floatE u.names.fltM u.names.fltD e
+
+/-- A compound assignment, `++` or `--` with an operand that may have a floating type. -/
+def ValueUse.updFlt (u : ValueUse) : Expr → Bool
+  | .assign op l r => op != "=" && (u.isFlt l || u.isFlt r)
+  | .prefix _ l | .postfix _ l => u.isFlt l
+  | _ => false
+
+/-- A compound assignment, `++` or `--` on what may be a volatile object. -/
+def ValueUse.updVol (u : ValueUse) : Expr → Bool
+  | .assign op l _ => op != "=" && u.vol && u.names.isVol l
+  | .prefix _ l | .postfix _ l => u.vol && u.names.isVol l
+  | _ => false
+
+mutual
+/-- Whether a list initializes an object that the statement declares (§6.7.9p16): it may have bit-fields. -/
+def listS : Stmt → Bool
+  | .labeled _ s | .case _ s | .default s | .ifThen _ s | .switch _ s | .while _ s | .doWhile s _ | .for _ _ _ s => listS s
+  | .ifElse _ s t => listS s || listS t
+  | .forDecl d _ _ s => listD d || listS s
+  | .compound items => listB items
+  | _ => false
+
+/-- `listS` for a declaration. -/
+def listD : Decl → Bool
+  | .decl _ ds => ds.any fun d => match d.init with
+    | some (.list ..) => true
+    | _ => false
+  | .assert .. => false
+
+/-- `listS` for block items. -/
+def listB : List BlockItem → Bool
+  | [] => false
+  | .decl _ d :: rest => listD d || listB rest
+  | .stmt _ s :: rest => listS s || listB rest
+end
+
+/-- The declarations of the objects of a function that keep a value while an assignment is done, `u` being what its
+unit has:
+- `unsigned long long .scratch;` (`Elab.scratchName`), for an assignment to a bit-field or the initialization of one
+  (`Elab.bitAssign`), and for `op=`, `++` and `--` where a floating type (`Elab.stashF`) or a volatile object
+  (`Elab.volatileOnce`) is involved;
+- `long double .wide;` (`Elab.wideName`), for `op=`, `++` and `--` with a floating type where there are values of this
+  type;
+- `unsigned long long .unit;` (`Elab.unitName`), for `op=`, `++` and `--` on a bit-field where there are volatile objects;
+- `void *.place;` (`Elab.placeName`), the address of an lvalue, for an assignment of the form `stepAsg` with a
+  floating type, of the form `memAsg` to a bit-field, and of the form `volAsg` to a volatile
+  object. The types of the operands decide whether it is used (`Elab.fpPlaceOp`, `Elab.bitPlace`, `Elab.volatilePlace`);
+  here the identifiers say what they may be (`KeepNames`).
+They are automatic objects, so that each execution of the function has its own (§6.2.4p7), also one that
+interrupts another (§5.2.3). A function for which this decides that it needs none, and which needs one all the same, takes
+a temporary object (`Elab.scratchVar`). -/
+def valueDecls (u : ValueUse) (l : Nat) (body : List BlockItem) : List BlockItem :=
+  let has (p : Expr → Bool) := someB p (fun _ => false) body
+  let ull : List Spec := [.prim "unsigned", .prim "long", .prim "long"]
+  let decl (ss : List Spec) (x : String) : BlockItem := .decl l (.decl ss [⟨.mk [] (.ident x), none⟩])
+  (if u.bit && (has u.setsBit || listB body || has fun | .compound .. => true | _ => false) || has u.updFlt || has u.updVol
+    then [decl ull Elab.scratchName] else []) ++
+  ((if u.wide && has u.updFlt then [decl [.prim "long", .prim "double"] Elab.wideName] else []) ++
+   ((if u.bit && u.vol && has (fun e => updE e && u.setsBit e) then [decl ull Elab.unitName] else []) ++
+    (if has (fun e => stepAsg u.vol e && u.updFlt e) || u.bit && has (memAsg u.names.bitM u.flt) || u.vol && has (volAsg u.names)
+      then [.decl l (.decl [.prim "void"] [⟨.mk [[]] (.ident Elab.placeName), none⟩])] else [])))
+
+/-- A function definition with `valueDecls` and `keepDecls` at the start of its body. -/
+def keepExt (u : ValueUse) (ns : KeepNames) : ExtDecl → ExtDecl
+  | .fn l specs d kr body => .fn l specs d kr (valueDecls u l body ++ (keepDecls ns l body ++ body))
   | e => e
 
 /-- Whether a unit has something of a floating type, a bit-field or the qualifier
-`volatile`: no other assignment keeps an address. -/
+`volatile`: no other assignment keeps an address or a value. -/
 def keepAny (tu : TransUnit) : Bool :=
   tu.any (someX floatE floatS) || tu.any (someX (fun _ => false) fun s => bitS s || volS s)
 
-/-- The translation unit with the objects that keep addresses declared in its
+/-- The translation unit with the objects that keep values and addresses declared in its
 functions (`keepExt`), if one may need them (`keepAny`). -/
 def keepUnit (tu : TransUnit) : TransUnit :=
-  if keepAny tu then tu.map (keepExt (.of tu)) else tu
+  if keepAny tu then tu.map (keepExt (.of tu) (.of tu)) else tu
 
 theorem keepUnit_single (tu : TransUnit) : (keepUnit tu).all extSingle = tu.all extSingle := by
   unfold keepUnit
@@ -899,46 +1017,14 @@ theorem keepUnit_single (tu : TransUnit) : (keepUnit tu).all extSingle = tu.all 
         induction ns with
         | nil => rfl
         | cons n ns ih => simp [itemsSingle, declSingle, specsSingle, specSingle, ih]
-      simp only [Function.comp_apply, keepExt, extSingle, keepDecls, h]
+      have hv : ∀ (u : ValueUse) (b : List BlockItem), itemsSingle (valueDecls u l body ++ b) = itemsSingle b := by
+        intro u b
+        unfold valueDecls
+        dsimp only
+        split <;> split <;> split <;> split <;> simp [itemsSingle, declSingle, specsSingle, specSingle]
+      simp only [Function.comp_apply, keepExt, extSingle, hv, keepDecls, h]
     | _ => rfl
   · rfl
-
-/-- The typedef name `x` (§6.7.8p3) as a type specifier. -/
-def namedS (x : String) : Spec → Bool
-  | .typedefName y => y == x
-  | _ => false
-
-/-- The declaration of `max_align_t` (§7.19p2) in the header `<stddef.h>`,
-which has a member of type `long double`. -/
-def alignDecl : ExtDecl → Bool
-  | .decl _ (.decl _ [⟨d, _⟩]) => d.name? == some "max_align_t"
-  | _ => false
-
-/-- Whether the unit may have a value of type `long double`: it has a constant
-of it, or a declaration with the type specifiers `long` and `double`, other
-than that of `max_align_t` if nothing names that type. -/
-def mayWide (tu : TransUnit) : Bool :=
-  let no : Expr → Bool := fun _ => false
-  let align := tu.any (someX no (namedS "max_align_t"))
-  tu.any (someX ldE fun _ => false) ||
-    tu.any fun e => (align || !alignDecl e) && someX no longS e && someX no floatS e
-
-/-- The declaration of the implementation's object for a value of type
-`long double` (`Elab.wideName`), `static long double NAME;`, for a unit that has
-an assignment that may need it (`updE`) and may have such a value (`mayWide`). -/
-def wideDecls (tu : TransUnit) : TransUnit :=
-  if tu.any (someX updE fun _ => false) && mayWide tu then
-    [.decl 0 (.decl [.storage "static", .prim "long", .prim "double"] [⟨.mk [] (.ident Elab.wideName), none⟩])]
-  else []
-
-/-- The declaration of the implementation's object for the unit of a volatile
-bit-field (`Elab.unitName`), `static unsigned long long NAME;`, for a unit that may access
-one (`needsUnits`) and has an assignment that needs it (`updE`). -/
-def unitObjs (tu : TransUnit) : TransUnit :=
-  if needsUnits tu && tu.any (someX updE fun _ => false) then
-    [.decl 0 (.decl [.storage "static", .prim "unsigned", .prim "long", .prim "long"]
-      [⟨.mk [] (.ident Elab.unitName), none⟩])]
-  else []
 
 /-- The external declarations the elaborator compiles and the surface
 semantics takes the meaning of, for a translation unit whose declarations
@@ -948,13 +1034,12 @@ written in another way (`volUnit`, `threadUnit`, `hoistUnit`, `storeUnit`, `pack
 declarations of the tags that they declare by naming them (`fwdUnit`), with
 `__func__` declared in the functions that mention it (`funcUnit`), the objects
 of the compound literals outside them declared before (`statUnit`), the objects
-that keep addresses in its functions (`keepUnit`) and the
+that keep values and addresses in its functions (`keepUnit`) and the
 objects of the compound literals of its functions declared in their
 blocks (`nameUnit`), after the declarations of the arrays of its string
-literals (`strDecls`) and of the objects for addresses and for a `long double`,
-for the unit of a bit-field, if it needs them (`placeDecls`, `wideDecls`, `unitObjs`). -/
+literals (`strDecls`). -/
 def unitDecls (tu : TransUnit) : TransUnit :=
-  strDecls tu ++ (placeDecls tu ++ (wideDecls tu ++ (unitObjs tu ++ nameUnit (keepUnit (statUnit (protoUnit (packUnit (funcUnit (fwdUnit [] (storeUnit (hoistUnit (threadUnit (volUnit tu)))))))))))))
+  strDecls tu ++ nameUnit (keepUnit (statUnit (protoUnit (packUnit (funcUnit (fwdUnit [] (storeUnit (hoistUnit (threadUnit (volUnit tu))))))))))
 
 /-! ## Units that the rewritings leave as they are -/
 
@@ -1006,7 +1091,7 @@ theorem manyParams_any (tu : TransUnit) : (manyParams tu).isEmpty = !tu.any fun 
 meaning, as it is written but for the steps before them: its meaning does not
 depend on `safecc.Front.Rewrite`, nor on `statUnit`. -/
 theorem unitDecls_plain {tu : TransUnit} (h : plainUnit tu = true) :
-    unitDecls tu = strDecls tu ++ (placeDecls tu ++ (wideDecls tu ++ nameUnit (keepUnit (funcUnit (fwdUnit [] tu))))) := by
+    unitDecls tu = strDecls tu ++ nameUnit (keepUnit (funcUnit (fwdUnit [] tu))) := by
   simp only [plainUnit, Bool.and_eq_true, Bool.not_eq_true', List.isEmpty_iff] at h
   obtain ⟨⟨⟨⟨⟨⟨hv, h0⟩, h1⟩, h2⟩, h3⟩, h4⟩, h5⟩ := h
   have e3 : manyParams (funcUnit (fwdUnit [] tu)) = [] := by
@@ -1038,7 +1123,6 @@ theorem unitDecls_plain {tu : TransUnit} (h : plainUnit tu = true) :
       | fn l ss d kr body =>
         obtain ⟨b, hb⟩ := funcExt_fn l ss d kr body
         rw [hb]
-  have hu : unitObjs tu = [] := by simp [unitObjs, hv]
-  rw [unitDecls, hu, List.nil_append, volUnit_same hv, threadUnit_same h0, hoistUnit_same h1, storeUnit_same h2, packUnit_same e3, protoUnit_same e4, statUnit_same e5]
+  rw [unitDecls, volUnit_same hv, threadUnit_same h0, hoistUnit_same h1, storeUnit_same h2, packUnit_same e3, protoUnit_same e4, statUnit_same e5]
 
 end safecc.Front.Ast

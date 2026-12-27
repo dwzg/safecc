@@ -157,7 +157,7 @@ theorem init_ok (m : Mem) : linitObjs c.dm ptrs (unit c frame ptrs).2 m = .ok m 
 theorem protect_ok (m : Mem) : lprotect ptrs (unit c frame ptrs).2 m = m := by cases c <;> with_unfolding_all rfl
 theorem n_obj : ∃ o ∈ (unit c frame ptrs).2, o.name = "n" ∧ o.ty = .int c.k ∧ ∀ a, o.al a = a := by
   cases c <;>
-    exact ⟨_, List.mem_cons_of_mem _ List.mem_cons_self, by with_unfolding_all rfl, by with_unfolding_all rfl, fun a => Nat.lcm_one_right a⟩
+    exact ⟨_, List.mem_cons_self, by with_unfolding_all rfl, by with_unfolding_all rfl, fun a => Nat.lcm_one_right a⟩
 
 /-- An object of the type of `n` that is zero when the program starts holds 0 (§6.7.9p10). -/
 theorem zero_obj {os : List LObj} {m : Mem} (hw : m.WF) (h : ZeroObjs c.dm os ptrs m) {o : LObj} (ho : o ∈ os)

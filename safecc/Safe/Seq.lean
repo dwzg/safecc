@@ -44,7 +44,7 @@ register reached from another address.
 Some assignments of the source are several in the core program: that to a
 bit-field stores its bytes, and `E1 op= E2` with a floating operand is
 `E1 = E1 op E2`. The elaborator first keeps the values of the operands in
-objects of its own (`ownName`), `(.scratch = E2, E1 = E1 op .scratch)`.
+objects of its own (`ownName`), `(__safecc_value = E2, E1 = E1 op __safecc_value)`.
 The sequence point of that comma is not one of the source: what such a
 comma evaluates first is taken as unsequenced with the rest (`keepEff`).
 The elaborator's own objects are none of the program, and §6.5p2 does not
@@ -92,12 +92,16 @@ inductive Loc where
   deriving DecidableEq, Repr
 
 /-- The names of the objects that the elaborator keeps a value in while it
-evaluates an expression (`Elab.scratchName`, `Elab.placeName`, `Elab.wideName`, `Elab.tempVar`, and
+evaluates an expression (`Elab.valueNames`, `Elab.tempVar`, and
 `Front.Wide.Checked.temp` for 64-bit integers on RV32). An identifier that
-begins with two underscores is reserved for the implementation (§7.1.3p1),
-so a program has no such object. -/
+begins with two underscores is reserved for the implementation (§7.1.3p1), and the
+elaborator rejects a program that declares one of these (`Ast.reservedDecl`). -/
 def ownName (x : Ident) : Bool :=
-  x == ".scratch" || x == ".place" || x == ".wide" || x.startsWith "__safecc_tmp" || x.startsWith ".wide."
+  x.startsWith "__safecc_" || x.startsWith ".wide."
+
+/-- The name of the elaborator's object for an address (`Elab.placeName`) in the core program
+(`Elab.valueNames`). -/
+def adrName : Ident := "__safecc_place"
 
 /-- Whether `e` reads an object of the elaborator (`ownName`), and no more. -/
 def ownRead : Expr → Bool
@@ -469,11 +473,11 @@ only (`skel`). -/
 def unplace (cur : Option Expr) : Expr → Expr
   | .comma (.assign t (.var x) a) e2 =>
     let next := match a with
-      | .decay lv | .addrOf lv => if x == ".place" then some (skel lv) else cur
+      | .decay lv | .addrOf lv => if x == adrName then some (skel lv) else cur
       | _ => cur
     .comma (.assign t (.var x) (unplace cur a)) (unplace next e2)
   | .deref (.load t (.var x)) =>
-    if x == ".place" then cur.getD (.deref (.load t (.var x))) else .deref (.load t (.var x))
+    if x == adrName then cur.getD (.deref (.load t (.var x))) else .deref (.load t (.var x))
   | .deref e => .deref (unplace cur e)
   | .member e k t f => .member (unplace cur e) k t f
   | .load t e => .load t (unplace cur e)

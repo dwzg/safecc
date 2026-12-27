@@ -315,7 +315,7 @@ with its function, its position and the number of elements that every call has t
 (§6.7.6.3p7). The size is evaluated where the declaration is, as that of an array after
 the declarations before it. -/
 def staticSizes (dm : DataModel) (tu : Ast.TransUnit) : Except String (List (String × Nat × Nat)) := do
-  let name := "__safecc_size"
+  let name := ".size"
   -- the declarations before, of the functions without their bodies, and a function `main`
   let before (k : Nat) : Ast.TransUnit := (tu.take k).map fun d => match d with
     | .fn l specs d _ _ => .decl l (.decl specs [⟨d, none⟩])
@@ -370,6 +370,7 @@ def elabFiles {m : Type → Type} [Monad m] (t : safecc.Target) (read : String �
     match ← parseFile t read path src with
     | .error e => return .error (if files.length > 1 then s!"{path}: {e}" else e)
     | .ok tu => tus := tus ++ [(path, tu)]
+  if let some e := reservedError tus then return .error e
   return do .ok (program t (Calls.program (← withStatic t.dataModel tus (← Elab.elabProgram t tus true))) dev zero)
 
 end safecc.Front.Sizes

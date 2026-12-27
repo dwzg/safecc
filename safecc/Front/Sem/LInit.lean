@@ -1469,12 +1469,10 @@ theorem linitObjs_init (hs : PSane dm) {frame : String → Nat} {tu : Ast.TransU
   have hfs := lunit_fnsIn hu
   have hc : lunitOk dm ptrs (fs, os) = true := by
     unfold lunit at hu
-    split at hu
-    · obtain ⟨r', -, h2⟩ := Option.bind_eq_some_iff.1 hu
-      split at h2
-      · cases h2; assumption
-      · cases h2
-    · cases hu
+    obtain ⟨r', -, h2⟩ := Option.bind_eq_some_iff.1 hu
+    split at h2
+    · cases h2; assumption
+    · cases h2
   simp only [lunitOk, Bool.and_eq_true, List.all_eq_true] at hc
   obtain ⟨m1, h, -⟩ := linitObjs_prog hs os (LMemOk.init hi hz hos hx)
     (fun o ho x g r ps hx => hfn g (hfs o ho x g r ps hx)) hc.1.2

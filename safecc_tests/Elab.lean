@@ -190,19 +190,18 @@ def body (src : String) : String :=
 #guard body "int main(void) { if ((int){ 1 }) return 2; return 3; }" =
   "{ { int lit; ; if ((*((lit = ((int)1ULL)), (&lit)))) { return ((int)2ULL); } else { ; } } return ((int)3ULL); }"
 -- an object of an inner scope gets its own name; a static object and the array of a
--- string literal one that is no identifier, after the elaborator's own object; the
+-- string literal one that is no identifier; the
 -- arrays of the string literals are declared before the unit's own (`Ast.strDecls`), and
 -- the static object where its block declares it (`Elab.newStat`)
 #guard (core "int main(void) { int x = 1; { int x = 2; static int y; return x + y + *\"a\"; } }").toOption.map
     (fun p => (p.globals.map (·.name), p.funs.map fun f => match f.body with
       | .block ds _ => ds.map (·.1)
       | _ => [])) ==
-  some ([".scratch", ".lit.97", "y.0"], [["x"]])
--- globals: read-only for const, and tentative definitions are zero-initialised; the
--- elaborator's own object `.scratch` (`Elab.scratchVar`) is the first of each program
+  some ([".lit.97", "y.0"], [["x"]])
+-- globals: read-only for const, and tentative definitions are zero-initialised
 #guard (core "const int k = 3; int t; extern int unused; static char s[] = \"hi\"; int main(void) { return k + t; }").toOption.map
     (fun p => p.globals.map fun g => (g.name, g.readOnly, g.init.length)) ==
-  some [(".scratch", false, 0), (".lit.104.105", true, 3), ("k", true, 1), ("t", false, 0), ("s", false, 3)]
+  some [(".lit.104.105", true, 3), ("k", true, 1), ("t", false, 0), ("s", false, 3)]
 
 /-! ## Undefined behaviour is that of the semantics -/
 
@@ -393,20 +392,19 @@ def events (src : String) : Option (Int × List Event) :=
 def bfSrc : String := "struct r { unsigned a : 3; volatile unsigned b : 7; unsigned c : 14; }; struct r g = { 1, 2, 3 };"
 
 -- `b` is in bits 3 to 9 of a unit of 4 bytes, the last of which is padding
-#guard events (mainOf "return g.b;" bfSrc) = some (2, [.vread 4108 4 3089])
-#guard events (mainOf "g.b = 5; return 0;" bfSrc) = some (0, [.vread 4108 4 3089, .vwrite 4108 4 3113])
--- (with `op=` the elaborator has one more object of its own before `g`)
-#guard events (mainOf "g.b += 5; return 0;" bfSrc) = some (0, [.vread 4124 4 3089, .vwrite 4124 4 3129])
-#guard events (mainOf "return g.b++ + g.a + g.c;" bfSrc) = some (6, [.vread 4124 4 3089, .vwrite 4124 4 3097])
+#guard events (mainOf "return g.b;" bfSrc) = some (2, [.vread 4096 4 3089])
+#guard events (mainOf "g.b = 5; return 0;" bfSrc) = some (0, [.vread 4096 4 3089, .vwrite 4096 4 3113])
+#guard events (mainOf "g.b += 5; return 0;" bfSrc) = some (0, [.vread 4096 4 3089, .vwrite 4096 4 3129])
+#guard events (mainOf "return g.b++ + g.a + g.c;" bfSrc) = some (6, [.vread 4096 4 3089, .vwrite 4096 4 3097])
 -- a volatile structure
 #guard events (mainOf "g.b = 5; g.c = 1; return g.b++;"
     "volatile struct r { unsigned a : 8; unsigned b : 16; unsigned c : 4; } g = { 1, 2, 3 };")
-  = some (5, [.vread 4124 4 50332161, .vwrite 4124 4 50332929, .vread 4124 4 50332929, .vwrite 4124 4 16778497,
-              .vread 4124 4 16778497, .vwrite 4124 4 16778753])
+  = some (5, [.vread 4096 4 50332161, .vwrite 4096 4 50332929, .vread 4096 4 50332929, .vwrite 4096 4 16778497,
+              .vread 4096 4 16778497, .vwrite 4096 4 16778753])
 -- a bit-field of a whole unit is written without a read
 #guard events (mainOf "g.b = 5; g.c = 1; return g.b++;"
     "volatile struct r { unsigned a : 8; unsigned : 0; unsigned b : 32; unsigned c : 4; } g = { 1, 2, 3 };")
-  = some (5, [.vwrite 4128 4 5, .vread 4132 4 3, .vwrite 4132 4 1, .vread 4128 4 5, .vwrite 4128 4 6])
+  = some (5, [.vwrite 4100 4 5, .vread 4104 4 3, .vwrite 4104 4 1, .vread 4100 4 5, .vwrite 4100 4 6])
 #guard val "struct s { volatile int b : 3; volatile long long w : 40; } v = { -3, 5 }; \
             v.b++; v.w -= 1LL << 39; return v.b + 2 + (v.w == 5 - (1LL << 39)) * 10 + (v.w < 0) * 20;" = "exit 30"
 #guard val "struct s { volatile int b : 3; volatile long long w : 40; } v = { -3, 5 }; \

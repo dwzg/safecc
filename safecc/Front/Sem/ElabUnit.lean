@@ -4537,73 +4537,21 @@ theorem elabUnit_progG (hs : PSane dm) {tu : Ast.TransUnit} {fs : List (String �
   obtain ⟨⟨u2', s2'⟩, h2', h2⟩ := bind_ok.1 h2
   obtain ⟨⟨u1, s1⟩, h1', h2'⟩ := bind_ok.1 h2'
   obtain ⟨⟨u0, s0⟩, h0, h1'⟩ := bind_ok.1 h1'
-  obtain ⟨hdo, huA⟩ := lunit_some hu
+  have huA := lunit_some hu
   let sI : Elab.St :=
     { dm := dm, multi := decide False, files := (List.map (fun x => x.fst) [("", tu)]).toArray }
-  let sA : Elab.St :=
-    { dm := dm, multi := decide False, files := (List.map (fun x => x.fst) [("", tu)]).toArray,
-      links := [(Elab.scratchName, Elab.scratchName, false)],
-      ids := [[(Elab.scratchName, .var Elab.scratchName { ty := .int .ullong } true)]],
-      objs := #[{ name := Elab.scratchName, ty := { ty := .int .ullong }, tentative := true }] }
-  dsimp only at h0
-  have hany : ∀ {α : Type} (p : α → Bool), (#[] : Array α).any p = false := by
-    intro α p; simp
-  simp only [Elab.St.isGlobalName, hany, Bool.or_false, Bool.false_eq_true,
-    ↓reduceIte, List.reverse_cons, List.reverse_nil, List.nil_append] at h0
-  change (forIn (Ast.unitDecls tu') PUnit.unit _ : Elab.E PUnit) sA = Except.ok (u0, s0) at h0
-  have hsin : scratchId ∈ os.map (·.name) := lunitA_objSub huA _ (List.mem_singleton_self _)
-    (by simp [withScratch, scratchObj, PEnv.bind])
-  have hinit : UInv dm ptrs fs [] os [(scratchObj (ptrs scratchId), true)]
-      (withScratch { ids := fun _ => none } (ptrs scratchId)) sA :=
+  change (forIn (Ast.unitDecls tu') PUnit.unit _ : Elab.E PUnit) sI = Except.ok (u0, s0) at h0
+  have hinit : UInv dm ptrs fs [] os [] { ids := fun _ => none } sI :=
     ⟨⟨rfl, rfl, (FileTags.init (s := sI) (dm := dm) rfl rfl rfl rfl rfl rfl rfl rfl rfl).keep rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
           rfl rfl, (by simp), rfl, rfl, (fun _ => rfl),
-      (fun y d h => by
-        simp only [withScratch, PEnv.bind] at h
-        split at h
-        · cases h; subst_vars; exact .inr (.inl ⟨_, _, rfl, hsin⟩)
-        · cases h),
-      (fun y _ _ h => by
-        simp only [withScratch, PEnv.bind] at h
-        split at h <;> cases h),
-      (fun y _ _ _ h => by
-        simp only [withScratch, PEnv.bind] at h
-        split at h
-        · cases h; subst_vars
-          exact ⟨by simp [sA, Elab.scratchName, scratchId], by simp [sA, Elab.scratchName, scratchId]⟩
-        · cases h),
-      (fun y _ h => by
-        simp only [withScratch, PEnv.bind] at h
-        split at h <;> cases h),
-      (fun y _ _ h => by
-        simp only [PEnv.tds, withScratch, PEnv.bind] at h
-        split at h <;> simp_all),
-      (fun y _ _ h => by
-        simp only [withScratch, PEnv.bind] at h
-        split at h <;> cases h)⟩,
-      rfl, rfl, (by simp [sA]),
-      ⟨(fun l hl => by
-          simp only [sA, List.mem_singleton] at hl
-          subst hl
-          simp [withScratch, PEnv.bind, Elab.scratchName, scratchId]),
-        (fun y hy _ => by
-          simp only [withScratch, PEnv.bind] at hy
-          split at hy
-          · subst_vars; simp [sA, Elab.scratchName, scratchId]
-          · simp at hy),
-        (fun _ h => by simp [sA] at h), (by simp [sA]),
-        (fun y _ _ _ h => by
-          simp only [withScratch, PEnv.bind] at h
-          split at h <;> cases h)⟩,
-      (fun _ h => by cases h), trivial, rfl,
-      ⟨⟨rfl, rfl, rfl, .inl rfl, rfl, rfl, .inl ⟨rfl, rfl⟩⟩, trivial⟩,
-      (fun p hp => by
-        simp only [List.mem_singleton] at hp
-        subst hp
-        exact .inl bind_ids_self), (fun _ h => by cases h),
-      (fun p hp => by
-        simp only [List.mem_singleton] at hp
-        subst hp
-        exact TExt.refl _),
+      (fun y d h => by cases h), (fun y _ _ h => by cases h), (fun y _ _ _ h => by cases h),
+      (fun y _ h => by cases h), (fun y _ _ h => by cases h), (fun y _ _ h => by cases h)⟩,
+      rfl, rfl, (by simp [sI]),
+      ⟨(fun l hl => by cases hl), (fun y hy _ => by simp at hy),
+        (fun _ h => by simp [sI] at h), (by simp [sI]), (fun y _ _ _ h => by cases h)⟩,
+      (fun _ h => by cases h), trivial, rfl, trivial,
+      (fun p hp => by cases hp), (fun _ h => by cases h),
+      (fun p hp => by cases hp),
       by simp⟩
   cases u0
   obtain ⟨σ', acc, hI, hOS⟩ := unit_loop hs hnd (fun l specs d kr body u s r s' h => by
