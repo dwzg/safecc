@@ -121,7 +121,10 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
    - *Implementation-defined choices* (J.3.4).
      - The execution character set is Unicode: UTF-8 in character
        strings, UTF-16 in `char16_t` strings, code points in `wchar_t`
-       (`int`) and `char32_t` strings.
+       and `char32_t` strings. The types are those of Linux on RISC-V:
+       `wchar_t` is `int`, `char16_t` is `unsigned short`, and `char32_t`
+       is `unsigned int`. (gcc for bare machines takes `unsigned long` for
+       `char32_t` on RV32.)
      - An integer character constant of several characters, or of a
        character that is not one byte (it stands for its UTF-8 bytes),
        has the value of its bytes as the digits of a number in base 256,
@@ -579,7 +582,8 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
      (`__STDC_NO_COMPLEX__`; no freestanding implementation needs them,
      §4p6), variable length arrays (`__STDC_NO_VLA__`), `_Atomic`
      (`__STDC_NO_ATOMICS__`), alignments stricter than 16 (extended
-     alignments, §6.2.8p3). An enumerated type is `int` (§6.7.2.2p4).
+     alignments, §6.2.8p3). An enumerated type is `int` (§6.7.2.2p4);
+     gcc takes `unsigned int` for one without a negative value.
    - *What is proved.* A semantics of the surface language is written
      from the standard, fragment by fragment (`safecc.Front.Sem`), and
      the elaborator is proved against it. The first fragment is the

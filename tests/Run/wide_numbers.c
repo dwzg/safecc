@@ -1,0 +1,27 @@
+/* dates over 64-bit seconds, decimal and binary formatting, fixed point, CORDIC, rationals and a 64-bit calculator */
+typedef long long i64; typedef unsigned long long u64; typedef unsigned u32;
+static char buf[2048]; static int nb; static void ch(int c) { if (nb < 2047) buf[nb++] = (char)c; }
+static void dec(i64 v) { char t[24]; int n = 0; u64 u = v < 0 ? -(u64)v : (u64)v; if (v < 0) ch('-'); do t[n++] = (char)('0' + u % 10); while (u /= 10); while (n) ch(t[--n]); }
+static void hex(u64 v) { int i, on = 0; for (i = 60; i >= 0; i -= 4) { int d = (int)(v >> i & 15); if (d || on || !i) { ch("0123456789abcdef"[d]); on = 1; } } }
+static void pad(int v, int n) { int p = 1, i; for (i = 1; i < n; i++) p *= 10; for (; p; p /= 10) ch('0' + v / p % 10); }
+struct tm_ { i64 year; int mon, day, h, m, s, wd; };
+static struct tm_ civil(i64 t) { struct tm_ r; i64 d = t / 86400, s = t % 86400, era; u32 doe, yoe, doy, mp; if (s < 0) { s += 86400; d--; } r.wd = (int)((d % 7 + 11) % 7); d += 719468; era = (d >= 0 ? d : d - 146096) / 146097; doe = (u32)(d - era * 146097); yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365; doy = doe - (365 * yoe + yoe / 4 - yoe / 100); mp = (5 * doy + 2) / 153; r.day = (int)(doy - (153 * mp + 2) / 5 + 1); r.mon = (int)(mp < 10 ? mp + 3 : mp - 9); r.year = (i64)yoe + era * 400 + (r.mon <= 2); r.h = (int)(s / 3600); r.m = (int)(s / 60 % 60); r.s = (int)(s % 60); return r; }
+static i64 days(i64 y, int m, int d) { i64 era; u32 yoe, doy; y -= m <= 2; era = (y >= 0 ? y : y - 399) / 400; yoe = (u32)(y - era * 400); doy = (153 * (u32)(m > 2 ? m - 3 : m + 9) + 2) / 5 + (u32)d - 1; return era * 146097 + (i64)(yoe * 365 + yoe / 4 - yoe / 100 + doy) - 719468; }
+typedef i64 fx; /* 32.32 */
+static fx fmul(fx a, fx b) { int neg = (a < 0) != (b < 0); u64 x = a < 0 ? -(u64)a : (u64)a, y = b < 0 ? -(u64)b : (u64)b, r = ((x >> 32) * (y >> 32) << 32) + (x >> 32) * (y & 0xffffffffu) + (x & 0xffffffffu) * (y >> 32) + ((x & 0xffffffffu) * (y & 0xffffffffu) >> 32); return neg ? -(fx)r : (fx)r; }
+static fx fdiv(fx a, fx b) { int neg = (a < 0) != (b < 0), i; u64 n = a < 0 ? -(u64)a : (u64)a, d = b < 0 ? -(u64)b : (u64)b, q = n / d, r = n % d; for (i = 0; i < 32; i++) { q <<= 1; r <<= 1; if (r >= d) { r -= d; q |= 1; } } return neg ? -(fx)q : (fx)q; }
+static fx fexp(fx x) { fx s = 1LL << 32, t = s; int i; for (i = 1; i < 24; i++) { t = fmul(t, x) / i; s += t; } return s; }
+static fx fsqrt(fx x) { u64 v = (u64)x, r = 0, b = 1ULL << 62; int i; while (b > v) b >>= 2; while (b) { if (v >= r + b) { v -= r + b; r = (r >> 1) + b; } else r >>= 1; b >>= 2; } for (i = 0; i < 16; i++) { r <<= 1; v <<= 2; if (v >= (r << 1 | 1)) { v -= r << 1 | 1; r |= 1; } } return (fx)(r << 0); }
+static void fput(fx v) { int i; u64 u = v < 0 ? -(u64)v : (u64)v; if (v < 0) ch('-'); dec((i64)(u >> 32)); ch('.'); u &= 0xffffffffu; for (i = 0; i < 8; i++) { u *= 10; ch('0' + (int)(u >> 32)); u &= 0xffffffffu; } }
+static const char *src; static i64 expr(void);
+static i64 prim(void) { i64 v = 0; while (*src == ' ') src++; if (*src == '(') { src++; v = expr(); src++; return v; } if (*src == '-') { src++; return -prim(); } if (*src == '~') { src++; return ~prim(); } if (src[0] == '0' && src[1] == 'x') { for (src += 2;; src++) { int c = *src; if (c >= '0' && c <= '9') c -= '0'; else if (c >= 'a' && c <= 'f') c -= 'a' - 10; else break; v = (i64)((u64)v << 4 | (u32)c); } return v; } while (*src >= '0' && *src <= '9') v = v * 10 + (*src++ - '0'); return v; }
+static i64 term(void) { i64 v = prim(); for (;;) { i64 w; char c; while (*src == ' ') src++; c = *src; if (c != '*' && c != '/' && c != '%') return v; src++; w = prim(); if (c == '*') v *= w; else if (c == '/') v /= w; else v %= w; } }
+static i64 sum(void) { i64 v = term(); for (;;) { while (*src == ' ') src++; if (*src == '+') { src++; v += term(); } else if (*src == '-') { src++; v -= term(); } else return v; } }
+static i64 expr(void) { i64 v = sum(); for (;;) { i64 w; char c; while (*src == ' ') src++; c = *src; if (c == '<' || c == '>') { src += 2; w = sum(); if (c == '<') v = (i64)((u64)v << w); else v >>= w; } else if (c == '&') { src++; v &= sum(); } else if (c == '|') { src++; v |= sum(); } else if (c == '^') { src++; v ^= sum(); } else return v; } }
+int main(void) { static const i64 ts[] = {0, -1, 951782400, 2147483647, 4102444799LL, -62135596800LL, 253402300799LL, -99999999999LL, 1000000000000LL}; static const char *const es[] = {"1+2*3", "(1<<40)-1", "-7/2", "-7%3", "0x7fffffffffffffff ^ -1", "123456789012*1000003 % 998244353", "~0>>63", "((5-9)*(1<<33))/3", "0xffffffff+1", "-9000000000000000000/7%1000000007"}; u32 i; u32 h = 0; i64 a, b;
+  for (i = 0; i < sizeof ts / sizeof *ts; i++) { struct tm_ c = civil(ts[i]); if ((days(c.year, c.mon, c.day) * 86400 + c.h * 3600 + c.m * 60 + c.s) != ts[i]) return 1; dec(c.year); ch('-'); pad(c.mon, 2); ch('-'); pad(c.day, 2); ch('T'); pad(c.h, 2); pad(c.m, 2); pad(c.s, 2); ch('0' + c.wd); ch(' '); }
+  for (i = 0; i < sizeof es / sizeof *es; i++) { src = es[i]; a = expr(); dec(a); ch('='); hex((u64)a); ch(' '); }
+  for (i = 1; i < 12; i++) { fx x = (fx)i << 31; fput(fexp(x / 4)); ch(' '); fput(fsqrt(x)); ch(' '); fput(fdiv(x - (3LL << 32), (fx)i << 30)); ch(' '); fput(fmul(-x, x)); ch(' '); }
+  a = 0; b = 1; for (i = 0; i < 91; i++) { i64 t = a + b; a = b; b = t; } dec(b); ch('/'); dec(a); dec((i64)(1ULL << 63)); hex(~0ULL);
+  for (i = 0; i < (u32)nb; i++) h = h * 31 + (unsigned char)buf[i];
+  return (int)((h ^ h >> 11 ^ h >> 22) & 127) + 100; }
