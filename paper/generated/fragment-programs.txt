@@ -78,6 +78,7 @@ tests/Run/ordinary/rpn_calc.c
 tests/Run/ordinary/sorting.c
 tests/Run/ordinary/strings_by_hand.c
 tests/Run/ordinary/words.c
+tests/Run/param_or_type.c
 tests/Run/place_left.c
 tests/Run/pointers.c
 tests/Run/reject/reserved_enum.c
@@ -99,6 +100,7 @@ tests/Run/rewrite_s_auto.c
 tests/Run/rewrite_s_extern_static.c
 tests/Run/rewrite_s_reg_array_ptr.c
 tests/Run/rewrite_s_typedef.c
+tests/Run/rewrite_t_composite.c
 tests/Run/rewrite_t_quals.c
 tests/Run/rewrite_t_tag_inner.c
 tests/Run/safe/array_decay.c

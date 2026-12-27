@@ -38,6 +38,7 @@ tests/Run/control.c	inside	inside	0
 tests/Run/conversions.c	inside	inside	0	
 tests/Run/core_names.c	inside	inside	0	
 tests/Run/decl_scopes.c	lunit	decl:block-extern	7	extern int a
+tests/Run/declarator_forms.c	lunit	expr:cast-type-name	28	statement: (const int)&m [const int]
 tests/Run/declarators.c	lunit	fundef:declarator	16	static int row
 tests/Run/discarded_no_value.c	inside	inside	0	
 tests/Run/else_nearest.c	inside	inside	0	
@@ -98,8 +99,8 @@ tests/Run/ordinary/rpn_calc.c	inside	inside	0
 tests/Run/ordinary/sorting.c	inside	inside	0	
 tests/Run/ordinary/strings_by_hand.c	inside	inside	0	
 tests/Run/ordinary/words.c	inside	inside	0	
-tests/Run/param_or_type.c	lunit	file:typedef	11	typedef int f7:0:13
-tests/Run/paren_name.c	lunit	fundef:return-or-param-type	6	static int f
+tests/Run/param_or_type.c	inside	inside	0	
+tests/Run/paren_name.c	lunit	fundef:old-style	8	
 tests/Run/place_left.c	inside	inside	0	
 tests/Run/pointers.c	inside	inside	0	
 tests/Run/pragma_register.c	lunit	fundef:old-style	13	
@@ -304,7 +305,7 @@ tests/Run/reject/rewrite_array_incomplete_p.c	elab	elab	0	line 2: an array of el
 tests/Run/reject/rewrite_array_incomplete.c	elab	elab	0	line 2: an array of elements of the incomplete or function type int[] (C17 6.7.6.2p1) | lunit0: file:prototype line 2
 tests/Run/reject/rewrite_array_incomplete2.c	elab	elab	0	line 2: an array of elements of the incomplete or function type int[] (C17 6.7.6.2p1) | lunit0: file:prototype line 2
 tests/Run/reject/rewrite_array_incomplete3.c	elab	elab	0	line 2: an array of elements of the incomplete or function type struct inc (C17 6.7.6.2p1) | lunit0: file:prototype line 2
-tests/Run/reject/rewrite_array_struct.c	elab	elab	0	line 2: an array of elements of the incomplete or function type struct inc (C17 6.7.6.2p1) | lunit0: fundef:return-or-param-type line 2
+tests/Run/reject/rewrite_array_struct.c	elab	elab	0	line 2: an array of elements of the incomplete or function type struct inc (C17 6.7.6.2p1) | lunit0: fun:more-than-8-params line 2
 tests/Run/reject/rewrite_array_typedef.c	elab	elab	0	line 2: an array of elements of the incomplete or function type int[] (C17 6.7.6.2p1) | lunit0: file:typedef line 2
 tests/Run/reject/rewrite_array_void_p.c	elab	elab	0	line 2: an array of elements of the incomplete or function type void (C17 6.7.6.2p1) | lunit0: fundef:return-or-param-type line 2
 tests/Run/reject/rewrite_array_void.c	elab	elab	0	line 2: an array of elements of the incomplete or function type void (C17 6.7.6.2p1) | lunit0: file:prototype line 2
@@ -325,7 +326,7 @@ tests/Run/reject/rewrite_incomplete.c	elab	elab	0	line 2: an initializer for the
 tests/Run/reject/rewrite_inner_size.c	elab	elab	0	line 2: in function 'g': the type int[] is incomplete or not an object type | lunit0: decl:block-extern line 2
 tests/Run/reject/rewrite_nested_size.c	elab	elab	0	line 2: in function 'g': the type int[] is incomplete or not an object type | lunit0: decl:block-extern line 2
 tests/Run/reject/rewrite_nonconst.c	elab	elab	0	line 2: the initializer of an object with static storage duration is not a constant expression (C17 6.7.9p4) | lunit0: init:not-constant line 0
-tests/Run/reject/rewrite_proto_array_struct.c	elab	elab	0	line 2: an array of elements of the incomplete or function type struct inc (C17 6.7.6.2p1) | lunit0: file:static-prototype line 2
+tests/Run/reject/rewrite_proto_array_struct.c	elab	elab	0	line 2: an array of elements of the incomplete or function type struct inc (C17 6.7.6.2p1) | lunit0: fun:more-than-8-params line 2
 tests/Run/reject/rewrite_proto_conflict_p.c	elab	elab	0	line 2: 'f' is declared with the types int(int, int, int, int, int, int, int, int, int) and int(int, int, int, int, int, int, int, int, long) (C17 6.7p4) | luni
 tests/Run/reject/rewrite_proto_noproto.c	elab	elab	0	line 2: in function 'k': a call with the wrong number of arguments (C17 6.5.2.2p2) | lunit0: file:prototype line 2
 tests/Run/reject/rewrite_proto_order.c	elab	elab	0	line 2: 'f' is declared with the types int(int, int, int, int, int, int, int, int, long) and int(int, int, int, int, int, int, int, long, int) (C17 6.7p4) | lun
@@ -416,7 +417,7 @@ tests/Run/rewrite_s_auto.c	inside	inside	0
 tests/Run/rewrite_s_extern_static.c	inside	inside	0	
 tests/Run/rewrite_s_reg_array_ptr.c	inside	inside	0	
 tests/Run/rewrite_s_typedef.c	inside	inside	0	
-tests/Run/rewrite_t_composite.c	lunit	fundef:return-or-param-type	3	int f
+tests/Run/rewrite_t_composite.c	inside	inside	0	
 tests/Run/rewrite_t_nested.c	lunit	file:prototype	3	typedef U f:0:1
 tests/Run/rewrite_t_quals.c	inside	inside	0	
 tests/Run/rewrite_t_tag_inner.c	inside	inside	0	
