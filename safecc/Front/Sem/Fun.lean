@@ -193,7 +193,7 @@ declarators whose qualifiers are `const` or `restrict` (`ptrDecl`), either
   the type pointer to that function type (§6.7.6.3p8).
 Its identifier, its type, and whether it is `const`-qualified. The fragment
 has no `volatile` parameters. -/
-def lparam (dm : DataModel) (ec : String → Option Int) (st : String → Option (CompositeKind × String))
+def lparam1 (dm : DataModel) (ec : String → Option Int) (st : String → Option (CompositeKind × String))
     (td : String → Option (CType × Qual)) :
     Ast.Param → Option (String × CType × Bool)
   | .mk specs (.mk ptrs0 (.ident x)) =>
@@ -223,6 +223,37 @@ def lparam (dm : DataModel) (ec : String → Option Int) (st : String → Option
     (lprotoDecl st td (lnoReg specs) (.mk ptrs (.func (.ident x) pps false))).map fun r =>
       (r.1, .pointer {} (.function r.2.1 r.2.2 false), false)
   | _ => none
+
+/-- A pointer declarator to an identifier in parentheses, with array declarators that have sizes and no qualifiers and function
+declarators around it (§6.7.6.2p1, §6.7.6.3): `(*x)[n]`, `(*x)(params)`. -/
+def arrPtr : Ast.DirectDecl → Bool
+  | .paren (.mk (_ :: _) (.ident _)) => true
+  | .paren (.mk (_ :: _) d) => arrPtr d
+  | .array d [] (some _) => arrPtr d
+  | .func d _ _ => arrPtr d
+  | _ => false
+
+/-- A parameter declaration of a function definition of the fragment: one that `lparam1` reads, or
+* a function, `T x(params)`, whose return and parameter types are those of a function declaration of the
+  fragment (`lprotoDecl`): the parameter is adjusted to a pointer to the function (§6.7.6.3p8); or
+* a pointer to an array or to a function, `T (*x)[n]` (`arrPtr`), as in a declaration of the fragment (`ldeclr`), whose sizes are
+  integer constant expressions greater than zero.
+Its identifier, its type, and whether it is `const`-qualified. -/
+def lparam (dm : DataModel) (ec : String → Option Int) (st : String → Option (CompositeKind × String))
+    (td : String → Option (CType × Qual)) (p : Ast.Param) : Option (String × CType × Bool) :=
+  match lparam1 dm ec st td p with
+  | some r => some r
+  | none =>
+    match p with
+    | .mk specs (.mk ptrs (.func (.ident x) pps false)) =>
+      (lprotoDecl st td (lnoReg specs) (.mk ptrs (.func (.ident x) pps false))).map fun r =>
+        (r.1, .pointer {} (.function r.2.1 r.2.2 false), false)
+    | .mk specs (.mk ptrs dd) =>
+      if arrPtr dd then
+        match ldeclr (lsize dm ec) st td (lnoReg specs) (.mk ptrs dd) with
+        | some (x, .pointer q t, c) => if c.volatile then none else some (x, .pointer q t, c.const)
+        | _ => none
+      else none
 
 /-- The names the implementation gives its own functions and objects:
 those of its floating helper functions (§7.1.3p1), the function `.start`

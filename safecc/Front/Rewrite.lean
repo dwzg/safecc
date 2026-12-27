@@ -20,6 +20,7 @@ has none of the constructs is its own rewriting (`hoistUnit_same`,
 `storeUnit_same`, `packUnit_same`, `protoUnit_same`, and all of them together,
 `unitDecls_plain`), so the meaning of such a unit does not depend on them.
 
+* `parenUnit`: declarators in parentheses (§6.7.6p6).
 * `voidUnit`: functions that are defined without parameters, `int f() {...}` (§6.7.6.3p14).
 * `threadUnit`: `_Thread_local` (§6.7.1, §6.2.4p4).
 * `hoistUnit`: declarations with linkage in a block (§6.2.2p4, p5).
@@ -751,6 +752,86 @@ def threadMixed (tus : List TransUnit) : Option String :=
     ext
   let all := units.flatten
   (all.find? fun (x, t) => t && all.contains (x, false)).map (·.1)
+
+/-! ## Declarators in parentheses
+
+"In the declaration `T D1` where D1 has the form `( D )` then *ident* has the type specified by the declaration
+`T D`. Thus, a declarator in parentheses is identical to the unparenthesized declarator, but the binding of complicated
+declarators may be altered by parentheses" (§6.7.6p6). So `int (max)(int a, int b)` declares what
+`int max(int a, int b)` does, and `int (*p)` what `int *p` does. The parentheses in `int (*p)[3]` and
+`int (*f)(int)` stay, as what follows them would bind to the identifier without them. -/
+
+mutual
+/-- The declarator without the parentheses that may be left out, in the parameters of its function declarators too. -/
+def Declarator.unparen : Declarator → Declarator
+  | .mk ptrs d =>
+    match d.unparen with
+    | .paren (.mk qs e) => .mk (ptrs ++ qs) e
+    | e => .mk ptrs e
+
+@[inherit_doc Declarator.unparen] def DirectDecl.unparen : DirectDecl → DirectDecl
+  | .paren d =>
+    match d.unparen with
+    | .mk [] e => e
+    | d => .paren d
+  | .array d q s => .array d.unparen q s
+  | .func d ps v => .func d.unparen (Param.unparen ps) v
+  | d => d
+
+@[inherit_doc Declarator.unparen] def Param.unparen : List Param → List Param
+  | [] => []
+  | .mk ss d :: ps => .mk ss d.unparen :: Param.unparen ps
+end
+
+mutual
+/-- Whether a declarator has parentheses that may be left out (`Declarator.unparen`). -/
+def Declarator.hasParen : Declarator → Bool
+  | .mk _ (.paren _) => true
+  | .mk _ d => d.hasParen
+
+@[inherit_doc Declarator.hasParen] def DirectDecl.hasParen : DirectDecl → Bool
+  | .paren (.mk [] _) => true
+  | .paren d => d.hasParen
+  | .array d _ _ => d.hasParen
+  | .func d ps _ => d.hasParen || Param.hasParen ps
+  | _ => false
+
+@[inherit_doc Declarator.hasParen] def Param.hasParen : List Param → Bool
+  | [] => false
+  | .mk _ d :: ps => d.hasParen || Param.hasParen ps
+end
+
+/-- The declaration with its declarators without parentheses that may be left out. -/
+def Decl.unparen : Decl → Decl
+  | .decl ss ds => .decl ss (ds.map fun d => { d with d := d.d.unparen })
+  | d => d
+
+/-- Whether a declaration has a declarator that `Decl.unparen` changes. -/
+def Decl.hasParen : Decl → Bool
+  | .decl _ ds => ds.any (·.d.hasParen)
+  | .assert .. => false
+
+/-- Whether the unit has such a declarator, at file scope, in the declarator of a function definition, or in a
+declaration of a block. -/
+def parenAny (tu : TransUnit) : Bool := tu.any fun
+  | .fn _ _ d _ body => d.hasParen || (BlockItem.blockDecls body).any Decl.hasParen
+  | .decl _ d => d.hasParen
+
+/-- The translation unit without the parentheses in declarators that may be left out (`Declarator.unparen`), if it has one
+declarator in each declaration (`extSingle`). -/
+def parenUnit (tu : TransUnit) : TransUnit :=
+  if parenAny tu && tu.all extSingle then
+    tu.map fun
+    | .fn l ss d kr body => .fn l ss d.unparen kr (BlockItem.mapD Decl.unparen body)
+    | .decl l d => .decl l d.unparen
+  else tu
+
+/-- A unit without such declarators is its own `parenUnit`. -/
+theorem parenUnit_same {tu : TransUnit} (h : parenAny tu = false) : parenUnit tu = tu := by
+  simp [parenUnit, h]
+
+theorem parenUnit_multi {tu : TransUnit} (h : tu.all extSingle = false) : parenUnit tu = tu := by
+  simp [parenUnit, h]
 
 /-! ## Storage-class specifiers that say nothing
 

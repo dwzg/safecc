@@ -392,12 +392,12 @@ end
 
 /-! ## Declarators of function definitions -/
 
-/-- The parameter declarations of the fragment (`lparam`): an identifier
+/-- The parameter declarations of the fragment (`lparam1`): an identifier
 with pointer declarators, or array declarators of one, adjusted to a
 pointer (§6.7.6.3p7); or a pointer to a function (§6.7.6.3p8). -/
-theorem lparam_cases {st : String → Option (CompositeKind × String)}
+theorem lparam1_cases {st : String → Option (CompositeKind × String)}
     {td : String → Option (CType × Qual)} {p : Ast.Param}
-    {xt : String × CType × Bool} (h : lparam dm ec st td p = some xt) :
+    {xt : String × CType × Bool} (h : lparam1 dm ec st td p = some xt) :
     (∃ specs ptrs t0 c0, lbaseP st td (lnoReg specs) ptrs = some (t0, c0) ∧
       ptrs.all pquOk = true ∧
       ((∃ ptrs0, p = .mk specs (.mk ptrs0 (.ident xt.1)) ∧ uncount ptrs0 = ptrs ∧
@@ -417,7 +417,7 @@ theorem lparam_cases {st : String → Option (CompositeKind × String)}
   cases dd with
   | ident x =>
     refine .inl ?_
-    simp only [lparam] at h
+    simp only [lparam1] at h
     rcases hb : lbaseP st td (lnoReg specs) (uncount ptrs) with _ | ⟨t0, c0⟩ <;> rw [hb] at h
     · cases h
     · dsimp only at h
@@ -437,7 +437,7 @@ theorem lparam_cases {st : String → Option (CompositeKind × String)}
       · cases h
   | array d q sz =>
     refine .inl ?_
-    simp only [lparam] at h
+    simp only [lparam1] at h
     rcases hb : lbaseP st td (lnoReg specs) ptrs with _ | ⟨t0, c0⟩ <;> rw [hb] at h
     · cases h
     · dsimp only at h
@@ -452,7 +452,7 @@ theorem lparam_cases {st : String → Option (CompositeKind × String)}
       · cases h
   | func d pps v =>
     refine .inr ?_
-    unfold lparam at h
+    unfold lparam1 at h
     split at h
     all_goals first
       | (rename_i specs' ptrs' x pps' he
@@ -462,7 +462,71 @@ theorem lparam_cases {st : String → Option (CompositeKind × String)}
          subst he'
          exact ⟨specs, ptrs, pps, r, tys, rfl, hl, rfl⟩)
       | simp_all
-  | _ => simp [lparam] at h
+  | _ => simp [lparam1] at h
+
+/-- The parameter declarations of the fragment (`lparam`): those of `lparam1_cases`, a function, or a pointer to an
+array. -/
+theorem lparam_cases {st : String → Option (CompositeKind × String)}
+    {td : String → Option (CType × Qual)} {p : Ast.Param}
+    {xt : String × CType × Bool} (h : lparam dm ec st td p = some xt) :
+    lparam1 dm ec st td p = some xt ∨
+    (∃ specs ptrs pps r tys,
+      p = .mk specs (.mk ptrs (.func (.ident xt.1) pps false)) ∧
+      lprotoDecl st td (lnoReg specs) (.mk ptrs (.func (.ident xt.1) pps false)) = some (xt.1, r, tys) ∧
+      xt.2 = (.pointer {} (.function r tys false), false)) ∨
+    ∃ specs ptrs dd q t c, p = .mk specs (.mk ptrs dd) ∧ arrPtr dd = true ∧
+      ldeclr (lsize dm ec) st td (lnoReg specs) (.mk ptrs dd) = some (xt.1, .pointer q t, c) ∧ c.volatile = false ∧
+      xt.2 = (.pointer q t, c.const) := by
+  unfold lparam at h
+  split at h
+  · rename_i r hr
+    cases h
+    exact .inl hr
+  refine .inr ?_
+  split at h
+  · rename_i specs ptrs x pps _
+    obtain ⟨⟨y, r, tys⟩, hl, rfl⟩ := Option.map_eq_some_iff.1 h
+    have he := lprotoDecl_name hl
+    subst he
+    exact .inl ⟨specs, ptrs, pps, r, tys, rfl, hl, rfl⟩
+  · rename_i specs ptrs dd _ _
+    split at h
+    · rename_i ha
+      split at h
+      · rename_i x q t c hd
+        split at h
+        · cases h
+        · rename_i hv
+          cases h
+          exact .inr ⟨specs, ptrs, dd, q, t, c, rfl, ha, hd, by simpa using hv, rfl⟩
+      · cases h
+    · cases h
+
+/-- The elaborator takes nothing from the declarator of a pointer to an array. -/
+theorem stripDirectQuals_arrPtr : ∀ {dd : Ast.DirectDecl}, arrPtr dd = true →
+    stripDirectQuals dd = (dd, []) ∧ bareDecl dd = false
+  | .paren (.mk (_ :: _) (.ident _)), _ => by simp [stripDirectQuals, stripArrayQuals, bareDecl]
+  | .paren (.mk (_ :: _) (.paren d)), h => by
+    have := (stripDirectQuals_arrPtr (dd := .paren d) (by simpa [arrPtr] using h)).1
+    refine ⟨?_, by simp [bareDecl]⟩
+    rw [stripDirectQuals, stripArrayQuals, this]
+  | .paren (.mk (_ :: _) (.array d q sz)), h => by
+    have := (stripDirectQuals_arrPtr (dd := .array d q sz) (by simpa [arrPtr] using h)).1
+    refine ⟨?_, by simp [bareDecl]⟩
+    rw [stripDirectQuals, stripArrayQuals, this]
+  | .paren (.mk (_ :: _) (.func d p v)), h => by
+    have := (stripDirectQuals_arrPtr (dd := .func d p v) (by simpa [arrPtr] using h)).1
+    refine ⟨?_, by simp [bareDecl]⟩
+    rw [stripDirectQuals, stripArrayQuals, this]
+  | .func d p v, h => by
+    have := (stripDirectQuals_arrPtr (dd := d) (by simpa [arrPtr] using h)).1
+    refine ⟨?_, by simp [bareDecl]⟩
+    rw [stripDirectQuals, this]
+  | .array d [] (some _), h => by
+    obtain ⟨h1, h2⟩ := stripDirectQuals_arrPtr (dd := d) (by simpa [arrPtr] using h)
+    simp [stripDirectQuals, h1, h2, bareDecl]
+  | .ident _, h | .none, h | .paren (.mk [] _), h | .array _ (_ :: _) _, h | .array _ [] none, h
+  | .paren (.mk (_ :: _) .none), h => by simp [arrPtr] at h
 
 /-- The elaborator takes from a parameter's declarator of the fragment
 the keywords `static`, `const` and `restrict` that `pstatic` takes (§6.7.6.3p7), and
@@ -610,7 +674,58 @@ theorem elabParams_ok {st : String → Option (CompositeKind × String)}
     cases n with
     | zero => rw [elabParams] at h; exact absurd h err_ok
     | succ n =>
-    rcases lparam_cases hp with hp' | ⟨specs, ptrs, pps, rt, tys, rfl, hl, he⟩
+    -- a function, or a pointer to an array: the declarator gives the type, which is adjusted
+    have more : ∀ (specs : List Ast.Spec) (d : Ast.Declarator) (t0 : CType) (c0 : Qual) (T : QType),
+        p = .mk specs d → (∃ ps, lbaseP st td (lnoReg specs) ps = some (t0, c0)) →
+        stripArrayQuals d = (d, []) → stripCount d = d →
+        (∀ (n : Nat) (di : DeclInfo) (s' : Elab.St),
+          elabDeclarator n { ty := t0, const := c0.const, volatile := c0.volatile } d s = .ok (di, s') →
+          s' = s ∧ di.name = some x ∧ di.ty = T) →
+        adjustParam T = { ty := t, const := cq } →
+        ParamsIn s s' ∧ r = ((x, t, cq) :: L').map paramQ := by
+      intro specs d t0 c0 T hpe hb hsq hsc hdi hadj
+      subst hpe
+      rw [elabParams] at h
+      simp only [bind, StateT.bind, Except.bind] at h
+      obtain ⟨⟨info, s1⟩, h1, h⟩ := bind_ok.1 h
+      obtain ⟨rfl, sg, rfl, hsg⟩ := elabSpecs_reg hb ht htd h1
+      simp only [Bool.false_eq_true, ↓reduceIte, bne_self_eq_false, Bool.or_self] at h
+      replace h := regMatch hsg h
+      simp only [hsq, List.contains_nil, Bool.false_eq_true, ↓reduceIte, Ast.countOf,
+        List.findSome?_nil, Option.isSome_none, hsc, List.isEmpty_nil] at h
+      obtain ⟨di, s2, h2, h4⟩ := stbind_ok h
+      clear h
+      obtain ⟨rfl, hn, hty⟩ := hdi _ _ _ h2
+      obtain ⟨_, sb, hbp, h⟩ := stbind_ok h4
+      clear h4
+      rw [hn, hty, hadj] at hbp
+      obtain ⟨kb, tb, db, ib⟩ := bindParam_ok hne hbp
+      obtain ⟨r', s3, h3, h⟩ := stbind_ok h
+      obtain ⟨k3, rfl⟩ := elabParams_ok hs hfp ps _ _ L' n _ s3 r' (hsh.hide _) (ib _ _ hdm) hL' (tb _ ht) (db _ htd)
+        kb.ne h3
+      simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
+      obtain ⟨rfl, rfl⟩ := h
+      exact ⟨kb.trans k3, by simp only [List.map_cons, paramQ, hn, hty, hadj]⟩
+    rcases lparam_cases hp with hp | ⟨specs, ptrs, pps, rt, tys, rfl, hl, he⟩ |
+      ⟨specs, ptrs, dd, q, u, c, rfl, harr, hl, hv, he⟩
+    rotate_left
+    · simp only [Prod.mk.injEq] at he
+      obtain ⟨rfl, rfl⟩ := he
+      obtain ⟨t0, c0, -, hb, hpt, hps, rfl⟩ := lprotoDecl_fixed hl
+      refine more specs _ t0 c0 { ty := .function (ptrDecl (t0, c0) ptrs).1 tys false } rfl hb.lbaseP (by simp [stripArrayQuals, stripDirectQuals])
+        (by simp [stripCount, bareDecl]) (fun n di s' h1 => ?_) rfl
+      have hva : (false && tys.isEmpty) = false := rfl
+      obtain ⟨h1, h2, h3, -⟩ := elabDeclarator_proto hsh (hb.baseTy hsh) hpt hps hva ht htd h1
+      exact ⟨h1, h2, h3⟩
+    · simp only [Prod.mk.injEq] at he
+      obtain ⟨rfl, rfl⟩ := he
+      obtain ⟨qs, t0, c0, hb, hd⟩ := ldeclr_elab hl
+      obtain ⟨h1, h2⟩ := stripDirectQuals_arrPtr harr
+      refine more specs _ t0 c0 { ty := .pointer q u, const := c.const, volatile := c.volatile } rfl ⟨qs, hb⟩
+        (by simp [stripArrayQuals, h1]) (by simp [stripCount, h2]) (fun n di s' h1 => ?_) (by simp [adjustParam, hv])
+      obtain ⟨hs1, rfl⟩ := hd s (sizeOk_lsize hs hdm) ht htd _ _ _ h1
+      exact ⟨hs1, rfl, rfl⟩
+    rcases lparam1_cases hp with hp' | ⟨specs, ptrs, pps, rt, tys, rfl, hl, he⟩
     rotate_left
     · obtain ⟨sb, res', hb, h1, rfl⟩ := hfp st td specs ptrs x pps rt tys ps n s s' r hsh ht htd hl h
       obtain ⟨kb, tb, db, ib⟩ := bindParam_ok hne hb
@@ -798,7 +913,21 @@ theorem lparam_some {st : String → Option (CompositeKind × String)}
     {td : String → Option (CType × Qual)} (hsh : TdShape td) {p : Ast.Param}
     {xt : String × CType × Bool} (h : lparam dm ec st td p = some xt) :
     ∃ specs d, p = .mk specs d ∧ specs ≠ [] ∧ baseTy xt.2.1 = true := by
-  rcases lparam_cases h with h' | ⟨specs, ptrs, pps, r, tys, rfl, hl, he⟩
+  have hproto : ∀ {ptrs : List (List String)} {x : String} {pps : List Ast.Param} {r : String × CType × List CType},
+      lprotoDecl st td [] (.mk ptrs (.func (.ident x) pps false)) = some r → False := by
+    intro ptrs x pps r hl
+    unfold lprotoDecl at hl
+    rcases hb : lbaseP st td [] ptrs with _ | tc
+    · simp [hb, voidSpecs] at hl
+    · exact lbaseP_ne_nil hb
+  rcases lparam_cases h with h | ⟨specs, ptrs, pps, r, tys, rfl, hl, he⟩ | ⟨specs, ptrs, dd, q, t, c, rfl, -, hl, -, he⟩
+  rotate_left
+  · exact ⟨_, _, rfl, fun e => by subst e; exact hproto hl, by rw [he]; rfl⟩
+  · refine ⟨_, _, rfl, fun e => ?_, by rw [he]; rfl⟩
+    subst e
+    obtain ⟨_, _, _, hb, -⟩ := ldeclr_elab hl
+    exact lbaseP_ne_nil hb
+  rcases lparam1_cases h with h' | ⟨specs, ptrs, pps, r, tys, rfl, hl, he⟩
   rotate_left
   · refine ⟨_, _, rfl, ?_, by rw [he]; rfl⟩
     rintro rfl

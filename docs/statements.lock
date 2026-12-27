@@ -6473,7 +6473,7 @@ kind: def
 universes: []
 axioms: Classical.choice, Quot.sound, propext
 type-digest: e1f0e46b4dd60317e48c9964fd19a0d028cddb9ac003709a5b643b31d993a6bc
-body-digest: f9b29450840090894beaa946f91cb79f06d0444ad3ec6fe29fd1bb26bb00d1b9
+body-digest: a694958ecc4e2addb89bbd791c1c63f8e0dd9186246cde6a629917d13191fef9
 body-aux: safecc.Front.Sem.lunitA._f, safecc.Front.Sem.lunitA.match_1, safecc.Front.Sem.lunitA.match_11, safecc.Front.Sem.lunitA.match_13, safecc.Front.Sem.lunitA.match_15, safecc.Front.Sem.lunitA.match_17, safecc.Front.Sem.lunitA.match_3, safecc.Front.Sem.lunitA.match_5, safecc.Front.Sem.lunitA.match_7, safecc.Front.Sem.lunitA.match_9
 type:
     safecc.C.DataModel →
@@ -6497,7 +6497,7 @@ kind: def
 universes: []
 axioms: Classical.choice, Quot.sound, propext
 type-digest: 250698be4fd9e7210f2c74cc8a67cff0c99cb33cc3955919c6429a75d7319cdf
-body-digest: 74f4e82db4d7853fc2db2858e168fa0fdeac9ef1152a6c7363be6ba2cdd8a2da
+body-digest: 4534c52c3634bd2c673c5b561ce53edead3edd04937142a821d5a7e1e6a992b8
 body-aux: safecc.Front.Sem.lfileDecl.match_1, safecc.Front.Sem.lfileDecl.match_3, safecc.Front.Sem.lfileDecl.match_5
 type:
     (safecc.Front.Ast.Expr → Option Int) →
@@ -7495,7 +7495,7 @@ kind: def
 universes: []
 axioms: Classical.choice, Quot.sound, propext
 type-digest: 2a4bdb93700cd21e660126549800283a4f6d392a3d8fcf9084b3e3e7cb15d438
-body-digest: 728ca9a1035dbf937b9cdef1cb9ff6c680bb1534d0b19526e212e817c4f9a596
+body-digest: 1f6efe9cff0eac3fdb3a9f674201d530024cb627adb21c44bba9bc4c29ed91fc
 type:
     safecc.Front.Ast.TransUnit → safecc.Front.Ast.TransUnit
 body:
@@ -7510,7 +7510,8 @@ body:
                     (safecc.Front.Ast.fwdUnit List.nil
                       (safecc.Front.Ast.storeUnit
                         (safecc.Front.Ast.hoistUnit
-                          (safecc.Front.Ast.threadUnit (safecc.Front.Ast.volUnit (safecc.Front.Ast.voidUnit tu))))))))))))
+                          (safecc.Front.Ast.threadUnit
+                            (safecc.Front.Ast.volUnit (safecc.Front.Ast.voidUnit (safecc.Front.Ast.parenUnit tu)))))))))))))
 
 ## safecc.Front.Ast.strDecls
 kind: def

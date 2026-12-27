@@ -509,11 +509,13 @@ def voidSpecs : List Ast.Spec → Bool
   | _ => false
 
 /-- Whether a parameter of a function may be declared as an array of
-elements of the type `t` in the fragment (§6.7.6.2p1): of a scalar type, or
+elements of the type `t` in the fragment (§6.7.6.2p1): of a scalar type, a structure or union type, or
 of arrays of a known size, as a typedef name may name them (§6.7.8p3). An
-array type of unknown size is incomplete (§6.7.6.2p4). -/
+array type of unknown size is incomplete (§6.7.6.2p4). That a structure or union type is complete here is a
+constraint (§6.7.6.2p1) that is left to the implementation: the parameter is a pointer to the type in any case. -/
 def parElTy : CType → Bool
   | .array _ n => n != 0
+  | .composite .. => true
   | t => scalarTy t
 
 /-- The size of the array declarator of a parameter of a function
@@ -695,13 +697,59 @@ def lptrArr (sz : Ast.Expr → Option Int) :
     | none => none
   | _, _ => none
 
+/-- Whether an array may have elements of the type `t` (§6.7.6.2p1), as far as the type itself says it: no function,
+not `void`, and no array of unknown size. That a structure or union type is complete is said by `ldeclOk`, or left to the
+implementation where the array is only pointed to. -/
+def lelTy : CType → Bool
+  | .void | .function .. => false
+  | .array _ n => n != 0
+  | _ => true
+
+mutual
+/-- The identifier that a declarator declares, the type that it gives it, from the type `tc` of the specifiers, and the
+qualifiers of that type (§6.7.6p5): the pointer declarators first, each making a pointer (§6.7.6.1p1), of which the first
+may not be a `restrict`-qualified one to a function (§6.7.3p2); then the direct declarator. -/
+def ldcl (sz : Ast.Expr → Option Int) (st : String → Option (CompositeKind × String))
+    (td : String → Option (CType × Qual)) : CType × Qual → Ast.Declarator → Option (String × CType × Qual)
+  | tc, .mk ptrs d => if ptrs.all pquOk && !restrictFn tc.1 ptrs then ldclD sz st td (ptrDecl tc ptrs) d else none
+
+/-- `ldcl` for a direct declarator, from the outside in: an array of `sz` elements, more than none, of a type that an array may
+have (`lelTy`, §6.7.6.2p1), whose qualifiers are those of the elements (§6.7.3p9); a function that returns neither an array nor a
+function (`retTy`, §6.7.6.3p1), with a parameter type list of the fragment and no ellipsis (`lprotoParams`), whose
+return type is unqualified (§6.7.6.3p5); a declarator in parentheses (§6.7.6p6); the identifier. -/
+def ldclD (sz : Ast.Expr → Option Int) (st : String → Option (CompositeKind × String))
+    (td : String → Option (CType × Qual)) : CType × Qual → Ast.DirectDecl → Option (String × CType × Qual)
+  | tc, .ident x => some (x, tc)
+  | tc, .paren d => ldcl sz st td tc d
+  | tc, .array d [] (some e) =>
+    match sz e with
+    | some v => if 0 < v && lelTy tc.1 then ldclD sz st td (.array tc.1 v.toNat, tc.2) d else none
+    | none => none
+  | tc, .func d pps false =>
+    match lprotoParams st td pps with
+    | some ts => if retTy tc.1 && decide (pps.filterMap paramIdent).Nodup then ldclD sz st td (.function tc.1 ts false, {}) d else none
+    | none => none
+  | _, _ => none
+end
+
+/-- The declaration of an object by a declarator of any form (`ldcl`), from specifiers that name a type (`lbaseP`) or
+`void` (`voidSpecs`): its type is neither `void` nor that of a function (§6.7p7, §6.2.5p1). -/
+def ldeclr2 (sz : Ast.Expr → Option Int) (st : String → Option (CompositeKind × String))
+    (td : String → Option (CType × Qual)) (specs : List Ast.Spec) (d : Ast.Declarator) : Option (String × CType × Qual) :=
+  match (if voidSpecs specs then some (.void, {}) else lbaseP st td specs d.1) with
+  | some tc =>
+    match ldcl sz st td tc d with
+    | some r => if funTy r.2.1 || r.2.1 == .void then none else some r
+    | none => none
+  | none => none
+
 /-- The declaration specifiers `specs`, which name a type, and a declarator
 of a declaration of the fragment (§6.7.6): one that `ldeclr1` reads, or a
 pointer to an array, `T (*x)[n]` (`lptrArr`), whose elements have the
 qualifiers that the specifiers and the pointer declarators before
 the parentheses give (§6.7.3p9). Its identifier, its type, and the
 qualifiers of that type. -/
-def ldeclr (sz : Ast.Expr → Option Int) (st : String → Option (CompositeKind × String))
+def ldeclr12 (sz : Ast.Expr → Option Int) (st : String → Option (CompositeKind × String))
     (td : String → Option (CType × Qual)) (specs : List Ast.Spec) (d : Ast.Declarator) :
     Option (String × CType × Qual) :=
   match ldeclr1 sz st td specs d with
@@ -723,10 +771,58 @@ def ldeclr (sz : Ast.Expr → Option Int) (st : String → Option (CompositeKind
         else none
       | none => none
 
-/-- What a pointer to an array reads (`ldeclr`). -/
-theorem ldeclr_some {sz : Ast.Expr → Option Int} {st : String → Option (CompositeKind × String)}
+/-- The declaration specifiers `specs` and a declarator of a declaration of the fragment (§6.7.6): those of
+`ldeclr12`, which are the usual ones, or any other (`ldeclr2`), as `int (*(*p)(int))(int)`. Its identifier, its type,
+and the qualifiers of that type. -/
+def ldeclr (sz : Ast.Expr → Option Int) (st : String → Option (CompositeKind × String))
+    (td : String → Option (CType × Qual)) (specs : List Ast.Spec) (d : Ast.Declarator) :
+    Option (String × CType × Qual) :=
+  match ldeclr12 sz st td specs d with
+  | some r => some r
+  | none => ldeclr2 sz st td specs d
+
+theorem ldeclr_cases {sz : Ast.Expr → Option Int} {st : String → Option (CompositeKind × String)}
     {td : String → Option (CType × Qual)} {specs : List Ast.Spec} {d : Ast.Declarator}
     {r : String × CType × Qual} (h : ldeclr sz st td specs d = some r) :
+    ldeclr12 sz st td specs d = some r ∨ ldeclr2 sz st td specs d = some r := by
+  unfold ldeclr at h
+  split at h
+  · rename_i h1; cases h; exact .inl h1
+  · exact .inr h
+
+/-- What `ldeclr2` reads. -/
+theorem ldeclr2_some {sz : Ast.Expr → Option Int} {st : String → Option (CompositeKind × String)}
+    {td : String → Option (CType × Qual)} {specs : List Ast.Spec} {d : Ast.Declarator}
+    {x : String} {t : CType} {c : Qual} (h : ldeclr2 sz st td specs d = some (x, t, c)) :
+    ∃ tc, (specs = [.prim "void"] ∧ tc = (.void, {}) ∨ ∃ ps, lbaseP st td specs ps = some tc) ∧
+      ldcl sz st td tc d = some (x, t, c) ∧ funTy t = false := by
+  unfold ldeclr2 at h
+  split at h
+  · rename_i tc hb
+    split at h
+    · rename_i r hr
+      split at h
+      · cases h
+      · rename_i hf
+        cases h
+        simp only [Bool.or_eq_true, not_or, Bool.not_eq_true] at hf
+        refine ⟨tc, ?_, hr, hf.1⟩
+        split at hb
+        · rename_i hv
+          cases hb
+          refine .inl ⟨?_, rfl⟩
+          unfold voidSpecs at hv
+          split at hv
+          · rfl
+          · cases hv
+        · exact .inr ⟨_, hb⟩
+    · cases h
+  · cases h
+
+/-- What a pointer to an array reads (`ldeclr12`). -/
+theorem ldeclr12_some {sz : Ast.Expr → Option Int} {st : String → Option (CompositeKind × String)}
+    {td : String → Option (CType × Qual)} {specs : List Ast.Spec} {d : Ast.Declarator}
+    {r : String × CType × Qual} (h : ldeclr12 sz st td specs d = some r) :
     ldeclr1 sz st td specs d = some r ∨
     ∃ ptrs dd tc0 t q qs d', d = .mk ptrs dd ∧ lbaseP st td specs ptrs = some tc0 ∧
       ptrs.all pquOk = true ∧
@@ -735,7 +831,7 @@ theorem ldeclr_some {sz : Ast.Expr → Option Int} {st : String → Option (Comp
       (ldirect sz (ptrDecl (t, (ptrDecl tc0 ptrs).2) (q :: qs)).1 d').map (fun (x, u) =>
         (x, u, (ptrDecl (t, (ptrDecl tc0 ptrs).2) (q :: qs)).2)) = some r := by
   obtain ⟨ptrs, dd⟩ := d
-  unfold ldeclr at h
+  unfold ldeclr12 at h
   rcases h1 : ldeclr1 sz st td specs (.mk ptrs dd) with _ | r1 <;> rw [h1] at h
   · right
     dsimp only at h
@@ -1712,7 +1808,13 @@ theorem ldeclr_lbaseP {sz : Ast.Expr → Option Int} {st : String → Option (Co
     {td : String → Option (CType × Qual)} {specs : List Ast.Spec} {d : Ast.Declarator}
     {r : String × CType × Qual} (h : ldeclr sz st td specs d = some r) :
     ∃ ps tc, lbaseP st td specs ps = some tc := by
-  rcases ldeclr_some h with h | ⟨ptrs, dd, tc0, t, q, qs, d', rfl, hb, -⟩
+  rcases ldeclr_cases h with h | h
+  rotate_left
+  · obtain ⟨tc, hb, -⟩ := ldeclr2_some (x := _) (t := _) (c := _) h
+    rcases hb with ⟨rfl, -⟩ | ⟨ps, hb⟩
+    · exact ⟨_, _, voidSpecs_lbaseP rfl⟩
+    · exact ⟨ps, tc, hb⟩
+  rcases ldeclr12_some h with h | ⟨ptrs, dd, tc0, t, q, qs, d', rfl, hb, -⟩
   · exact ldeclr1_lbaseP h
   · exact ⟨_, _, hb⟩
 

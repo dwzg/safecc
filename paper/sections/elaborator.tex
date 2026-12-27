@@ -112,11 +112,13 @@ rewrite keeps the meaning is argued in prose
 (\lean{safecc/Front/NameLits.lean}), and it is part of the trusted base.
 The definitions of these rewrites are in the statement lock.
 
-\paragraph{Declarations written in another way.} Seven more steps of
+\paragraph{Declarations written in another way.} Eight more steps of
 \lean{unitDecls} write declarations in a way that the elaborator and the
 semantics already know (\lean{safecc/Front/Rewrite.lean} and
 \lean{NameLits.lean}):
 \begin{itemize}
+\item \lean{parenUnit} leaves out parentheses around declarators that say nothing, as in
+  \lean{int (max)(int a, int b)} (§6.7.6p6);
 \item \lean{voidUnit} writes \lean{int f() \{...\}} as \lean{int f(void) \{...\}}: both define a function
   without parameters (§6.7.6.3p10, p14). The types differ, as only the second is a prototype. So this is done
   only where the unit declares \lean{f} nowhere else but as \lean{f()} or \lean{f(void)}, at file scope, and uses it in calls

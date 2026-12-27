@@ -37,8 +37,8 @@ Calls & Functions with prototypes returning an integer, a pointer, a
   structure or union, or \lean{void}, with arguments in registers and
   structures and unions passed by value; recursion and mutual recursion
   through declarations; \lean{const} and \lean{register} parameters; \lean{restrict}, which has no meaning here
-  (§6.7.3.1p6); parameters declared as arrays, also
-  through a typedef name of an array of arrays or structures;
+  (§6.7.3.1p6); parameters declared as arrays, also of structures, and as functions
+  (§6.7.6.3p7, p8); declarators of any form, such as those of pointers to arrays and of functions that return pointers to functions;
   \lean{__counted_by} on pointer parameters, read as plain C (it has no
   meaning in C17).\\
 Variable arguments & Functions declared with \lean{, ...}, their calls
@@ -252,8 +252,8 @@ Four days later all 80~were inside, and a third corpus was written, again by a s
 project, but for what its environment showed it unasked: \heldThreeAll{} programs (\lean{tests/Heldout3}) by forty kinds of programmers, each in the
 habits of such a person, from a student with a textbook of the 1980s to a hobbyist with an emulator. Of these
 \heldThreeFirstInside{} were inside when first measured (\lean{paper/data/heldout3-first.tsv}), on both targets, and the compiler takes
-all of them. The four that are outside have old-style function definitions, a structure declared \lean{register}, a union
-type defined in a block, and a function that returns a structure with an over-aligned member. The brief
+all of them. The four that were outside have old-style function definitions, a structure declared \lean{register}, a union
+type defined in a block, and a function that returns a structure with an over-aligned member; the last is inside since. The brief
 asked for programs that compilers accept with all pedantic checks. That excluded \lean{int main()} with empty parentheses,
 which many programs have and the fragment did not have then, so this count too is higher than one of programs found in the world would have been.
 
