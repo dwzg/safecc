@@ -29,12 +29,26 @@ lake exe difftest-run "$dir"
 # Translation phases 1 to 3 (safecc.Front.lexFile, `safecc --lex`) must give
 # the preprocessing tokens clang gives, on the corpus and on tests/Lex. Clang
 # dumps its tokens after preprocessing, so these files have no directives.
+# Up to version 22 or so there are tabs between the columns; since then there
+# are spaces, and a \ stands before each \ and " of a token.
+cat >"$dir/tokens.sed" <<'SED'
+/^eof /d
+/^[a-z0-9_]* '.*'	/{
+  s/^[a-z0-9_]* '\(.*\)'	.*/\1/p
+  d
+}
+/^[a-z0-9_]*  *'.*'  *Loc=</{
+  s/^[a-z0-9_]*  *'\(.*\)'  *Loc=<.*/\1/
+  s/\\\(.\)/\1/g
+  p
+}
+SED
 if command -v clang >/dev/null 2>&1; then
   n=0
   for f in tests/Lex/*.c "$dir"/*.c; do
     if ! diff <(.lake/build/bin/safecc --lex "$f") \
         <(clang -std=c17 -w -fno-dollars-in-identifiers -fsyntax-only -Xclang -dump-tokens "$f" 2>&1 |
-          sed -n "/^eof /d; s/^[a-z0-9_]* '\(.*\)'	.*/\1/p") >"$dir/lex.diff"; then
+          sed -n -f "$dir/tokens.sed") >"$dir/lex.diff"; then
       echo "lex     FAIL $f: tokens differ from clang's"
       cat "$dir/lex.diff"
       exit 1
