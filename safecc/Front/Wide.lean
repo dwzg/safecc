@@ -1,5 +1,5 @@
 -- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
-import safecc.Front.Wide.Checked
+import safecc.Front.Wide.Trans
 
 /-!
 # 64-bit integers on a target with 32-bit registers
@@ -35,10 +35,9 @@ arguments from left to right, as an operator does its operands.
 Where the core program has undefined behaviour (signed overflow, division
 by zero, a shift by too much), the lowered program has some behaviour,
 not necessarily undefined: the interpreter reports such behaviour on the
-core program, not on the lowered one. The compiler with run-time checks
-has a lowering of its own (`safecc.Front.Wide.Checked`), until the check of
-the safe profile runs before the lowering; `lowered` with checks is proved
-to end the program where the core program ends (`lowered_behaves`).
+core program, not on the lowered one. For the compiler with run-time
+checks the functions divide by zero there, so the lowered program ends
+where the core program does in the checked semantics (`lowered_behaves`).
 
 An access to a volatile object of such a type is two accesses of words,
 the low one first (§6.7.3p7, implementation-defined).
@@ -49,20 +48,17 @@ namespace safecc.Front.Wide
 open safecc.C
 
 /-- The program without integers wider than a register, for the target
-`t` with registers of 32 bits (`lowered`). With `checked`, an arithmetic
-operator on wide integers that the standard leaves undefined on its
-operands has undefined behaviour of a kind the checked semantics ends the
-program for (`Checked.lower`). -/
+`t` with registers of 32 bits (`lowered`), with checks at run time if
+`checked`. -/
 def lower (t : Target) (prog : Program) (checked : Bool := false) : Except String Program := do
   if prog.funs.any (reserved ·.name) || prog.globals.any (reserved ·.name) ||
       prog.composites.any (reserved ·.tag) then
     throw s!"an identifier that starts with {tag} is reserved for 64-bit integers on this target"
   if narrowProg t.dataModel prog then return prog
-  if checked then return ← Checked.lower t prog
-  let low := lowered t.dataModel false prog
+  let low := lowered t.dataModel checked prog
   -- the names of the functions made for the program are made from what
   -- they do (`Gen.name`), and no other function or object has such a name
-  let names := (inFront t.dataModel false prog).map (·.name)
+  let names := (inFront t.dataModel checked prog).map (·.name)
   if !decide (low.funs.map (·.name)).Nodup || prog.globals.any (fun g => names.contains g.name) then
     throw "internal error: two functions or objects have one name"
   return low

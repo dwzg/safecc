@@ -21,11 +21,12 @@ open safecc safecc.Front safecc.C SafeTests
 for the profile, with the frames of its compiled code and the default
 layout. -/
 def bound (src : String) (t : Target := Target.rv64) : Except String (Nat × Nat) :=
-  match core src t true >>= (forTarget t · true) with
+  match core src t true >>= fun p => (forTarget t p true).map fun q => (p, q) with
   | .error e => .error s!"error: {e}"
-  | .ok prog =>
-    match Compiler.compileChecked t prog with
-    | .ok o => Safe.memBound t prog o.pf o.top
+  | .ok (p, q) =>
+    match Compiler.compileChecked t q with
+    | .ok o => Safe.memBound t (Wide.withAdded t p true)
+        (Wide.userPlatform t p (Compiler.Stk.stackPlatform o.pf o.top) true) o.top
     | .error e => .error e
 
 /-- The bound, if there is one. -/

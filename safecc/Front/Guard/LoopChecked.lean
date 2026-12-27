@@ -111,24 +111,24 @@ theorem driver_loop_layout {t : Target} {path : String} {tu : Ast.TransUnit}
       { ids := fun _ => none } (Ast.splitUnit tu) = some (fs, os))
     (hmain : ∀ f, fs.lookup "main" = some f → f.params = [])
     (hf : Front.forTarget t pg true = .ok prog)
-    (hw : t.xlen < 64 → Wide.narrowProg t.dataModel pg = true)
+    (hw : Wide.changes t pg = true → Wide.okProg t.dataModel pg = true)
     (hu0 : Elab.elabProgram t [(path, tu)] = .ok pu)
     (hrel : Guard.relProgram loose t.dataModel pg pu = true)
     (h0 : Elab.elabUnit t.dataModel tu = .ok (p0, used))
-    (hchk : check t prog dev = .ok ())
+    (hchk : check t (Wide.withAdded t pg true) dev = .ok ())
     (hdev : ∀ a s, dev a s = true → inDevice o.pf a s = true)
     (hc : compileChecked t prog ly = .ok o)
-    (hb : bounded t prog o.pf o.top = true)
-    (hst : startProgram t prog (Stk.stackPlatform o.pf o.top) = .ok (ctx, m, p))
+    (hb : bounded t (Wide.withAdded t pg true) (Wide.userPlatform t pg (Stk.stackPlatform o.pf o.top) true) o.top = true)
+    (hst : startProgram t prog (Wide.userPlatform t pg (Stk.stackPlatform o.pf o.top) true) = .ok (ctx, m, p))
     (hp : Rv.Elf.parse o.file = some img) (hs : EmitProof.Loads img s)
-    {m0 : Mem} (hi : InitMem t.dataModel t.xlen (Stk.stackPlatform o.pf o.top)
+    {m0 : Mem} (hi : InitMem t.dataModel t.xlen (Wide.userPlatform t pg (Stk.stackPlatform o.pf o.top) true)
       (os ++ argvObjs (fs.lookup "main"))
-      ((Front.Fp.needed used).map (·.name) ++ startFuns fs) m0)
-    {ctx0 : Ctx Stmt} (hst0 : startProgram t (Front.Fp.withFuns (Front.Fp.needed used) p0)
-      (Stk.stackPlatform o.pf o.top) = .ok (ctx0, m, p))
+      ((Wide.addedFuns t pg true ++ Front.Fp.needed used).map (·.name) ++ startFuns fs) m0)
+    {ctx0 : Ctx Stmt} (hst0 : startProgram t (Front.Fp.withFuns ((Wide.addedFuns t pg true).map Wide.dummy)
+      (Front.Fp.withFuns (Front.Fp.needed used) p0)) (Wide.userPlatform t pg (Stk.stackPlatform o.pf o.top) true) = .ok (ctx0, m, p))
     {st : FpStore} (hstore : StoreOk ctx0 st) :
     let L := Rv.eflts (o.cfg t)
-    let P : LProg := { funs := fun g => fs.lookup g, room := o.pf.frameRoom, objs := os,
+    let P : LProg := { funs := fun g => fs.lookup g, room := (Wide.userPlatform t pg (Stk.stackPlatform o.pf o.top) true).frameRoom, objs := os,
                        startFrame := o.pf.frame ".start", fst := st, pf := o.pf }
     L.Safe s ∧
     ∃ m1, linitObjs t.dataModel (fun x => (ctx.globals.lookup x).getD default) os m0 = .ok m1 ∧
@@ -138,37 +138,45 @@ theorem driver_loop_layout {t : Target} {path : String} {tu : Ast.TransUnit}
         ∀ tr, L.Observes s tr ↔
           ∃ n m', (P.withInput o.pf.input).Reaches t.dataModel ms n m' ∧ tr <+: deviceEvents o.pf m'.events.reverse) ∨
       loose = true ∧ ∃ tr0, ∀ x tr, L.Terminates s x tr ↔ x = trapStatus ∧ tr = tr0 := by
-  obtain ⟨hS, hT, hD, hO, m1, h1, -⟩ := driver_compileBounded_src ht hu (fun f h => .inl (hmain f h)) hf hw hu0 hrel h0 hchk hdev hc hb hst hp hs hi hst0
+  obtain ⟨⟨ctx1, hst1, hS, hT, hD, hO⟩, m1, h1, -⟩ :=
+    driver_compileBounded_src ht hu (fun f h => .inl (hmain f h)) hf hw hu0 hrel h0 hchk hdev hc hb hst hp hs hi hst0
   refine ⟨hS, m1, h1, fun hr => ?_⟩
-  obtain rfl := Front.forTarget_eq hw hf
+  obtain ⟨ctx2, hst1', hgl1, -⟩ := checked_core ht hf hw hc hst hp hs
+  rw [hst1] at hst1'
+  cases hst1'
   -- the program without the checks starts alike
-  obtain ⟨ctxu, hstu, hctx⟩ := Guard.startProgram_rel ht hrel hst
-  have hgl : ctx.globals = ctxu.globals := by rw [hctx]
+  obtain ⟨hfront, hrelW⟩ := front_rel ht hf hu0 hrel h0 hchk
+  obtain ⟨ctxu, hstu, hctx⟩ := Guard.startProgram_rel ht hrelW hst1
+  have hgl : ctx.globals = ctxu.globals := by rw [← hgl1, hctx]
   rw [hgl] at hu h1 hr ⊢
   -- its turns are those of the source
   obtain ⟨hps, hdm⟩ := psane_target ht
   have hsz : t.dataModel.sizeofInt = 4 ∧ t.dataModel.sizeofLongLong = 8 := by
     rcases hdm with e | e <;> rw [e] <;> decide
-  obtain ⟨hpu, ld, hok⟩ := Front.Fp.elabProgram_eq hu0
-    (show Elab.elabUnits t.dataModel [(path, tu)] = .ok (p0, used) from h0)
-  obtain ⟨hn1, hn2⟩ := Front.Fp.needed_names used
-  obtain ⟨hs1, hs2⟩ := Front.Fp.startProgram_core (pf := Stk.stackPlatform o.pf o.top) hsz hok
-  rw [← hpu, hstu, hst0] at hs1
+  obtain ⟨ld, hP, hokP⟩ := core_front (added := Wide.addedFuns t pg true) hu0 h0
+  obtain ⟨hs1, hs2⟩ := Front.Fp.startProgram_core (pf := Wide.userPlatform t pg (Stk.stackPlatform o.pf o.top) true) hsz hokP
+  rw [← hP, hstu, hst0] at hs1
   cases hs1
-  obtain ⟨m0', hi', hloop⟩ := linkedUnit_loops (prog := Front.Fp.withFuns (Front.Fp.needed used) p0)
-    (pf := Stk.stackPlatform o.pf o.top) (ctx := ctx0) hps hdm hu hmain h0 ⟨hn1, fun y hy => .inl (hn2 y hy)⟩ rfl hst0 rfl
-    hstore (dv := o.pf) (by rw [(Compiler.FrameProof.start_platform hst0).1]; exact DevOk.refl _)
+  have hnm : ((Wide.addedFuns t pg true).map Wide.dummy ++ Front.Fp.needed used).map (·.name) =
+      (Wide.addedFuns t pg true ++ Front.Fp.needed used).map (·.name) := by
+    simp [Wide.dummy, Function.comp_def]
+  obtain ⟨m0', hi', hloop⟩ := linkedUnit_loops
+    (prog := Front.Fp.withFuns ((Wide.addedFuns t pg true).map Wide.dummy) (Front.Fp.withFuns (Front.Fp.needed used) p0))
+    (pf := Wide.userPlatform t pg (Stk.stackPlatform o.pf o.top) true) (ctx := ctx0) hps hdm hu hmain h0 hfront
+    (by simp [Front.Fp.withFuns, List.append_assoc]) hst0 (userPlatform_frame t pg (Stk.stackPlatform o.pf o.top) true) hstore
+    (dv := o.pf) (by rw [(Compiler.FrameProof.start_platform hst0).1]; exact userPlatform_dev_refl t pg o.pf o.top true)
+  rw [hnm] at hi'
   obtain rfl : m0' = m0 := Option.some.inj (hi'.symm.trans hi)
-  let P : LProg := { funs := fun g => fs.lookup g, room := o.pf.frameRoom, objs := os,
+  let P : LProg := { funs := fun g => fs.lookup g, room := (Wide.userPlatform t pg (Stk.stackPlatform o.pf o.top) true).frameRoom, objs := os,
                      startFrame := o.pf.frame ".start", fst := st, pf := o.pf }
   have hcore : ∀ n m', P.Reaches t.dataModel (lprotect (fun x => (ctx0.globals.lookup x).getD default) os m1) n m' →
       Machine.LoopCall (Front.Fp.coreCtx ctx0) p m n m' :=
     fun n m' h => Front.Fp.loopCall_core (hs2 _ _ _ hst0) (hloop m1 h1 n m' h)
-  have hsafe : (cChecked ctx).Safe (.call mainType (.ptr p) [] [], m) := by
-    intro n f h
-    obtain rfl := checked_fault (pf := Stk.stackPlatform o.pf o.top) ht hchk hdev hst h
-    exact checked_room ht hchk hdev hst hb n h
-  rcases Guard.cChecked_loops ht hrel hst hstu hsafe hcore hr with ⟨h2, h3⟩ | ⟨hl, tr0, h2⟩
+  have hdev' : ∀ a s, dev a s = true → inDevice (Wide.userPlatform t pg (Stk.stackPlatform o.pf o.top) true) a s = true :=
+    fun a s h => (Wide.userPlatform_inDevice t pg (Stk.stackPlatform o.pf o.top) true a s).trans (hdev a s h)
+  have hsafe : (cChecked ctx1).Safe (.call mainType (.ptr p) [] [], m) :=
+    checked_safe ht hchk hdev' hst1 (checked_room ht hchk hdev' (by rw [userPlatform_stack]; exact hst1) hb)
+  rcases Guard.cChecked_loops ht hrelW hst1 hstu hsafe hcore hr with ⟨h2, h3⟩ | ⟨hl, tr0, h2⟩
   · refine .inl ⟨hD.mp h2, fun x tr hx => hx.not_diverges (hD.mp h2), fun tr => ?_⟩
     rw [hO tr]
     constructor
@@ -206,22 +214,22 @@ theorem driver_compileBounded_loop {t : Target} {path : String} {tu : Ast.TransU
       { ids := fun _ => none } (Ast.splitUnit tu) = some (fs, os))
     (hmain : ∀ f, fs.lookup "main" = some f → f.params = [])
     (hf : Front.forTarget t pg true = .ok prog)
-    (hw : t.xlen < 64 → Wide.narrowProg t.dataModel pg = true)
+    (hw : Wide.changes t pg = true → Wide.okProg t.dataModel pg = true)
     (hu0 : Elab.elabProgram t [(path, tu)] = .ok pu)
     (hrel : Guard.relProgram loose t.dataModel pg pu = true)
     (h0 : Elab.elabUnit t.dataModel tu = .ok (p0, used))
-    (hchk : check t prog dev = .ok ())
+    (hchk : check t (Wide.withAdded t pg true) dev = .ok ())
     (hdev : ∀ a s, dev a s = true → inDevice o.pf a s = true)
     (hc : compileChecked t prog ly = .ok o)
-    (hb : bounded t prog o.pf o.top = true)
-    (hst : startProgram t prog (Stk.stackPlatform o.pf o.top) = .ok (ctx, m, p))
+    (hb : bounded t (Wide.withAdded t pg true) (Wide.userPlatform t pg (Stk.stackPlatform o.pf o.top) true) o.top = true)
+    (hst : startProgram t prog (Wide.userPlatform t pg (Stk.stackPlatform o.pf o.top) true) = .ok (ctx, m, p))
     (hp : Rv.Elf.parse o.file = some img) (hs : EmitProof.Loads img s)
-    {m0 : Mem} (hi : InitMem t.dataModel t.xlen (Stk.stackPlatform o.pf o.top)
+    {m0 : Mem} (hi : InitMem t.dataModel t.xlen (Wide.userPlatform t pg (Stk.stackPlatform o.pf o.top) true)
       (os ++ argvObjs (fs.lookup "main"))
-      ((Front.Fp.needed used).map (·.name) ++ startFuns fs) m0)
-    {ctx0 : Ctx Stmt} (hst0 : startProgram t (Front.Fp.withFuns (Front.Fp.needed used) p0)
-      (Stk.stackPlatform o.pf o.top) = .ok (ctx0, m, p)) :
-    let P : LProg := { funs := fun g => fs.lookup g, room := o.pf.frameRoom, objs := os,
+      ((Wide.addedFuns t pg true ++ Front.Fp.needed used).map (·.name) ++ startFuns fs) m0)
+    {ctx0 : Ctx Stmt} (hst0 : startProgram t (Front.Fp.withFuns ((Wide.addedFuns t pg true).map Wide.dummy)
+      (Front.Fp.withFuns (Front.Fp.needed used) p0)) (Wide.userPlatform t pg (Stk.stackPlatform o.pf o.top) true) = .ok (ctx0, m, p)) :
+    let P : LProg := { funs := fun g => fs.lookup g, room := (Wide.userPlatform t pg (Stk.stackPlatform o.pf o.top) true).frameRoom, objs := os,
                        startFrame := o.pf.frame ".start", fst := callStore ctx0, pf := o.pf }
     ∃ m1, linitObjs t.dataModel (fun x => (ctx.globals.lookup x).getD default) os m0 = .ok m1 ∧
       let ms := lprotect (fun x => (ctx.globals.lookup x).getD default) os m1
@@ -234,20 +242,34 @@ theorem driver_compileBounded_loop {t : Target} {path : String} {tu : Ast.TransU
             ∃ n m', (P.withInput I).Reaches t.dataModel ms n m' ∧ tr <+: deviceEvents o.pf m'.events.reverse) ∨
         loose = true ∧ ∃ tr0, ∀ x tr, L.Terminates s x tr ↔ x = trapStatus ∧ tr = tr0) := by
   intro P
-  have hbI : ∀ I : Rv.Input, bounded t prog (o.withInput I).pf (o.withInput I).top = true := by
+  obtain ⟨ctx1, hst1, -⟩ := checked_core ht hf hw hc hst hp hs
+  have hU : ∀ I : Rv.Input, Wide.userPlatform t pg (Stk.stackPlatform (o.withInput I).pf (o.withInput I).top) true =
+      (Wide.userPlatform t pg (Stk.stackPlatform o.pf o.top) true).withInput I :=
+    fun I => userPlatform_input t pg (Stk.stackPlatform o.pf o.top) I true
+  have hbI : ∀ I : Rv.Input, bounded t (Wide.withAdded t pg true)
+      (Wide.userPlatform t pg (Stk.stackPlatform (o.withInput I).pf (o.withInput I).top) true) (o.withInput I).top = true := by
     intro I
-    have e : memBound t prog (o.withInput I).pf (o.withInput I).top = memBound t prog o.pf o.top := by
-      have hst' : startProgram t prog (Stk.stackPlatform (o.withInput I).pf (o.withInput I).top) = .ok (ctx.withInput I, m, p) :=
-        Pipeline.startProgram_withInput (pf := Stk.stackPlatform o.pf o.top) I hst
+    have e : memBound t (Wide.withAdded t pg true) (Wide.userPlatform t pg (Stk.stackPlatform (o.withInput I).pf (o.withInput I).top) true)
+        (o.withInput I).top = memBound t (Wide.withAdded t pg true) (Wide.userPlatform t pg (Stk.stackPlatform o.pf o.top) true) o.top := by
+      have h1 : startProgram t (Wide.withAdded t pg true)
+          (Stk.stackPlatform (Wide.userPlatform t pg (Stk.stackPlatform o.pf o.top) true) o.top) = .ok (ctx1, m, p) := by
+        rw [userPlatform_stack]; exact hst1
+      have h2 : startProgram t (Wide.withAdded t pg true)
+          (Stk.stackPlatform (Wide.userPlatform t pg (Stk.stackPlatform (o.withInput I).pf (o.withInput I).top) true) (o.withInput I).top) =
+            .ok (ctx1.withInput I, m, p) := by
+        rw [userPlatform_stack, hU]; exact Pipeline.startProgram_withInput I hst1
       unfold memBound
-      rw [hst, hst']
+      rw [h1, h2]
       rfl
     unfold bounded at hb ⊢
     rw [e]
     exact hb
+  have hroom : ∀ I : Rv.Input, (Wide.userPlatform t pg (Stk.stackPlatform (o.withInput I).pf (o.withInput I).top) true).frameRoom =
+      (Wide.userPlatform t pg (Stk.stackPlatform o.pf o.top) true).frameRoom := fun I => by rw [hU]; rfl
   have key := fun I : Rv.Input => driver_loop_layout (o := o.withInput I) (ctx := ctx.withInput I) (ctx0 := ctx0.withInput I) ht hu hmain hf hw hu0
-    hrel h0 hchk hdev (compileChecked_withInput I hc) (hbI I) (Pipeline.startProgram_withInput (pf := Stk.stackPlatform o.pf o.top) I hst) hp hs hi
-    (Pipeline.startProgram_withInput (pf := Stk.stackPlatform o.pf o.top) I hst0) (storeOk_input I)
+    hrel h0 hchk hdev (compileChecked_withInput I hc) (hbI I) (by rw [hU]; exact Pipeline.startProgram_withInput I hst) hp hs
+    (by rw [hU]; exact hi) (by rw [hU]; exact Pipeline.startProgram_withInput I hst0) (storeOk_input I)
+  simp only [hroom] at key
   obtain ⟨-, m1, h1, -⟩ := key o.pf.input
   refine ⟨m1, h1, fun I => ?_⟩
   obtain ⟨hS, m2, h2, h3⟩ := key I

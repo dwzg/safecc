@@ -1301,19 +1301,19 @@ def onePast (dm : DataModel) (e : Expr) : Expr :=
 says how many elements a parameter declared with `__counted_by` points
 to: the safe profile (`safecc.Safe.cguard`) takes a subscript of such a
 pointer, and a count that is passed on with it, only so. It is
-`((i << 0) + c) - c` in `ptrdiff_t`, where `c` is `max - (cn - 1)` for an
+`((i << 0) + c) - c` in `ptrdiff_t`, or in `long long` if the index or the
+count has a longer type, where `c` is `max - (cn - 1)` for an
 index (`strict`), which has to be less than `cn`, and `max - cn` for a
 count, which may be `cn`. The shift is undefined for a negative `i`
 (§6.5.7p4), the addition where `i` is too large (§6.5p5), and `c` itself
 where `cn` is less than that; there the checked semantics ends the
-program. Otherwise the value is `i`. An index of a type longer than
-`ptrdiff_t` stays as it is, and is not in the profile. -/
+program. Otherwise the value is `i`. -/
 def guardCount (cn : Ident) (kn : IntKind) (strict : Bool) (i : EV) : E EV := do
   let dm := (← get).dm
   match i.t with
   | .int ki =>
     let pd := ptrdiffKind dm
-    if dm.sizeOf pd < dm.sizeOf ki ∨ dm.sizeOf pd < dm.sizeOf kn then return i
+    let pd := if dm.sizeOf ki ≤ dm.sizeOf pd ∧ dm.sizeOf kn ≤ dm.sizeOf pd then pd else .llong
     let n := toKind pd { e := .load (.int kn) (.var cn), t := .int kn }
     let top : Expr := .intConst pd (dm.maxValue pd)
     let c : Expr :=

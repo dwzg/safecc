@@ -215,7 +215,7 @@ theorem rel_tu1 : (match Elab.elabProgram Target.rv64 [("a.c", WitnessTests.tu1)
 def zeros (src : String) (t : Target := Target.rv64) : String :=
   match Id.run (Sizes.elabFiles t (fun _ => (none : Option String)) [("main.c", src ++ "\n")]), SafeTests.core src t false with
   | .ok (g, xs), .ok u =>
-    match forTarget t g true >>= (Safe.check t ·) with
+    match (forTarget t g true).bind fun _ => Sizes.check t g (fun _ _ => false) with
     | .error e => e
     | .ok () => " ".intercalate (xs.map fun x => s!"{x.1}.{x.2}") ++
       (if Guard.relProgram false t.dataModel g u then " sure" else if Guard.relProgram true t.dataModel g u then " checked" else " no")

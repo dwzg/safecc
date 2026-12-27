@@ -269,10 +269,10 @@ Three things in `Front.Wide` are as they are for the profile:
   §6.5.7p3) call a function that divides by zero where they are, as
   before: the checked semantics ends the program there.
 
-An index of a 64-bit type is checked in 64 bits, by calls, which the
-check of the profile does not take for a checked index: such a subscript
-is outside the profile on RV32. An index of type `int` or `long` is the
-usual case.
+An index of a 64-bit type is checked in 64 bits, by calls. The check of
+the profile does not take these for a checked index, so such a subscript was
+outside the profile on RV32 until the check ran before the lowering
+(11-wide.md).
 
 ## A bound on memory (stage 10)
 
@@ -1261,8 +1261,8 @@ words. Two ways were weighed.
    needs a new case for a call (that a memory `After` the call is one the
    invariants of `safecc.Safe.Inv` allow), a second one for the
    conversions that trap, and there is no such theorem for the bodies
-   that the lowering for RV32 gives with run-time checks
-   (`Wide.Checked`), so the profile would lose RV32.
+   that the lowering for RV32 gives with run-time checks (there is one now,
+   see 11-wide.md), so the profile would lose RV32.
 
 The first is less work and claims less without proof. It is what is
 implemented. A first experiment settled that it is possible: of the
@@ -1317,14 +1317,14 @@ null pointer (stage 17); the check finds that they are out-parameters
 - **RV32.** The theorems of the profile are about the program the compiler
   takes and hold on both targets as before. What they do not say on RV32 is
   that the added functions compute the model after their 64-bit integers
-  have become pairs of words with run-time checks (`Wide.Checked`): that is
-  tested, as for every 64-bit integer there.
+  have become pairs of words with run-time checks: that was tested, as for every
+  64-bit integer there, and is proved since the lowering with checks is
+  (11-wide.md).
 - **From the source.** `driver_compileBounded_fp` joins the theorem of the
   profile with the one for the front end, as
   `elabUnit_compileBounded_init` does for programs without floating types,
   and with the same limits: for the program elaborated without the checks
-  of indices and pointers (stage 32 is about the one with them), and on RV32
-  without 64-bit integers, so without operations on floating types.
+  of indices and pointers (stage 32 is about the one with them).
 - **An assignment operator** with a floating operand whose left side has an
   effect or calls a function, `a[i++] += 1.5` or `v[(int)x] *= 2`: the
   elaborator keeps the address of the object, which the profile takes since

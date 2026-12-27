@@ -44,7 +44,7 @@ lake build safecc >/dev/null
 # (trap), and what `safecc --profile` says of each: the hypothesis of
 # Safe.driver_compileSafe_src on the inserted checks (Front.Guard.relProgram).
 for t in rv64 rv32; do
-  for f in tests/Run/safe/*.c tests/Run/safe/recursive/*.c tests/Run/safe/rv64/*.c tests/Run/safe/trap/*.c; do
+  for f in tests/Run/safe/*.c tests/Run/safe/recursive/*.c tests/Run/safe/trap/*.c; do
     git ls-files --error-unmatch "$f" >/dev/null 2>&1 || continue
     set +e; .lake/build/bin/safecc --profile "$f" --target "$t" >"$tmp/profile.txt" 2>&1; set -e
     case "$(cat "$tmp/profile.txt")" in
@@ -308,7 +308,7 @@ m("runCompile", fmt(sum(1 for _, b in rows if all(b[:4]))))
 # violations (reject), or are outside the safe profile (safe/reject, some
 # of them with undefined behaviour); the theorem says nothing of a
 # program without a returning execution.
-DEFINED = {".", "ordinary", "safe", "safe/recursive", "safe/rv64"}
+DEFINED = {".", "ordinary", "safe", "safe/recursive"}
 dfn = [(p, b) for p, b in rows if sub(p) in DEFINED]
 m("runDefined", fmt(len(dfn)))
 m("runDefinedInside", fmt(sum(1 for _, b in dfn if inside(b))))
@@ -381,7 +381,6 @@ desc = {
     "safe": "safe profile, accepted",
     "safe/recursive": "safe profile, recursive",
     "safe/reject": "outside the safe profile",
-    "safe/rv64": "safe profile, RV64 only",
     "safe/trap": "safe profile, index or arithmetic trap",
     "safe/zero": "safe profile, with objects set to zero",
     "safe/zero/recursive": "the same, recursive",

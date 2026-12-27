@@ -63,10 +63,10 @@ theorem target_narrow : ∀ t ∈ Target.all, t.xlen < 64 → t.dataModel = .ilp
   decide +kernel
 
 /-- What `lower` checks. -/
-theorem lower_ok {t : Target} {p p' : Program} (hn : narrowProg t.dataModel p = false) (h : lower t p = .ok p') :
-    p' = lowered t.dataModel false p ∧ (∀ d ∈ p.composites, d.tag ≠ tag) ∧
-      ((lowered t.dataModel false p).funs.map (·.name)).Nodup ∧
-      ∀ g ∈ p.globals, g.name ∉ (inFront t.dataModel false p).map (·.name) := by
+theorem lower_ok {chk : Bool} {t : Target} {p p' : Program} (hn : narrowProg t.dataModel p = false) (h : lower t p chk = .ok p') :
+    p' = lowered t.dataModel chk p ∧ (∀ d ∈ p.composites, d.tag ≠ tag) ∧
+      ((lowered t.dataModel chk p).funs.map (·.name)).Nodup ∧
+      ∀ g ∈ p.globals, g.name ∉ (inFront t.dataModel chk p).map (·.name) := by
   unfold lower at h
   simp only [hn, bind, Except.bind, pure, Except.pure, Bool.false_eq_true, ite_false] at h
   split at h
@@ -85,11 +85,11 @@ theorem lower_ok {t : Target} {p p' : Program} (hn : narrowProg t.dataModel p = 
   · have := h2.2 g hg
     rw [List.contains_iff_mem.2 hm] at this; cases this
 
-theorem forTarget_cases {t : Target} (ht : t ∈ Target.all) {p p' : Program} (h : forTarget t p = .ok p') :
+theorem forTarget_cases {chk : Bool} {t : Target} (ht : t ∈ Target.all) {p p' : Program} (h : forTarget t p chk = .ok p') :
     (changes t p = false ∧ p' = p) ∨
-    (changes t p = true ∧ t.dataModel = .ilp32 ∧ t.xlen = 32 ∧ p' = lowered .ilp32 false p ∧
-      (∀ d ∈ p.composites, d.tag ≠ tag) ∧ ((lowered .ilp32 false p).funs.map (·.name)).Nodup ∧
-      ∀ g ∈ p.globals, g.name ∉ (inFront .ilp32 false p).map (·.name)) := by
+    (changes t p = true ∧ t.dataModel = .ilp32 ∧ t.xlen = 32 ∧ p' = lowered .ilp32 chk p ∧
+      (∀ d ∈ p.composites, d.tag ≠ tag) ∧ ((lowered .ilp32 chk p).funs.map (·.name)).Nodup ∧
+      ∀ g ∈ p.globals, g.name ∉ (inFront .ilp32 chk p).map (·.name)) := by
   by_cases hx : t.xlen < 64
   · cases hn : narrowProg t.dataModel p with
     | true => exact .inl ⟨by simp [changes, hn], forTarget_eq (fun _ => hn) h⟩
@@ -101,6 +101,13 @@ theorem forTarget_cases {t : Target} (ht : t ∈ Target.all) {p p' : Program} (h
       rw [hd] at this
       exact .inr ⟨by simp [changes, hn, hx], hd, hx', this⟩
   · exact .inl ⟨by simp [changes, hx], forTarget_eq (fun h => absurd h hx) h⟩
+
+/-- What the target takes for a program is the program or the lowered one. -/
+theorem forTarget_lower {chk : Bool} {t : Target} (ht : t ∈ Target.all) {p p' : Program}
+    (h : forTarget t p chk = .ok p') : LowerOk t chk p p' := by
+  rcases forTarget_cases ht h with ⟨hc, e⟩ | ⟨hc, hd, -, e, h1, h2, -⟩
+  · exact .inl ⟨hc, e⟩
+  · rw [← hd] at e h2; exact .inr ⟨hc, e, h1, h2⟩
 
 /-- **The compiler's program does what the program does.** The program
 `p` with functions in front that it does not call (`withAdded`; none if

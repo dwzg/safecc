@@ -242,8 +242,8 @@ with (`InitMem`) has their names before those of the unit
 (`linkedUnit_runStaticM`). `driver_compile_exit_init` states it for the program that
 `Main.lean` hands to `compile`: a file of any name, after `forTarget`. On
 RV64 that is every program; on RV32 those whose functions and
-initializers have no integers of 64 bits (`Wide.narrowProg`), as the
-lowering of the others is not proved.
+initializers have no integers of 64 bits (`Wide.narrowProg`);
+`driver_compile_exit_room_fp` is about the others (11-wide.md).
 
 A program cannot define a function with a name of these: `elabProgram`
 rejects a name that starts with `__safecc_fp_`, and the fragment has no

@@ -1,6 +1,7 @@
 -- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 import safecc.Safe.Thm
-import safecc.EndToEndProgram
+import safecc.EndToEndWide
+import safecc.Safe.Wide
 
 /-!
 # The safe profile from the C source
@@ -260,13 +261,43 @@ theorem elabUnit_compileBounded_init {t : Target} {tu : Ast.TransUnit}
   obtain ⟨m1, h1⟩ := elabUnit_linitObjs ht hu hmain he hst rfl hi
   exact ⟨hS, hT, hD, hO, m1, h1, fun v m' hr => hR v m' ⟨m1, h1, hr⟩⟩
 
+/-- **The executable of a program with run-time checks does what the core program does in the checked semantics**, if that does not fail: for the
+program `prog` that `forTarget` gives for the core program `pg`, on RV32 with 64-bit integers lowered (`compileChecked_correct`,
+`Wide.lowered_behaves`). The core program has the objects of `prog` at the same addresses. -/
+theorem checked_core {t : Target} {prog pg : Program} {ly : Layout} {o : Compiled} {ctx : Ctx Stmt} {m : Mem} {p : Pointer} {img : Rv.Elf.Image}
+    {s : Rv.State} (ht : t ∈ Target.all) (hf : Front.forTarget t pg true = .ok prog)
+    (hw : Wide.changes t pg = true → Wide.okProg t.dataModel pg = true) (hc : compileChecked t prog ly = .ok o)
+    (hst : startProgram t prog (Wide.userPlatform t pg (Stk.stackPlatform o.pf o.top) true) = .ok (ctx, m, p))
+    (hp : Rv.Elf.parse o.file = some img) (hs : EmitProof.Loads img s) :
+    ∃ ctx1, startProgram t (Wide.withAdded t pg true) (Wide.userPlatform t pg (Stk.stackPlatform o.pf o.top) true) = .ok (ctx1, m, p) ∧
+      ctx1.globals = ctx.globals ∧
+      ((cChecked ctx1).Safe (Wide.mainCall p m) →
+        let L := Rv.eflts (o.cfg t)
+        L.Safe s ∧
+        (∀ v tr, L.Terminates s v tr ↔
+          ∃ tr0, (cChecked ctx1).Terminates (Wide.mainCall p m) v tr0 ∧ deviceEvents o.pf tr0 = tr) ∧
+        ((cChecked ctx1).Diverges (Wide.mainCall p m) ↔ L.Diverges s) ∧
+        (∀ tr, L.Observes s tr ↔
+          ∃ tr0, (cChecked ctx1).Observes (Wide.mainCall p m) tr0 ∧ tr <+: deviceEvents o.pf tr0)) := by
+  have hl := Wide.forTarget_lower ht hf
+  obtain ⟨htop, hd⟩ := compileCfg_devices hc
+  obtain ⟨ctx1, ctx2, m', h1, h2, -, h3⟩ := hl.behaves ht hw (pf := Stk.stackPlatform o.pf o.top) rfl htop hd hst
+  refine ⟨ctx1, h1, hl.globals ht hw (pf := Stk.stackPlatform o.pf o.top) rfl htop hd hst h1, fun hsafe => ?_⟩
+  obtain ⟨b1, b2, b3, b4⟩ := h3 rfl hsafe
+  obtain ⟨k1, k2, k3, k4⟩ := compileChecked_correct ht hc h2 b1 hp hs
+  refine ⟨k1, fun v tr => (k2 v tr).trans ?_, b3.trans k3, fun tr => (k4 tr).trans ?_⟩
+  · exact exists_congr fun tr0 => and_congr_left fun _ => (b2 v tr0).symm
+  · exact exists_congr fun tr0 => and_congr_left fun _ => (b4 tr0).symm
+
 /-- **The compiler with run-time checks, from the C source, for a program that
 computes with floating types** (§5.1.2.2.3, Annex F). As
 `elabUnit_compileChecked_exit_src`, for the program that `elabProgram` gives
 for the file `path`, which has the functions for the operations in front
-(`Front.Fp.needed`): what `safecc --checked` compiles. On RV32 the program has
-to be without 64-bit integers (`Wide.narrowProg`), so without floating
-operations.
+(`Front.Fp.needed`): what `safecc --checked` compiles. On RV32 `prog` has the
+64-bit integers lowered, with which the operations on floating types compute;
+the lowering has to be proved for the program (`Wide.okProg`), and the C program
+has as much less memory as its functions may need (`Wide.userPlatform`). A
+program that the lowering does not change is compiled as it is.
 If `main` returns `v` with the memory `m'` in the surface semantics, with the
 storage that the program uses for the operations (`callStore ctx0`), the
 process never fails and terminates with exit status `v` and the accesses of
@@ -281,19 +312,19 @@ theorem driver_compileChecked_src {t : Target} {path : String} {tu : Ast.TransUn
       f.params = [] ∨ f.params.map (·.2) = [.int .int, argvParamTy])
     (he : Elab.elabProgram t [(path, tu)] = .ok p1)
     (hf : Front.forTarget t p1 true = .ok prog)
-    (hw : t.xlen < 64 → Wide.narrowProg t.dataModel p1 = true)
+    (hw : Wide.changes t p1 = true → Wide.okProg t.dataModel p1 = true)
     (h0 : Elab.elabUnit t.dataModel tu = .ok (p0, used))
     (hc : compileChecked t prog ly = .ok o)
-    (hst : startProgram t prog (Stk.stackPlatform o.pf o.top) = .ok (ctx, m, p))
+    (hst : startProgram t prog (Wide.userPlatform t p1 (Stk.stackPlatform o.pf o.top) true) = .ok (ctx, m, p))
     (hp : Rv.Elf.parse o.file = some img) (hs : EmitProof.Loads img s)
-    {m0 : Mem} (hi : InitMem t.dataModel t.xlen (Stk.stackPlatform o.pf o.top)
+    {m0 : Mem} (hi : InitMem t.dataModel t.xlen (Wide.userPlatform t p1 (Stk.stackPlatform o.pf o.top) true)
       (os ++ argvObjs (fs.lookup "main"))
-      ((Front.Fp.needed used).map (·.name) ++ startFuns fs) m0)
-    {ctx0 : Ctx Stmt} (hst0 : startProgram t (Front.Fp.withFuns (Front.Fp.needed used) p0)
-      (Stk.stackPlatform o.pf o.top) = .ok (ctx0, m, p)) :
+      ((Wide.addedFuns t p1 true ++ Front.Fp.needed used).map (·.name) ++ startFuns fs) m0)
+    {ctx0 : Ctx Stmt} (hst0 : startProgram t (Front.Fp.withFuns ((Wide.addedFuns t p1 true).map Wide.dummy)
+      (Front.Fp.withFuns (Front.Fp.needed used) p0)) (Wide.userPlatform t p1 (Stk.stackPlatform o.pf o.top) true) = .ok (ctx0, m, p)) :
     let L := Rv.eflts (o.cfg t)
     ∃ m1, linitObjs t.dataModel (fun x => (ctx.globals.lookup x).getD default) os m0 = .ok m1 ∧
-    ∀ v m', ({ funs := fun g => fs.lookup g, room := o.pf.frameRoom, objs := os,
+    ∀ v m', ({ funs := fun g => fs.lookup g, room := (Wide.userPlatform t p1 (Stk.stackPlatform o.pf o.top) true).frameRoom, objs := os,
                startFrame := o.pf.frame ".start", fst := callStore ctx0 } : LProg).Returns t.dataModel
             ((fun x => (ctx.globals.lookup x).getD default) ".argv")
             (lprotect (fun x => (ctx.globals.lookup x).getD default) os m1) v m' →
@@ -301,13 +332,15 @@ theorem driver_compileChecked_src {t : Target} {path : String} {tu : Ast.TransUn
       (∀ x tr, L.Terminates s x tr ↔
         x = v.toInt ∧ tr = deviceEvents o.pf m'.events.reverse) ∧
       ¬ L.Diverges s := by
-  obtain rfl := Front.forTarget_eq hw hf
-  obtain ⟨m1, h1, h2⟩ := elabProgram_runMain_st ht hu hmain he h0 hst hi (dv := {})
-    (st := callStore ctx0) fun c h I => by rw [hst0] at h; cases h; exact storeOk_input I
+  obtain ⟨ctx1, hst1, hgl, hbeh⟩ := checked_core ht hf hw hc hst hp hs
+  obtain ⟨m1, h1, h2⟩ := driver_core_run_front ht hu hmain he (inFront_added ht he h0 hf rfl rfl) h0
+    (userPlatform_frame t p1 (Stk.stackPlatform o.pf o.top) true) hst1 hgl hi
+    (dv := {}) (st := callStore ctx0) fun c h I => by rw [hst0] at h; cases h; exact storeOk_input I
   refine ⟨m1, h1, fun v m' hr => ?_⟩
-  obtain ⟨hin, n, hn⟩ := h2 v m' hr o.pf.input (DevOk.none _)
-  obtain ⟨hsafe, hterm, hdiv⟩ := cChecked_safe_of_runMain hn hst
-  obtain ⟨hS, hT, hD, -⟩ := compileChecked_correct ht hc hst hsafe hp hs
+  have h2 := h2 v m' hr
+  obtain ⟨hin, n, hn⟩ := h2 (Wide.userPlatform t p1 (Stk.stackPlatform o.pf o.top) true).input (DevOk.none _)
+  obtain ⟨hsafe, hterm, hdiv⟩ := cChecked_safe_of_runMain hn hst1
+  obtain ⟨hS, hT, hD, -⟩ := hbeh hsafe
   refine ⟨hin, hS, fun y tr => ?_, fun h => hdiv (hD.mpr h)⟩
   rw [hT y tr]
   constructor
@@ -322,11 +355,13 @@ computes with floating types** (§5.1.2.2.3, Annex F). As
 `elabUnit_compileBounded_init`, for the program that `elabProgram` gives for
 the file `path`, which has the floating types replaced by the integers of
 their encodings and the functions for the operations in front
-(`Front.Fp.needed`), and that `forTarget` takes as it is for the target (on
-RV32 for a program without 64-bit integers, `Wide.narrowProg`, so without
-floating operations): let the check of the safe profile accept that program,
+(`Front.Fp.needed`): let the check of the safe profile accept that program,
 with those functions, and let the layout have room for its bound on memory,
-which counts them.
+which counts them. On RV32 the compiler takes `prog`, with 64-bit integers
+lowered, for it (`forTarget`, `Wide.okProg`); the check and the bound are asked
+of the program before that, with empty functions in front for those of the
+lowering (`Wide.withAdded`), and with as much less memory as they may need
+(`Wide.userPlatform`).
 
 Then the process never fails, whatever the program does, ends or runs
 forever as the core program does in the checked semantics, and, if `main`
@@ -349,30 +384,27 @@ theorem driver_compileBounded_fp {t : Target} {path : String} {tu : Ast.TransUni
       f.params = [] ∨ f.params.map (·.2) = [.int .int, argvParamTy])
     (he : Elab.elabProgram t [(path, tu)] = .ok p1)
     (hf : Front.forTarget t p1 true = .ok prog)
-    (hw : t.xlen < 64 → Wide.narrowProg t.dataModel p1 = true)
+    (hw : Wide.changes t p1 = true → Wide.okProg t.dataModel p1 = true)
     (h0 : Elab.elabUnit t.dataModel tu = .ok (p0, used))
-    (hchk : check t prog dev = .ok ())
+    (hchk : check t (Wide.withAdded t p1 true) dev = .ok ())
     (hdev : ∀ a s, dev a s = true → inDevice o.pf a s = true)
     (hc : compileChecked t prog ly = .ok o)
-    (hb : bounded t prog o.pf o.top = true)
-    (hst : startProgram t prog (Stk.stackPlatform o.pf o.top) = .ok (ctx, m, p))
+    (hb : bounded t (Wide.withAdded t p1 true) (Wide.userPlatform t p1 (Stk.stackPlatform o.pf o.top) true) o.top = true)
+    (hst : startProgram t prog (Wide.userPlatform t p1 (Stk.stackPlatform o.pf o.top) true) = .ok (ctx, m, p))
     (hp : Rv.Elf.parse o.file = some img) (hs : EmitProof.Loads img s)
-    {m0 : Mem} (hi : InitMem t.dataModel t.xlen (Stk.stackPlatform o.pf o.top)
+    {m0 : Mem} (hi : InitMem t.dataModel t.xlen (Wide.userPlatform t p1 (Stk.stackPlatform o.pf o.top) true)
       (os ++ argvObjs (fs.lookup "main"))
-      ((Front.Fp.needed used).map (·.name) ++ startFuns fs) m0)
-    {ctx0 : Ctx Stmt} (hst0 : startProgram t (Front.Fp.withFuns (Front.Fp.needed used) p0)
-      (Stk.stackPlatform o.pf o.top) = .ok (ctx0, m, p)) :
+      ((Wide.addedFuns t p1 true ++ Front.Fp.needed used).map (·.name) ++ startFuns fs) m0)
+    {ctx0 : Ctx Stmt} (hst0 : startProgram t (Front.Fp.withFuns ((Wide.addedFuns t p1 true).map Wide.dummy)
+      (Front.Fp.withFuns (Front.Fp.needed used) p0)) (Wide.userPlatform t p1 (Stk.stackPlatform o.pf o.top) true) = .ok (ctx0, m, p)) :
     let L := Rv.eflts (o.cfg t)
-    L.Safe s ∧
-    (∀ x tr, L.Terminates s x tr ↔
-      ∃ tr0, (cChecked ctx).Terminates (.call mainType (.ptr p) [] [], m) x tr0 ∧
-        deviceEvents o.pf tr0 = tr) ∧
-    ((cChecked ctx).Diverges (.call mainType (.ptr p) [] [], m) ↔ L.Diverges s) ∧
-    (∀ tr, L.Observes s tr ↔
-      ∃ tr0, (cChecked ctx).Observes (.call mainType (.ptr p) [] [], m) tr0 ∧
-        tr <+: deviceEvents o.pf tr0) ∧
+    (∃ ctx1, startProgram t (Wide.withAdded t p1 true) (Wide.userPlatform t p1 (Stk.stackPlatform o.pf o.top) true) = .ok (ctx1, m, p) ∧
+      L.Safe s ∧
+      (∀ x tr, L.Terminates s x tr ↔ ∃ tr0, (cChecked ctx1).Terminates (Wide.mainCall p m) x tr0 ∧ deviceEvents o.pf tr0 = tr) ∧
+      ((cChecked ctx1).Diverges (Wide.mainCall p m) ↔ L.Diverges s) ∧
+      (∀ tr, L.Observes s tr ↔ ∃ tr0, (cChecked ctx1).Observes (Wide.mainCall p m) tr0 ∧ tr <+: deviceEvents o.pf tr0)) ∧
     ∃ m1, linitObjs t.dataModel (fun x => (ctx.globals.lookup x).getD default) os m0 = .ok m1 ∧
-    ∀ v m', ({ funs := fun g => fs.lookup g, room := o.pf.frameRoom, objs := os,
+    ∀ v m', ({ funs := fun g => fs.lookup g, room := (Wide.userPlatform t p1 (Stk.stackPlatform o.pf o.top) true).frameRoom, objs := os,
                startFrame := o.pf.frame ".start", fst := callStore ctx0 } : LProg).Returns t.dataModel
             ((fun x => (ctx.globals.lookup x).getD default) ".argv")
             (lprotect (fun x => (ctx.globals.lookup x).getD default) os m1) v m' →
@@ -380,13 +412,17 @@ theorem driver_compileBounded_fp {t : Target} {path : String} {tu : Ast.TransUni
       (∀ x tr, L.Terminates s x tr ↔
         x = v.toInt ∧ tr = deviceEvents o.pf m'.events.reverse) ∧
       ¬ L.Diverges s := by
-  obtain rfl := Front.forTarget_eq hw hf
-  obtain ⟨hS, hT, hD, hO⟩ := compileBounded_correct ht hchk hdev hc hb hst hp hs
-  obtain ⟨m1, h1, h2⟩ := elabProgram_runMain_st ht hu hmain he h0 hst hi (dv := {})
-    (st := callStore ctx0) fun c h I => by rw [hst0] at h; cases h; exact storeOk_input I
-  refine ⟨hS, hT, hD, hO, m1, h1, fun v m' hr => ?_⟩
-  obtain ⟨hin, n, hn⟩ := h2 v m' hr o.pf.input (DevOk.none _)
-  obtain ⟨-, hterm, hdiv⟩ := cChecked_safe_of_runMain hn hst
+  obtain ⟨ctx1, hst1, hS, hT, hD, hO⟩ := compileBounded_wide ht (Wide.forTarget_lower ht hf) hw hchk hdev hc hb hst hp hs
+  obtain ⟨ctx2, hst2, hgl, -⟩ := checked_core ht hf hw hc hst hp hs
+  rw [hst1] at hst2
+  cases hst2
+  obtain ⟨m1, h1, h2⟩ := driver_core_run_front ht hu hmain he (inFront_added ht he h0 hf rfl rfl) h0
+    (userPlatform_frame t p1 (Stk.stackPlatform o.pf o.top) true) hst1 hgl hi
+    (dv := {}) (st := callStore ctx0) fun c h I => by rw [hst0] at h; cases h; exact storeOk_input I
+  refine ⟨⟨ctx1, hst1, hS, hT, hD, hO⟩, m1, h1, fun v m' hr => ?_⟩
+  have h2 := h2 v m' hr
+  obtain ⟨hin, n, hn⟩ := h2 (Wide.userPlatform t p1 (Stk.stackPlatform o.pf o.top) true).input (DevOk.none _)
+  obtain ⟨-, hterm, hdiv⟩ := cChecked_safe_of_runMain hn hst1
   refine ⟨hin, fun y tr => ?_, fun h => hdiv (hD.mpr h)⟩
   rw [hT y tr]
   constructor

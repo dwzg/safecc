@@ -228,7 +228,7 @@ program must stand where the core program has it, relative to everything
 that has an effect, that may not end, or that may itself be undefined.
 - `q[p >> 100] %= f(x)`: the core program evaluates the subscript, and
   ends there, before the call. The older lowering with checks
-  (`Checked.lean`) computes the subscript into a temporary after the call.
+  computed the subscript into a temporary after the call.
   The behaviour is undefined in C, so both are allowed, but they differ in
   the events, and no simulation can relate them.
 - `x += 1 / z` with `z == 0` and `x` without a value: the core program
@@ -236,16 +236,36 @@ that has an effect, that may not end, or that may itself be undefined.
   value to read. This is why the first form of a compound assignment has
   its operands the other way round.
 
-The driver still uses `Checked.lean` for the compiler with checks. The
-check of the safe profile (`Safe.check`) runs on the lowered program, and
-follows assignments object by object: of the 162 programs in the profile
-that have 64-bit integers it accepts 161 as `Checked.lean` lowers them and 7
-as `lowered` does. It accepts all 162 before any lowering. So the check has
-to move in front of the lowering. That this is right is proved
-(`Safe/Wide.lean`): `Safe.compileSafe_wide` and `Safe.compileBounded_wide`
-ask the check, and the bound on the memory, of the core program with the
-empty functions in front (`Wide.withAdded`), and say what the executable of
-the lowered program does. The driver does not work that way yet.
+**The safe profile is asked before the lowering.** The check (`Safe.check`)
+follows assignments object by object, and a call that gets the address of an
+object hides one: of 162 programs in the profile that have 64-bit integers
+it accepted 7 after `lowered`. It accepts all of them before. So the driver asks it
+of the core program, with the empty functions in front (`Wide.withAdded`), and
+the bound on the memory too (`Front.Sizes.check`, `Main.memBound`):
+the profile takes 64-bit integers on RV32 as on RV64, also as an index and as the
+count of `__counted_by`. Such a value is checked in `long long`: a conversion to
+`ptrdiff_t`, of 32 bits, would come before the check and change it
+(`Front.Moves.checkKind`, `Elab.guardCount`). `Safe.compileSafe_wide` and
+`Safe.compileBounded_wide` (`Safe/Wide.lean`) say what the executable does
+then, and the theorems from the source (`driver_compileChecked_src`,
+`driver_compileSafe_src`, `driver_compileBounded_src`,
+`driver_compileBounded_fp`, `driver_compileBounded_loop`) have `okProg`, for
+a program that the lowering changes, in the place of `narrowProg`. So they are
+about operations on floating types on RV32 too, whose functions compute
+with 64-bit integers.
+
+The program with the checks of the profile and the one without them may use
+different functions of the lowering. The theorems put those of the first in
+front of both (`Guard.relProgram_withFuns`): nobody calls them there, so it
+makes no difference which they are.
+
+`--safe` and `--bounded` reject a program for which the lowering is not
+proved (`Front.Sizes.unproved`), and name the volatile object. `--checked`
+compiles it, as the compiler without checks does.
+
+(Until December 2026 the compiler with checks had a lowering of its own,
+with temporary objects for the left operands of compound assignments. It was
+tested and not proved.)
 
 ### What the order costs
 
@@ -406,11 +426,6 @@ forever.
 * **Volatile objects of 64 bits**: the proposal below.
 * **That `memNeed` always has a value** is computed for each program, not
   proved for all.
-* **The compiler with run-time checks** still uses the lowering of
-  `Checked.lean`, which is tested, not proved. The proved one takes its place
-  when the check of the safe profile runs before the lowering. Then the
-  theorems for `--safe` hold on RV32 too, with `okProg` in the place of
-  `narrowProg`.
 
 ## Proposal: volatile objects of 64 bits on RV32
 

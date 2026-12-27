@@ -94,9 +94,11 @@ repository has:
   exit status 134 instead. The theorem (`compileChecked_correct`) is
   that of the compiler, for the C semantics in which these operations
   end the program (`cChecked`); every other undefined behaviour is still
-  excluded by its hypothesis. `safecc --run --checked FILE...` runs that
-  semantics. On RV32 the checks of 64-bit arithmetic are in the
-  functions it is lowered to (tested, not proved);
+  excluded by its hypothesis. As without the checks, it is about the
+  programs of the proved fragment. `safecc --run --checked FILE...` runs
+  that semantics. On RV32 the checks of 64-bit arithmetic are in the
+  functions it is lowered to, which is proved
+  (`safecc.Front.Wide.lowered_behaves`), but for volatile integers of 64 bits;
 - the first stages of the safe profile (`safecc --safe FILE... -o OUT`,
   `safecc.Safe.check`): programs of functions and objects of integer
   types, automatic or of static storage duration, with `switch`, and

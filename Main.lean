@@ -42,7 +42,10 @@ def usage : String :=
   "                                                     ELF executable; each file is a\n" ++
   "                                                     translation unit; with --checked,\n" ++
   "                                                     undefined integer arithmetic ends\n" ++
-  "                                                     the program with status 134; with\n" ++
+  "                                                     the program with status 134 (as\n" ++
+  "                                                     without it, a theorem says so for\n" ++
+  "                                                     programs of the proved fragment\n" ++
+  "                                                     only); with\n" ++
   "                                                     --safe, the program must also be\n" ++
   "                                                     in the safe profile, and the\n" ++
   "                                                     indices of arrays are checked;\n" ++
@@ -205,10 +208,10 @@ an address computed as an integer is fine: *(volatile unsigned *)(BASE + 4 * i)"
 §5.1.2.2.3), as a process that returns it has on Linux. Undefined
 behaviour, and a run that does not finish, are reported with status 125.
 With `lowered`, the program is the one the compiler takes for the target
-(`Front.forTarget`, `--run-lowered`). With `checked`, that program runs in
+(`Front.forTarget`, `--run-lowered`). With `checked`, the program runs in
 the checked semantics (`Compiler.runChecked`, `--run --checked`): undefined
 integer arithmetic ends it with status 134. With `safe`, the program is
-elaborated for the safe profile and must be in it (`Safe.check`, `--run
+elaborated for the safe profile and must be in it (`Front.Sizes.check`, `--run
 --safe`). The program runs on the platform `pf` (`--device`, `--reads`),
 and with `trace` its accesses to the devices are printed when it has
 ended (`--trace`, C17 §5.1.2.3p6): `read` or `write`, the address, the
@@ -219,10 +222,10 @@ def runFiles (t : Target) (files : List String) (lowered : Bool := false)
   let (prog, label) ← elabFiles t files safe (C.Interp.inDevice pf)
   let zeros := (prog.toOption.map (·.2)).getD []
   let prog := prog.map (·.1)
-  match if lowered || checked then prog >>= (Front.forTarget t · checked) else prog with
+  match if lowered then prog >>= (Front.forTarget t ·) else prog with
   | .ok prog =>
     if safe then
-      if let .error e := Safe.check t prog (C.Interp.inDevice pf) then
+      if let .error e := Front.Sizes.check t prog (C.Interp.inDevice pf) then
         notSafe t label prog e
         return 1
       noteZeros label zeros
@@ -276,9 +279,15 @@ def runSurface (t : Target) (file : String) (ly : Compiler.Layout := {}) (trace 
     | .error (.why (.halt .fuel)) => fail 125 "out of fuel"
     | .error (.why (.halt .stuck)) => fail 125 "stuck: no rule of the surface semantics applies"
 
+/-- The bound on the memory of a program that is compiled to `o` with run-time checks (`Safe.memBound`), as
+`Safe.compileBounded_wide` asks it: of the core program, on RV32 with as much less memory as the functions of the lowering may
+need (`Front.Wide.userPlatform`). -/
+def memBound (t : Target) (prog : C.Program) (o : Compiler.Compiled) : Except String (Nat × Nat) :=
+  Safe.memBound t (Front.Wide.withAdded t prog true)
+    (Front.Wide.userPlatform t prog (Compiler.Stk.stackPlatform o.pf o.top) true) o.top
+
 /-- Say whether the program of the files is in the safe profile
-(`Safe.check`, `--profile`), elaborated for the profile and as the
-compiler with run-time checks takes it for the target, for a platform
+(`Front.Sizes.check`, `--profile`), elaborated for the profile, for a platform
 with the devices of `ly` (`--device`): status 0 if it is, 1 with the
 reason if not. Then what the program with the checks has to do with the one
 without them (`Front.Guard.relProgram`): that is what the theorem from the
@@ -291,21 +300,21 @@ def profileFiles (t : Target) (files : List String) (ly : Compiler.Layout := {})
   let zeros := (checked.toOption.map (·.2)).getD []
   let checked := checked.map (·.1)
   let (plain, _) ← elabFiles t files
-  match checked >>= (Front.forTarget t · true) with
+  match checked with
   | .ok prog =>
-    match Safe.check t prog dev with
+    match Front.Sizes.check t prog dev with
     | .ok () =>
       IO.println s!"{label}in the safe profile"
       noteZeros label zeros (IO.println ·)
-      let rel (loose : Bool) := match checked, plain with
-        | .ok p, .ok (q, _) => Front.Guard.relProgram loose t.dataModel p q
-        | _, _ => false
+      let rel (loose : Bool) := match plain with
+        | .ok (q, _) => Front.Guard.relProgram loose t.dataModel prog q
+        | _ => false
       if rel false then IO.println s!"{label}checks: each fires only in a run whose main would not return without them"
       else if rel true then IO.println s!"{label}checks: one may fire in a run whose main would return without them"
       else IO.println s!"{label}checks: not the program without them with checks put in"
-      match Compiler.compileChecked t prog ly with
+      match Front.forTarget t prog true >>= (Compiler.compileChecked t · ly) with
       | .ok o =>
-        match Safe.memBound t prog o.pf o.top with
+        match memBound t prog o with
         | .ok n =>
           IO.println s!"{label}bounded: at most {n.1} bytes of automatic objects and {n.2} bytes of frames"
         | .error e => IO.println s!"{label}not bounded: {e}"
@@ -319,9 +328,9 @@ def profileFiles (t : Target) (files : List String) (ly : Compiler.Layout := {})
 compiler takes it for the target (`Front.forTarget`). With `checked`, the
 compiler is `Compiler.compileChecked`, which `Compiler.compileChecked_correct`
 is about. With `safe`, the program is elaborated for the safe profile and
-must also be in it (`Safe.check`), which `Safe.compileSafe_correct` is
+must also be in it (`Front.Sizes.check`), which `Safe.compileSafe_wide` is
 about. With `bounded`, it must also have a bound on its memory that the
-layout has room for (`Safe.bounded`), which `Safe.compileBounded_correct`
+layout has room for (`memBound`), which `Safe.compileBounded_wide`
 is about. The executable is laid out as `ly` says, for a platform with the
 devices of `ly` (`--top`, `--device`); the check of the profile allows
 accesses to those devices (`inDevice`), which are the devices of the
@@ -331,16 +340,17 @@ def compileFiles (t : Target) (files : List String) (out : String) (checked : Bo
   let dev := C.Interp.inDevice (ly.platform fun _ => 0)
   let (prog, label) ← elabFiles t files safe dev
   let zeros := (prog.toOption.map (·.2)).getD []
-  match prog >>= (Front.forTarget t ·.1 checked) with
+  match prog.map (·.1) with
   | .ok prog =>
     if safe then
-      if let .error e := Safe.check t prog dev then
+      if let .error e := Front.Sizes.check t prog dev then
         notSafe t label prog e
         return 1
-    match if checked then Compiler.compileChecked t prog ly else Compiler.compile t prog ly with
+    match Front.forTarget t prog checked >>= fun q =>
+        if checked then Compiler.compileChecked t q ly else Compiler.compile t q ly with
     | .ok o =>
       if bounded then
-        if let .error e := Safe.memBound t prog o.pf o.top then
+        if let .error e := memBound t prog o then
           IO.eprintln s!"{label}not bounded: {e}"
           return 1
       noteZeros label zeros

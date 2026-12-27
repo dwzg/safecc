@@ -107,19 +107,24 @@ def pathTo (dm : DataModel) (tenv : TypeEnv) : Nat → Expr → CType → CType 
       | none => none
     | _ => none
 
-/-- `i` checked to be from 0 to `top`, of the type `ptrdiff_t` (`Elab.guardIndex`). -/
+/-- The type in which an index of the type `ki` is checked against a count of the type `kc`: `ptrdiff_t`, or `long long` if
+one of them is longer, as on RV32 (`Elab.guardIndex`, `Elab.guardCount`). The conversion to a shorter type would change the
+value before the check (§6.3.1.3p3). -/
+def checkKind (dm : DataModel) (ki kc : IntKind) : IntKind :=
+  let pd := ptrdiffKind dm
+  if dm.sizeOf ki ≤ dm.sizeOf pd ∧ dm.sizeOf kc ≤ dm.sizeOf pd then pd else .llong
+
+/-- `i` checked to be from 0 to `top`, of the type `k` (`checkKind`, `Elab.guardIndex`). -/
 def guardTo (k : IntKind) (i top : Expr) : Expr :=
   .binop .sub k (.binop .add k (.binop .shl k i (.intConst .int 0)) top) top
 
-/-- `max - c`, for `guardTo` with the count `c` of the type `kc`. -/
-def topOf (dm : DataModel) (c : Ident) (kc : IntKind) (strict : Bool) : Expr :=
-  let pd := ptrdiffKind dm
+/-- `max - c`, for `guardTo` in the type `pd` with the count `c` of the type `kc`. -/
+def topOf (dm : DataModel) (pd : IntKind) (c : Ident) (kc : IntKind) (strict : Bool) : Expr :=
   let n : Expr := if kc = pd then .load (.int kc) (.var c) else .cast (.int kc) (.int pd) (.load (.int kc) (.var c))
   .binop .sub pd (.intConst pd (dm.maxValue pd)) (if strict then .binop .sub pd n (.intConst pd 1) else n)
 
-/-- The integer `i` of the type `ki` in `ptrdiff_t`. -/
-def toDiff (dm : DataModel) (ki : IntKind) (i : Expr) : Expr :=
-  let pd := ptrdiffKind dm
+/-- The integer `i` of the type `ki` in the type `pd` of a check (`checkKind`). -/
+def toDiff (dm : DataModel) (pd ki : IntKind) (i : Expr) : Expr :=
   if ki = pd then i else match i with
     | .intConst _ v => if dm.inRange pd v then .intConst pd v else .cast (.int ki) (.int pd) i
     | _ => .cast (.int ki) (.int pd) i
@@ -151,9 +156,9 @@ def bounds (E : Env) (Γ : Scope) (te : CType) (last : Bool) : Fact → Option E
     match Γ.find x, Γ.find c with
     | some w, some wc =>
       if last then
-        let pd := ptrdiffKind E.dm
-        some (.ptrAdd te (nonNull w.ty x) (guardTo pd (toDiff E.dm wc.kind (.load (.int wc.kind) (.var c)))
-          (topOf E.dm c wc.kind false)))
+        let pd := checkKind E.dm wc.kind wc.kind
+        some (.ptrAdd te (nonNull w.ty x) (guardTo pd (toDiff E.dm pd wc.kind (.load (.int wc.kind) (.var c)))
+          (topOf E.dm pd c wc.kind false)))
       else some (nonNull w.ty x)
     | _, _ => none
   | .upto x .. => if last then (Γ.find x).map fun w => .load w.ty (.var x) else none
@@ -234,9 +239,9 @@ def variants (E : Env) (Γ : Scope) (need : Bool) : Expr → List Expr
           let pd := ptrdiffKind E.dm
           [.ptrAdd te b g, .ptrAdd te b (.intConst pd v)]
         | .array _ n, _, some ki =>
-          let pd := ptrdiffKind E.dm
+          let pd := checkKind E.dm ki ki
           let c : Int := E.dm.maxValue pd - (if need then (n : Int) - 1 else n)
-          [.ptrAdd te b g, .ptrAdd te b (guardTo pd (toDiff E.dm ki i) (.intConst pd c))]
+          [.ptrAdd te b g, .ptrAdd te b (guardTo pd (toDiff E.dm pd ki i) (.intConst pd c))]
         | _, _, _ => [.ptrAdd te b g]
       | none => [.ptrAdd te b g]
     | b =>
@@ -250,19 +255,22 @@ def variants (E : Env) (Γ : Scope) (need : Bool) : Expr → List Expr
           | .intConst _ v =>
             let e : Expr := .ptrAdd te p (.intConst pd v)
             let nn : List Expr := w.facts.filterMap fun f => match f with
-              | .lin n _ none t 0 _ => some (.ptrAdd te (nonNull w.ty x) (guardTo pd (.intConst pd v) (topOf E.dm n t need)))
+              | .lin n _ none t 0 _ =>
+                  let k := checkKind E.dm t t
+                  some (.ptrAdd te (nonNull w.ty x) (guardTo k (.intConst k v) (topOf E.dm k n t need)))
               | _ => none
             .ptrAdd te b g :: e :: (conds E Γ x te (if need then v else v - 1)).map (fun cs => cs.foldr assert e) ++ nn
           | i =>
             match stillInt E.dm Γ i with
             | some ki =>
-              let j := toDiff E.dm ki i
               let cs : List (Ident × IntKind) := match w.mv, w.cnt with
                 | none, some c => ((Γ.find c).map fun wc => (c, wc.kind)).toList
                 | _, _ => w.facts.filterMap fun f => match f with
                     | .lin n _ none t d _ => if 0 ≤ d then some (n, t) else none
                     | _ => none
-              .ptrAdd te b g :: cs.map fun c => .ptrAdd te (nonNull w.ty x) (guardTo pd j (topOf E.dm c.1 c.2 need))
+              .ptrAdd te b g :: cs.map fun c =>
+                let k := checkKind E.dm ki c.2
+                .ptrAdd te (nonNull w.ty x) (guardTo k (toDiff E.dm k ki i) (topOf E.dm k c.1 c.2 need))
             | none => [.ptrAdd te b g]
         | none => [.ptrAdd te b g]
       | none => [.ptrAdd te b g]
@@ -382,8 +390,8 @@ def lval (E : Env) (Γ : Scope) : Expr → Expr
       if 0 ≤ v ∧ v < (n : Int) then .deref (.ptrAdd te (.load T (.var x)) (.intConst (ptrdiffKind E.dm) v))
       else .deref (point E Γ true e)
     | some n, i, .ok (.int ki, _) =>
-      let pd := ptrdiffKind E.dm
-      .deref (.ptrAdd te (.load T (.var x)) (guardTo pd (toDiff E.dm ki i) (.intConst pd (E.dm.maxValue pd - ((n : Int) - 1)))))
+      let pd := checkKind E.dm ki ki
+      .deref (.ptrAdd te (.load T (.var x)) (guardTo pd (toDiff E.dm pd ki i) (.intConst pd (E.dm.maxValue pd - ((n : Int) - 1)))))
     | _, _, _ => .deref (point E Γ true e)
   | .deref e =>
     let e := rv E Γ e

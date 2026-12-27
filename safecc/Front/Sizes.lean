@@ -1,7 +1,7 @@
 -- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 import safecc.Front.Moves
 import safecc.Front.Calls
-import safecc.Front.Wide
+import safecc.Front.Wide.Program
 import safecc.Front.Elab.Link
 import safecc.Front.Guard.Rel
 
@@ -200,12 +200,34 @@ def put (p : Program) (zs : List (Key × Nat × Bool)) : Program :=
   { p with funs := p.funs.map fun fd =>
       { fd with counts := fd.counts ++ (zs.filter (·.1.1 == fd.name)).map fun z => (z.1.2, szName z.2.1) } }
 
-/-- Whether the program is in the profile as the compiler takes it for the target `t`. -/
+/-- What an lvalue designates, for a message. -/
+def named : Expr → String
+  | .var x => x
+  | .member e _ _ f => s!"{named e}.{f}"
+  | .deref (.ptrAdd _ (.decay e) _) => s!"an element of {named e}"
+  | _ => "what a pointer designates"
+
+/-- Why no theorem says that the lowering of the program for the target `t` is right, if that is so (`Wide.okProg`): an access to a
+volatile integer that the target has no registers for (§6.7.3p7), or something else that the elaborator does not give. -/
+def unproved (t : safecc.Target) (p : Program) : Option String :=
+  if !Wide.changes t p || Wide.okProg t.dataModel p then none else
+  match p.funs.findSome? fun fd => (stmtSubs fd.body).findSome? fun e => match e with
+    | .vload ty lv | .vstore ty lv _ => if Wide.wideT t.dataModel ty then some (fd.name, named lv) else none
+    | _ => none with
+  | some (f, x) => some s!"{f}: {x} is a volatile integer of 64 bits, which this target accesses in two parts, and no theorem is about that yet"
+  | none => some "no theorem is about the lowering of its 64-bit integers for this target"
+
+/-- The check of the profile (`Safe.check`) for the program on the target `t`: on RV32 with an empty function in front for each one that
+the lowering of 64-bit integers adds (`Wide.withAdded`), as `Safe.compileSafe_wide` asks it, and only if that lowering is proved. -/
+def check (t : safecc.Target) (p : Program) (dev : Nat → Nat → Bool) : Except String Unit :=
+  match unproved t p with
+  | some e => .error e
+  | none => Safe.check t (Wide.withAdded t p true) dev
+
+/-- Whether the program is in the profile for the target `t`. -/
 def inside (t : safecc.Target) (p : Program) (dev : Nat → Nat → Bool) : Bool :=
-  match Front.forTarget t p true with
-  | .ok q => match Safe.check t q dev with
-    | .ok _ => true
-    | .error _ => false
+  match check t p dev with
+  | .ok _ => true
   | .error _ => false
 
 /-- The program `p`, elaborated for the safe profile, with the checks for the pointers that

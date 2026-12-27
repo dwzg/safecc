@@ -28,10 +28,10 @@ def core (src : String) (t : Target := Target.rv64) (guard : Bool := true) :
 /-- `in` if the program is in the profile, else the reason. Without
 `guard`, the program is elaborated as for the plain compiler. -/
 def prof (src : String) (t : Target := Target.rv64) (guard : Bool := true) : String :=
-  match core src t guard >>= (forTarget t · true) with
+  match core src t guard >>= fun p => (forTarget t p true).map fun _ => p with
   | .error e => s!"error: {e}"
-  | .ok prog =>
-    match Safe.check t prog with
+  | .ok p =>
+    match Sizes.check t p (fun _ _ => false) with
     | .ok () => "in"
     | .error e => e
 
@@ -154,9 +154,8 @@ def outBody (b frag : String) (pre : String := "") : Bool := out (ElabTests.main
 #guard ((prof "int a[3]; int main(void) { return a[3]; }" (guard := false)).splitOn "may be outside the array").length > 1
 #guard ((prof "int a[3]; int main(void) { return a[-1]; }" (guard := false)).splitOn "is not checked").length > 1
 #guard prof "int a[3]; int main(void) { return a[3]; }" = "in"
--- on RV32 an index of 64 bits is checked in 64 bits, a pair of words,
--- which the check of the profile does not take for a checked index
-#guard out "int a[3]; int main(void) { long long i = 1; return a[i]; }" "an index of a that is not checked" Target.rv32
+-- an index of 64 bits, also on RV32: the check of the profile runs before the index becomes a pair of words
+#guard prof "int a[3]; int main(void) { long long i = 1; return a[i]; }" Target.rv32 = "in"
 -- an array of static storage duration converted to a pointer (C17 6.2.4p3)
 #guard prof "int a[3]; int main(void) { int *p = a; return 0; }" = "in"
 #guard prof "int a[3]; int main(void) { return (int)sizeof a + a[0]; }" = "in"
@@ -494,8 +493,8 @@ def frozen (src : String) : String :=
 #guard prof "static int f(const char *__counted_by(n) p, int n) { return p[n - 1]; } static const int k[2] = {1, 2}; static int g(const int *__counted_by(n) p, int n) { return p[0]; } int main(void) { return f(\"ab\", 3) + g(k, 2); }" = "in"
 -- an object of the function with the name of the count is another object
 #guard prof "static int f(int *__counted_by(n) p, int n) { { int n = 100; return p[n - 1]; } } int main(void) { int a[2] = {1, 2}; return f(a, 2); }" = "in"
--- a count of a type the target has no register for
-#guard out "static int f(int *__counted_by(n) p, long long n) { return p[0]; } int main(void) { int a[2] = {1, 2}; return f(a, 2); }" "an integer type the target has in a register" Target.rv32
+-- a count of 64 bits, also on RV32: the value is checked in `long long`
+#guard prof "static int f(int *__counted_by(n) p, long long n) { return p[0]; } int main(void) { int a[2] = {1, 2}; return f(a, 2); }" Target.rv32 = "in"
 #guard prof "static int f(int *__counted_by(n) p, long long n) { return p[0]; } int main(void) { int a[2] = {1, 2}; return f(a, 2); }" = "in"
 -- the program elaborated as for the plain compiler has no checked index
 #guard ((prof "static int f(int *__counted_by(n) p, int n) { return p[0]; } int main(void) { int a[2] = {1, 2}; return f(a, 2); }" Target.rv64 false).splitOn "the index is not checked").length > 1
@@ -596,12 +595,12 @@ the type. -/
 `n` bytes at `base` that accepts accesses of `w` bytes at multiples of
 `w` (any if `w` is 0), else the reason. -/
 def profDev (src : String) (base n : Nat) (w : Nat := 0) (t : Target := Target.rv64) : String :=
-  match core src t >>= (forTarget t · true) with
+  match core src t >>= fun p => (forTarget t p true).map fun _ => p with
   | .error e => s!"error: {e}"
-  | .ok prog =>
+  | .ok p =>
     let acc : Nat → Nat → Bool := fun a s => w == 0 || (s == w && a % w == 0)
     let pf : Platform := { devices := [(base, n)], accepts := acc }
-    match Safe.check t prog (Interp.inDevice pf) with
+    match Sizes.check t p (Interp.inDevice pf) with
     | .ok () => "in"
     | .error e => e
 

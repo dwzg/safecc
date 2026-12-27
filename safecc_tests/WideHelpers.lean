@@ -1,5 +1,7 @@
 -- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
-import safecc.Front.Wide.Checked
+import safecc.Front.Wide
+import safecc.Front.Wide.Text
+import safecc.Front.Elab.Link
 
 /-!
 # The functions on 64-bit integers that are added

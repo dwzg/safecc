@@ -92,8 +92,7 @@ inductive Loc where
   deriving DecidableEq, Repr
 
 /-- The names of the objects that the elaborator keeps a value in while it
-evaluates an expression (`Elab.valueNames`, `Elab.tempVar`, and
-`Front.Wide.Checked.temp` for 64-bit integers on RV32). An identifier that
+evaluates an expression (`Elab.valueNames`, `Elab.tempVar`). An identifier that
 begins with two underscores is reserved for the implementation (§7.1.3p1), and the
 elaborator rejects a program that declares one of these (`Ast.reservedDecl`). -/
 def ownName (x : Ident) : Bool :=

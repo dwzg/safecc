@@ -371,8 +371,7 @@ echo "forever ok   $n programs compile; $ran executables still run after 2 s"
 # says so, and `--bounded` gives the executable of `--safe`. Those of
 # tests/Run/safe/recursive have functions that call themselves, or call a
 # function through a pointer, and so no bound: `--profile` says so, and
-# `--bounded` must reject them and write no executable. Those of tests/Run/safe/rv64 use 64-bit integers as indices:
-# they are in the profile for RV64 only. Those of tests/Run/safe/trap are in the
+# `--bounded` must reject them and write no executable. Those of tests/Run/safe/trap are in the
 # profile and apply an arithmetic operator where it is undefined, or
 # subscript an array outside it, or a pointer declared with __counted_by
 # outside its count, or pass such a pointer for more elements than there
@@ -382,7 +381,7 @@ echo "forever ok   $n programs compile; $ran executables still run after 2 s"
 # tests/Run/safe/reject are not in the profile: `--profile` and `--safe`
 # must reject them, and `--safe` must write no executable.
 n=0
-for f in tests/Run/safe/*.c tests/Run/safe/recursive/*.c tests/Run/safe/rv64/*.c tests/Run/safe/trap/*.c; do
+for f in tests/Run/safe/*.c tests/Run/safe/recursive/*.c tests/Run/safe/trap/*.c; do
   name="$(basename "$f" .c)"
   want=134
   pairs=("rv64 qemu-riscv64" "rv32 qemu-riscv32")
@@ -400,13 +399,6 @@ for f in tests/Run/safe/*.c tests/Run/safe/recursive/*.c tests/Run/safe/rv64/*.c
           echo "safe    FAIL $name ($c): exit $status, the interpreter exits $want"; exit 1
         fi
       done ;;
-  esac
-  case "$f" in
-    tests/Run/safe/rv64/*)
-      pairs=("rv64 qemu-riscv64")
-      if .lake/build/bin/safecc --profile "$f" --target rv32 >/dev/null 2>&1; then
-        echo "safe    FAIL $name: in the profile for rv32"; exit 1
-      fi ;;
   esac
   for pair in "${pairs[@]}"; do
     set -- $pair

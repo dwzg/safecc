@@ -279,7 +279,6 @@ import safecc.Front.Wide.Layout
 import safecc.Front.Wide.Start
 import safecc.Front.Wide.Room
 import safecc.Front.Wide.Program
-import safecc.Front.Wide.Checked
 import safecc.Front.Wide
 import safecc.Front.Wide.Mach
 import safecc.Front.Wide.MachOps
@@ -335,6 +334,7 @@ import safecc.Front.Guard.Sim
 import safecc.Front.Guard.ZeroRel
 import safecc.Front.Guard.ZeroSim
 import safecc.Front.Guard.Program
+import safecc.Front.Guard.Front
 import safecc.Front.Guard.Checked
 /-!
 # safecc
