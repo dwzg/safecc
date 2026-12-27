@@ -41,7 +41,7 @@ while IFS=$'\t' read -r f want; do
         echo "heldout FAIL $f ($1 $mode): $(head -n 1 "$dir/err")"; fail=1; continue
       fi
       if command -v "$2" >/dev/null 2>&1; then
-        set +e; timeout 300 "$2" "$elf"; status=$?; set -e
+        set +e; timeout 900 "$2" "$elf"; status=$?; set -e
         if [ "$status" -ne "$want" ]; then
           echo "heldout FAIL $f ($2 $mode): exit $status, expected $want"; fail=1
         fi

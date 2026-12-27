@@ -68,6 +68,12 @@ and the limits found while writing this paper.
   \lean{Front.Wide.Checked} (item~7, \cref{sec:wide}).
 \end{itemize}
 
+\paragraph{Speed of the executables.}
+The compiler does not optimise, and we measured little of this. One number shows the worst case that we know:
+a program of the third held-out corpus that computes with \lean{double} takes about 10~times as long as with GCC's functions for
+floating types on RV64, and about 190~times as long on RV32, where our functions compute with 64-bit integers and
+each such operation is a call.
+
 \paragraph{The machine.}
 \begin{itemize}
 \item The Sail bridge for Linux user mode, and for programs that access
