@@ -41,6 +41,7 @@ tests/Run/decl_scopes.c	lunit	decl:block-extern	7	extern int a
 tests/Run/declarators.c	lunit	fundef:declarator	16	static int row
 tests/Run/discarded_no_value.c	inside	inside	0	
 tests/Run/else_nearest.c	inside	inside	0	
+tests/Run/empty_lists.c	inside	inside	0	
 tests/Run/empty_string_literals.c	inside	inside	0	
 tests/Run/exit_negative.c	inside	inside	0	
 tests/Run/extern_scopes.c	inside	inside	0	
@@ -278,6 +279,11 @@ tests/Run/reject/register_addr.c	elab	elab	0	line 2: in function 'main': the ope
 tests/Run/reject/register_member.c	elab	elab	0	line 3: in function 'main': the operand of & designates an object that is declared with register (C17 6.5.3.2p1) | lunit0: decl:register line 3
 tests/Run/reject/register_old.c	elab	elab	0	line 2: in function 'f': the operand of & designates an object that is declared with register (C17 6.5.3.2p1) | lunit0: fundef:old-style line 2
 tests/Run/reject/register_param.c	elab	elab	0	line 2: in function 'f': the operand of & designates an object that is declared with register (C17 6.5.3.2p1) | lunit0: unit:address-of-register-parameter line 
+tests/Run/reject/reserved_enum.c	inside	inside	0	
+tests/Run/reject/reserved_member.c	inside	inside	0	
+tests/Run/reject/reserved_object.c	inside	inside	0	
+tests/Run/reject/reserved_param.c	inside	inside	0	
+tests/Run/reject/reserved_tag.c	inside	inside	0	
 tests/Run/reject/restrict_fn_array.c	elab	elab	0	line 2: 'restrict' on a pointer to a function (C17 6.7.3p2) | lunit0: file:prototype line 2
 tests/Run/reject/restrict_fn_cast.c	elab	elab	0	line 3: in function 'main': 'restrict' on a pointer to a function (C17 6.7.3p2) | lunit0: expr:cast-type-name line 3
 tests/Run/reject/restrict_fn_def.c	elab	elab	0	line 2: 'restrict' on a pointer to a function (C17 6.7.3p2) | lunit0: fundef:return-or-param-type line 2
@@ -418,6 +424,7 @@ tests/Run/safe/array_decay.c	inside	inside	0
 tests/Run/safe/array_loop_init.c	inside	inside	0	
 tests/Run/safe/array_loops.c	inside	inside	0	
 tests/Run/safe/array_tail.c	inside	inside	0	
+tests/Run/safe/array64.c	inside	inside	0	
 tests/Run/safe/arrays.c	inside	inside	0	
 tests/Run/safe/assigned_loop.c	inside	inside	0	
 tests/Run/safe/bit_effects.c	inside	inside	0	
@@ -426,8 +433,10 @@ tests/Run/safe/bit_sequence.c	inside	inside	0
 tests/Run/safe/bit_union.c	inside	inside	0	
 tests/Run/safe/call_chain.c	inside	inside	0	
 tests/Run/safe/compound_call.c	inside	inside	0	
+tests/Run/safe/const_index.c	inside	inside	0	
 tests/Run/safe/const.c	inside	inside	0	
 tests/Run/safe/const64.c	inside	inside	0	
+tests/Run/safe/count64.c	inside	inside	0	
 tests/Run/safe/counted_struct.c	inside	inside	0	
 tests/Run/safe/counted.c	inside	inside	0	
 tests/Run/safe/floats_arrays.c	inside	inside	0	
@@ -489,7 +498,7 @@ tests/Run/safe/reject/count_one_object.c	inside	inside	0
 tests/Run/safe/reject/count_unchecked.c	inside	inside	0	
 tests/Run/safe/reject/count_unknown.c	inside	inside	0	
 tests/Run/safe/reject/counted_assign.c	inside	inside	0	
-tests/Run/safe/reject/device_unknown.c	lunit	unit:device-address	0	main
+tests/Run/safe/reject/device_unknown.c	inside	inside	0	
 tests/Run/safe/reject/function_pointer_assigned.c	inside	inside	0	
 tests/Run/safe/reject/funptr.c	inside	inside	0	
 tests/Run/safe/reject/global_pointer.c	inside	inside	0	
@@ -569,7 +578,6 @@ tests/Run/safe/reject/zero_struct.c	inside	inside	0
 tests/Run/safe/reject/zero_switch.c	inside	inside	0	
 tests/Run/safe/returned_pointers_passed.c	inside	inside	0	
 tests/Run/safe/returned_pointers.c	inside	inside	0	
-tests/Run/safe/rv64/array64.c	inside	inside	0	
 tests/Run/safe/size_calls.c	inside	inside	0	
 tests/Run/safe/size_static.c	lunit	fundef:return-or-param-type	6	static int last
 tests/Run/safe/sort.c	inside	inside	0	
@@ -588,6 +596,7 @@ tests/Run/safe/structs.c	inside	inside	0
 tests/Run/safe/switch.c	inside	inside	0	
 tests/Run/safe/trap/count_index.c	inside	inside	0	
 tests/Run/safe/trap/count_large.c	inside	inside	0	
+tests/Run/safe/trap/count_long.c	inside	inside	0	
 tests/Run/safe/trap/count_member.c	inside	inside	0	
 tests/Run/safe/trap/count_move.c	inside	inside	0	
 tests/Run/safe/trap/count_negative_index.c	inside	inside	0	
@@ -613,6 +622,7 @@ tests/Run/safe/trap/index_address.c	inside	inside	0
 tests/Run/safe/trap/index_const.c	inside	inside	0	
 tests/Run/safe/trap/index_high.c	inside	inside	0	
 tests/Run/safe/trap/index_local.c	inside	inside	0	
+tests/Run/safe/trap/index_long.c	inside	inside	0	
 tests/Run/safe/trap/index_matrix.c	inside	inside	0	
 tests/Run/safe/trap/index_member.c	inside	inside	0	
 tests/Run/safe/trap/index_negative.c	inside	inside	0	
@@ -631,12 +641,14 @@ tests/Run/safe/trap/overflow_in_call.c	inside	inside	0
 tests/Run/safe/trap/shift.c	inside	inside	0	
 tests/Run/safe/trap/size_index.c	inside	inside	0	
 tests/Run/safe/trap/size_negative.c	inside	inside	0	
+tests/Run/safe/trap/static_long.c	inside	inside	0	
 tests/Run/safe/trap/stored_call_null.c	inside	inside	0	
 tests/Run/safe/trap/stored_index.c	inside	inside	0	
 tests/Run/safe/trap/stored_null.c	inside	inside	0	
 tests/Run/safe/trap/struct_index.c	inside	inside	0	
 tests/Run/safe/trap/switch_div.c	inside	inside	0	
 tests/Run/safe/unions.c	inside	inside	0	
+tests/Run/safe/unrelated/count_char.c	inside	inside	0	
 tests/Run/safe/value_member.c	inside	inside	0	
 tests/Run/safe/zero/array_loop_counter.c	inside	inside	0	
 tests/Run/safe/zero/array_loop_partial.c	inside	inside	0	

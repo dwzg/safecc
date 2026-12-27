@@ -30,6 +30,7 @@ tests/Run/conversions.c
 tests/Run/core_names.c
 tests/Run/discarded_no_value.c
 tests/Run/else_nearest.c
+tests/Run/empty_lists.c
 tests/Run/empty_string_literals.c
 tests/Run/exit_negative.c
 tests/Run/extern_scopes.c
@@ -79,6 +80,11 @@ tests/Run/ordinary/strings_by_hand.c
 tests/Run/ordinary/words.c
 tests/Run/place_left.c
 tests/Run/pointers.c
+tests/Run/reject/reserved_enum.c
+tests/Run/reject/reserved_member.c
+tests/Run/reject/reserved_object.c
+tests/Run/reject/reserved_param.c
+tests/Run/reject/reserved_tag.c
 tests/Run/rewrite_h_enum_hidden.c
 tests/Run/rewrite_h_inline.c
 tests/Run/rewrite_h_param_name.c
@@ -99,6 +105,7 @@ tests/Run/safe/array_decay.c
 tests/Run/safe/array_loop_init.c
 tests/Run/safe/array_loops.c
 tests/Run/safe/array_tail.c
+tests/Run/safe/array64.c
 tests/Run/safe/arrays.c
 tests/Run/safe/assigned_loop.c
 tests/Run/safe/bit_effects.c
@@ -107,8 +114,10 @@ tests/Run/safe/bit_sequence.c
 tests/Run/safe/bit_union.c
 tests/Run/safe/call_chain.c
 tests/Run/safe/compound_call.c
+tests/Run/safe/const_index.c
 tests/Run/safe/const.c
 tests/Run/safe/const64.c
+tests/Run/safe/count64.c
 tests/Run/safe/counted_struct.c
 tests/Run/safe/counted.c
 tests/Run/safe/floats_arrays.c
@@ -170,6 +179,7 @@ tests/Run/safe/reject/count_one_object.c
 tests/Run/safe/reject/count_unchecked.c
 tests/Run/safe/reject/count_unknown.c
 tests/Run/safe/reject/counted_assign.c
+tests/Run/safe/reject/device_unknown.c
 tests/Run/safe/reject/function_pointer_assigned.c
 tests/Run/safe/reject/funptr.c
 tests/Run/safe/reject/global_pointer.c
@@ -248,7 +258,6 @@ tests/Run/safe/reject/zero_struct.c
 tests/Run/safe/reject/zero_switch.c
 tests/Run/safe/returned_pointers_passed.c
 tests/Run/safe/returned_pointers.c
-tests/Run/safe/rv64/array64.c
 tests/Run/safe/size_calls.c
 tests/Run/safe/sort.c
 tests/Run/safe/state_machine.c
@@ -266,6 +275,7 @@ tests/Run/safe/structs.c
 tests/Run/safe/switch.c
 tests/Run/safe/trap/count_index.c
 tests/Run/safe/trap/count_large.c
+tests/Run/safe/trap/count_long.c
 tests/Run/safe/trap/count_member.c
 tests/Run/safe/trap/count_move.c
 tests/Run/safe/trap/count_negative_index.c
@@ -291,6 +301,7 @@ tests/Run/safe/trap/index_address.c
 tests/Run/safe/trap/index_const.c
 tests/Run/safe/trap/index_high.c
 tests/Run/safe/trap/index_local.c
+tests/Run/safe/trap/index_long.c
 tests/Run/safe/trap/index_matrix.c
 tests/Run/safe/trap/index_member.c
 tests/Run/safe/trap/index_negative.c
@@ -309,12 +320,14 @@ tests/Run/safe/trap/overflow_in_call.c
 tests/Run/safe/trap/shift.c
 tests/Run/safe/trap/size_index.c
 tests/Run/safe/trap/size_negative.c
+tests/Run/safe/trap/static_long.c
 tests/Run/safe/trap/stored_call_null.c
 tests/Run/safe/trap/stored_index.c
 tests/Run/safe/trap/stored_null.c
 tests/Run/safe/trap/struct_index.c
 tests/Run/safe/trap/switch_div.c
 tests/Run/safe/unions.c
+tests/Run/safe/unrelated/count_char.c
 tests/Run/safe/value_member.c
 tests/Run/safe/zero/array_loop_counter.c
 tests/Run/safe/zero/array_loop_partial.c

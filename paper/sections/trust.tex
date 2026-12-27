@@ -297,16 +297,28 @@ common type of \lean{long} and \lean{unsigned int}, the use of a dangling
 pointer in \lean{==}, octal escapes of two digits, the wrong type of a large
 decimal constant, a floating constant cut off instead of rounded,
 \lean{i + i++} without undefined behaviour, three rewrites of declarations
-that change the meaning (\cref{sec:elaborator}), two wrong choices of the object that keeps an address
+that change the meaning (\cref{sec:elaborator}), a fourth that gives every function defined with \lean{()} a
+prototype, also where the program can see the difference (§6.7.6.3p14), a rewrite that forgets the object for the value of an
+assignment to a bit-field, two wrong choices of the object that keeps an address
 during an assignment, after which a valid program has no value, two bit-fields in one byte taken for one object, which
-makes assignments to both unsequenced, a typedef name accepted
+makes assignments to both unsequenced, two in the names that belong to the implementation (§7.1.3), a typedef name accepted
 beside another type specifier, an \lean{_Atomic} before a parenthesis taken for a qualifier, and in
 the preprocessor a \texttt{\textbackslash} that \texttt{\#} does not escape,
 \texttt{\%:\%:} not taken for \texttt{\#\#}, and in \texttt{\#if} the wrong
 type of a constant and of an operation on two types. The proofs do fail to build for
 the other \mutantsSpecCaught{}, but in a lemma about the changed
 definition, often one that is still true or that merely restates it; that
-is luck, not a guarantee. Here the tests count, and they catch
+is luck, not a guarantee.
+
+To catch the rewrites, a theorem would have to relate the unit as it is written to the rewritten one; ours begin with the
+rewritten one, which the elaborator and the semantics both read. The bugs in the names are of another kind. The
+check for unsequenced accesses leaves out the objects the implementation adds, and knows them by name. If a
+program may declare such a name, or if the check takes more names for its own, \lean{--safe} accepts a program that
+reads and modifies one object unsequenced (§6.5p2). A theorem would have to say that the check
+reports every such pair in the source. The three bugs in the accesses to the registers of a device, a store seen
+with the wrong size among them, are caught.
+
+Here the tests count, and they catch
 \mutantsSpecTested{} of \mutantsSpecAll{}. At first they missed the floating
 constant, and only a unit test of the memory model caught an access through
 a misaligned pointer; each now has a program that shows it.

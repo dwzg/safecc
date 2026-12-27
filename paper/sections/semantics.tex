@@ -179,9 +179,10 @@ declared again in a block is not checked to denote the same type
 (§6.7p3). An address constant formed with \lean{?:}, which §6.6p9 does
 not list, is accepted. Since every theorem assumes that the elaborator
 accepted the program, the theorems are unaffected. Of the \runReject{}
-programs of \lean{tests/Run/reject}, which violate a constraint or have undefined
-behaviour in the preprocessor,
-\lean{lunit} accepts \runRejectLunit{} (\cref{tab:fragment}).
+programs of \lean{tests/Run/reject}, which violate a constraint, have undefined
+behaviour in the preprocessor or declare a name that belongs to the implementation (§7.1.3p2),
+\lean{lunit} accepts \runRejectLunit{} (\cref{tab:fragment}); \runRejectElab{} of these are the ones with such names, which
+the elaborator accepts too, and which the compiler rejects by a check of its own.
 
 \paragraph{Looser: undefined behaviour given a meaning.} These make the
 theorems stronger, not weaker. Bounds are checked per allocation, not per

@@ -2,18 +2,18 @@
 % Columns: directory, what it holds, programs, parsed, elaborated,
 % compiled and started, lunit (with the compiled frames and addresses),
 % inside (every computable hypothesis), lunit alone (lunit0).
-\texttt{tests/Run} & feature tests, defined behaviour & 143 & 143 & 143 & 143 & 99 & 99 & 99 \\
+\texttt{tests/Run} & feature tests, defined behaviour & 144 & 144 & 144 & 144 & 100 & 100 & 100 \\
 \texttt{tests/Run/forever} &  & 2 & 2 & 2 & 2 & 2 & 2 & 2 \\
 \texttt{tests/Run/ordinary} & ordinary programs, defined behaviour & 22 & 22 & 22 & 22 & 22 & 22 & 22 \\
-\texttt{tests/Run/reject} & programs the compiler must reject & 286 & 263 & 0 & 0 & 0 & 0 & 3 \\
-\texttt{tests/Run/safe} & safe profile, accepted & 73 & 73 & 73 & 73 & 72 & 72 & 72 \\
+\texttt{tests/Run/reject} & programs the compiler must reject & 291 & 268 & 5 & 5 & 5 & 5 & 8 \\
+\texttt{tests/Run/safe} & safe profile, accepted & 76 & 76 & 76 & 76 & 75 & 75 & 75 \\
 \texttt{tests/Run/safe/recursive} & safe profile, recursive & 11 & 11 & 11 & 11 & 11 & 11 & 11 \\
-\texttt{tests/Run/safe/reject} & outside the safe profile & 89 & 89 & 89 & 89 & 87 & 87 & 87 \\
-\texttt{tests/Run/safe/rv64} & safe profile, RV64 only & 1 & 1 & 1 & 1 & 1 & 1 & 1 \\
-\texttt{tests/Run/safe/trap} & safe profile, index or arithmetic trap & 50 & 50 & 50 & 50 & 50 & 50 & 50 \\
+\texttt{tests/Run/safe/reject} & outside the safe profile & 89 & 89 & 89 & 89 & 88 & 88 & 88 \\
+\texttt{tests/Run/safe/trap} & safe profile, index or arithmetic trap & 53 & 53 & 53 & 53 & 53 & 53 & 53 \\
+\texttt{tests/Run/safe/unrelated} & correct, but checks not related to the source & 1 & 1 & 1 & 1 & 1 & 1 & 1 \\
 \texttt{tests/Run/safe/zero} & safe profile, with objects set to zero & 12 & 12 & 12 & 12 & 12 & 12 & 12 \\
 \texttt{tests/Run/safe/zero/recursive} & the same, recursive & 1 & 1 & 1 & 1 & 1 & 1 & 1 \\
 \texttt{tests/Run/trap} & arithmetic undefined behaviour, trapped by \texttt{--checked} & 41 & 41 & 41 & 41 & 41 & 41 & 41 \\
 \texttt{tests/Run/ub} & other undefined behaviour & 37 & 37 & 37 & 37 & 30 & 30 & 30 \\
 \midrule
-all &  & 768 & 745 & 482 & 482 & 428 & 428 & 431 \\
+all &  & 780 & 757 & 494 & 494 & 441 & 441 & 444 \\
