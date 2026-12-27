@@ -753,17 +753,20 @@ tests/Run/varargs32.c	inside	inside	0
 tests/Run/variadic_lists.c	inside	inside	0	
 tests/Run/variadic_small.c	inside	inside	0	
 tests/Run/void_expr.c	inside	inside	0	
-tests/Run/volatile_bitfield_neighbour.c	lunit	file:struct-definition	5	struct r {..} 
-tests/Run/volatile_bitfield_order.c	lunit	file:struct-definition	5	struct r {..} 
-tests/Run/volatile_bitfield_unit.c	lunit	file:struct-definition	6	struct pad {..} 
-tests/Run/volatile_bitfield.c	lunit	file:struct-definition	5	struct r {..} 
+tests/Run/volatile_bitfield_neighbour.c	lunit	expr:assign-rvalue	21	statement: pr()->v += <lit> [safecc.C.IntKind.int += double]
+tests/Run/volatile_bitfield_order.c	inside	inside	0	
+tests/Run/volatile_bitfield_unit.c	inside	inside	0	
+tests/Run/volatile_bitfield.c	inside	inside	0	
 tests/Run/volatile_list.c	inside	inside	0	
 tests/Run/volatile_ops.c	inside	inside	0	
 tests/Run/volatile_pointer.c	lunit	expr:incdec-types	15	statement: p++
 tests/Run/volatile_struct.c	inside	inside	0	
 tests/Run/volatile_wide.c	lunit	ctx:initializer	12	<lit> : double
 tests/Run/volatile.c	inside	inside	0	
+tests/Run/wide_element_assign.c	inside	inside	0	
 tests/Run/wide_forms.c	inside	inside	0	
+tests/Run/wide_numbers.c	inside	inside	0	
 tests/Run/wide_once.c	inside	inside	0	
 tests/Run/wide_ops.c	inside	inside	0	
+tests/Run/wide_shift_assign.c	inside	inside	0	
 tests/Run/wide.c	inside	inside	0	

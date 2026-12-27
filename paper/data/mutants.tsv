@@ -10,7 +10,7 @@
 # without a mutant too) and `random` (stopped at the time limit) among the suites that caught it. The
 # script now asks for a baseline and takes a time limit for no result. Rows recorded before may have
 # the same fault in this column; no row is known to have no true catch beside it.
-#@ 3293748	2026-12-27
+#@ 579e74d	2026-12-27
 # mutant	kind	proofs	where	proof s	tests	first	test s	changed
 sub-swap	elaborator	caught	safecc/Front/Sem/ElabInt.lean:elab_int	22	unit,run,random,heldout,surface	unit: safecc_tests/FpHelpers.lean:40	660	-
 conv-drop	elaborator	caught	safecc/Front/Sem/ElabAssign.lean:convertTo_int	70	unit,run,random,heldout,surface	unit: safecc_tests/Link.lean:177	505	-
@@ -58,7 +58,7 @@ elf-memsz	backend	caught	safecc/Rv/Elf.lean:readPhdr_phdr	9	unit,run,random,held
 elf-data-exec	backend	caught	safecc/Compiler/EmitElf.lean:elfImage_eq	4	run,heldout	run: wx FAIL array_walk.rv32.elf: the segment at 0x80000000 is writable and executable	742	-
 twin-table	backend	caught	safecc/Fast.lean:table_get	2	missed	-	1400	0/366
 twin-fits	backend	caught	safecc/Rv/Instr.lean:fits_eq_fast	3	run,heldout	run: source FAIL long_double (qemu-riscv64 ): exit 64, the interpreter exits 77	1069	-
-wide-shr-32	backend	caught	safecc/Front/Wide/Code.lean:shr_ok	39	unit,run,random,heldout	unit: safecc_tests/WideHelpers.lean:30	127	-
+wide-shr-32	backend	caught	safecc/Front/Wide/Code.lean:shr_wp	51	unit,run,random,heldout	unit: safecc_tests/Wide.lean:71	179	-
 wide-mul-carry	backend	caught	safecc/Front/Wide/Code.lean:mul_ok	38	unit,run,random,heldout	unit: safecc_tests/WideHelpers.lean:30	206	-
 fp-round-tie	backend	caught	safecc/Front/Fp/Code.lean:round_ok	14	unit,run,random	unit: safecc_tests/FpHelpers.lean:40	584	-
 fp-add-sticky	backend	caught	safecc/Front/Fp/Code3.lean:add_ok	35	unit,run,random	unit: safecc_tests/FpHelpers.lean:40	1208	-
@@ -140,4 +140,9 @@ volatile-unit-small	elaborator	caught	safecc/Front/Sem/ElabVolAsg.lean:bfUnit_el
 volatile-unit-flexible	elaborator	caught	safecc/Front/Sem/ElabTag.lean:ldefine_elab	2027	volatile	volatile: volatile FAIL rv64 bit-field before a flexible array member: r = o.v; R4@0, expected R1@0	2103	-
 spec-volatile-pointer	spec	caught	safecc/Front/Sem/PBase.lean:vty_ptr	10	unit	unit: safecc_tests/Sem.lean:5730	3651	-
 spec-volatile-unit	spec	caught	safecc/Front/Sem/ElabVolAsg.lean:bfUnit_elab	507	unit	unit: safecc_tests/Sem.lean:5765	3235	-
-spec-bits-ignored	spec	survived	-	1993	unit	unit: safecc_tests/Sem.lean:2990	1695	-
+spec-bits-ignored	spec	survived	-	1991	unit,surface	unit: safecc_tests/Sem.lean:2990	2296	-
+wide-rsub	backend	caught	safecc/Front/Wide/Values.lean:swap_spec	19	unit,run,random,heldout	unit: safecc_tests/Wide.lean:99	289	-
+wide-rsar	backend	caught	safecc/Front/Wide/Values.lean:swap_spec	14	run	run: source FAIL wide_numbers (qemu-riscv32 ): exit 163, the interpreter exits 142	1770	-
+wide-words-carry	backend	caught	safecc/Front/Wide/GenCall.lean:upd_words	31	run,random,heldout	run: source FAIL compound_call (qemu-riscv32 ): exit 62, the interpreter exits 63	213	-
+wide-chk-count	backend	caught	safecc/Front/Wide/Expr.lean:ev_cnt	26	unit	unit: safecc_tests/Wide.lean:204	3267	-
+wide-chk-divs	backend	caught	safecc/Front/Wide/Values.lean:arith_spec	17	unit	unit: safecc_tests/Wide.lean:182	5869	-
