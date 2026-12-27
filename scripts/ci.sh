@@ -8,8 +8,10 @@ cd "$(dirname "$0")/.."
 echo "== the tools that the tests use"
 # A test leaves out what needs a tool that is not there, and says so. With
 # SAFECC_NEED_TOOLS=1, as on GitHub, that is a failure, here at the start.
+RISCV_GCC="${RISCV_GCC:-riscv64-unknown-elf-gcc}"; export RISCV_GCC
 lacks=""
-for tool in gcc clang llvm-mc llvm-objcopy qemu-riscv64 qemu-riscv32 qemu-system-riscv64 qemu-system-riscv32; do
+for tool in gcc clang llvm-mc llvm-objcopy qemu-riscv64 qemu-riscv32 qemu-system-riscv64 qemu-system-riscv32 \
+    "${RISCV_GCC%% *}"; do
   command -v "$tool" >/dev/null 2>&1 || lacks="$lacks $tool"
 done
 echo 'int x;' | clang --target=riscv32 -x c -fsyntax-only - >/dev/null 2>&1 || lacks="$lacks clang-for-riscv"
@@ -62,6 +64,9 @@ scripts/difftest-random.sh
 
 echo "== held-out programs"
 scripts/difftest-heldout.sh
+
+echo "== programs compiled by gcc for RISC-V"
+scripts/difftest-gcc-riscv.sh
 
 echo "== Sail bridge"
 # The first run unpacks and builds the committed Sail models (about 7
