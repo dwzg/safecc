@@ -200,9 +200,11 @@ with another status.) The index checks are inserted by
 the elaborator in a shape that \lean{check} recognizes, so the check does
 not trust the elaborator for the absence of faults; but what the checked
 core program means for the C source is the elaborator's word wherever
-the source run does not return. On RV32 the core program is the one
-after the lowering of 64-bit integers, which is unproved in the form the
-checks need (\cref{sec:wide}). And the source-level
+the source run does not return. The compiler compares the program with checks with the one without
+(\lean{Guard.relProgram}, a hypothesis of the theorems from the source) and rejects a program for which the comparison
+fails. Until 2026-12-27 only \lean{--profile} reported this. On RV32 one fault was visible there and nowhere else: a 64-bit index was
+cut to 32~bits before it was checked, so that the index $2^{32}+1$ read the second element of an array, where the program had to be ended. The access
+stayed inside the array, and no theorem covered the program, but the compiler took it. And the source-level
 safe theorems for programs that return are stated for the layout's own device input only, and run the source without devices;
 the one for control loops, \lean{Safe.driver_compileBounded_loop}, has neither limit.
 ``No reasoning about undefined behaviour is left to the user'' thus

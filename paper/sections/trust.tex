@@ -81,11 +81,10 @@ The surface semantics & It \emph{is} the specification of C source.
   only. Shares the memory model, layout and integer arithmetic with the
   core, so an error there is invisible to the theorems
   (\cref{sec:looser}).\\
-The lowering of 64-bit integers on RV32 & Proved for the compiler
-  without run-time checks, but for volatile 64-bit integers and a rare
-  use of pointers (\cref{sec:wide}). With \lean{--checked} and
-  \lean{--safe} (\lean{Front.Wide.Checked}) unproved: there the theorems
-  start from the program after it. Differential tests only.\\
+The lowering of 64-bit integers on RV32 & Proved, with run-time checks
+  and without, but for volatile 64-bit integers and a rare
+  use of pointers (\cref{sec:wide}). Without \lean{--safe} and \lean{--bounded} the compiler takes such
+  programs too; for them there are differential tests only.\\
 \lean{safecc.Rv} in Linux user mode & Tied to the Sail
   model on bare metal in machine mode, for both targets, from reset to the
   final environment call (\lean{SailBridge.runSource_sail}). For

@@ -46,3 +46,5 @@ fe01944	compare	an assignment to a volatile bit-field read the bytes it shares b
 1a01911	planning	an #include with a quote between < and > was macro-replaced if something stood behind the >
 b0407588	planning	--safe accepted a program that declares a name of the implementation and is unsequenced
 8e841f2e	planning	an object declared with register had its address taken 20,000 parentheses deep, and safecc accepted it
+41cf248f	compare	--safe on RV32 cut an index of 64 bits to 32 before it was checked
+01d45302	outside	the time to read a string literal grew threefold with each three-digit octal escape

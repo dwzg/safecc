@@ -49,10 +49,6 @@ and the limits found while writing this paper.
 
 \paragraph{Unproved parts of the compiler.}
 \begin{itemize}
-\item \emph{A known fault.} On RV32, \lean{--safe} cuts a 64-bit index of a pointer parameter to 32 bits before it checks
-  it: with two elements, the index $2^{32}+1$ reads the second one, where RV64 ends the program. The access stays inside the array. \lean{--profile}
-  says of such a program that the one with checks is not the one without them, so no theorem from the source covers it,
-  but the compiler takes it. The correction comes with the change of the driver that \cref{sec:wide} names.
 \item A few operations on floating types (item~2, \cref{sec:fp}).
 \item The preprocessor accepts every file that has a meaning (\lean{preprocess_iff}), up to three limits: 200 levels of
   \lean{\#include}, 4{,}000 of conditional groups, and 100 million steps for each text that is replaced. §5.2.4.1 asks for
@@ -63,9 +59,7 @@ and the limits found while writing this paper.
   an identifier list, and safecc's own \lean{__counted_by} among specifiers, which are not C.
 \item These theorems are about a function. The executable is recursive, so it can run out of stack on a program that is
   nested deeply enough; 100{,}000 nested parentheses are parsed.
-\item On RV32, for programs with 64-bit integers: volatile ones, and the
-  lowering with run-time checks,
-  \lean{Front.Wide.Checked} (item~7, \cref{sec:wide}).
+\item On RV32: volatile 64-bit integers (\cref{sec:wide}).
 \end{itemize}
 
 \paragraph{Speed of the executables.}

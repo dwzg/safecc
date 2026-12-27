@@ -212,8 +212,11 @@ no such condition. \lean{Wide.lowered_behaves} says that if the core program doe
 fail either, returns the same value or runs forever as it does, and shows the same events. The same theorem covers a lowering
 with run-time checks, whose functions divide by zero where C leaves an operation undefined: in the checked
 semantics the lowered program is then ended by a check exactly when the core program is. The theorem on control loops
-(\cref{sec:loops}) uses this proof on RV32. The driver does not use the lowering with checks yet: with
-\lean{--checked} and \lean{--safe} it still has the old one, tested and not proved. The proved lowering costs little against the old one:
+(\cref{sec:loops}) uses this proof on RV32. With \lean{--checked}, \lean{--safe} and \lean{--bounded} the driver uses this
+lowering too. Until 2026-12-27 it had the old one there, tested and not proved. The five theorems from the C source about programs with checks
+now ask \lean{Wide.okProg} of a program that is changed, where they asked for one without 64-bit integers. So on RV32 they
+cover programs with floating arithmetic, whose functions compute with 64-bit integers; before, none of them did.
+The proved lowering costs little against the old one:
 of 16 held-out programs that we counted, one executes 4\,\% more instructions and the others at most 0.4\,\%; a loop that does little else than
 \lean{a[i] += x} executes 7\,\% fewer, and one with a multiplication, \lean{*p *= x}, 11\,\% more.
 
