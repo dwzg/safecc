@@ -414,11 +414,17 @@ tests/Run/varargs32.c
 tests/Run/variadic_lists.c
 tests/Run/variadic_small.c
 tests/Run/void_expr.c
+tests/Run/volatile_bitfield_order.c
+tests/Run/volatile_bitfield_unit.c
+tests/Run/volatile_bitfield.c
 tests/Run/volatile_list.c
 tests/Run/volatile_ops.c
 tests/Run/volatile_struct.c
 tests/Run/volatile.c
+tests/Run/wide_element_assign.c
 tests/Run/wide_forms.c
+tests/Run/wide_numbers.c
 tests/Run/wide_once.c
 tests/Run/wide_ops.c
+tests/Run/wide_shift_assign.c
 tests/Run/wide.c
