@@ -50,6 +50,9 @@ scripts/check-statements.sh
 echo "== statement lock self-test (planted faults)"
 scripts/check-statements-fixtures.sh
 
+echo "== the time to read long tokens"
+scripts/token-time.py
+
 echo "== compile-time differential test against clang (RISC-V)"
 scripts/difftest-static.sh
 

@@ -6,6 +6,8 @@
 # how: proof     a proof failed, or a theorem could not be stated
 #      planning  reading the code or running examples to plan a proof
 #      compare   a run compared with another compiler or an expected value
+#      outside   a program by somebody outside the project: a published test
+#                suite, or a generator of random programs
 #      unknown   mended while the proofs were extended; the message does not
 #                say what showed it
 # fixed in	how	fault

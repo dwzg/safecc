@@ -1175,6 +1175,12 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
      `@[csimp]`): a generated program of 1300 lines with functions of
      many hundred temporaries compiles in three seconds (2026-12-13;
      minutes before), to the same code.
+     A string literal with many octal or hexadecimal escape sequences did not
+     end until 2026-12-27: the digits after the first one can belong to the
+     sequence or be characters, and the derivatives of the regular expression
+     kept each possibility. The compiled lexer reads literals with an
+     expression without that choice (`classify_eq_fast`,
+     `tokenLength_eq_fast`; `scripts/token-time.py`).
      Since 2026-12-24 the time grows about linearly with the size of the
      program: one of 50000 lines compiles in 15 to 40 seconds, and
      `tests/Heldout/lisp.c`, which has arrays of 200 KB, in a tenth of a

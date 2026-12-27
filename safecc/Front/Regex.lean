@@ -389,4 +389,62 @@ theorem longestPrefix_none {r : Re} {cs : List Char} (h : longestPrefix r cs = n
     ∀ m, m ≤ cs.length → ¬ Matches r (cs.take m) :=
   longest_none r cs 0 h
 
+/-! ## Regular expressions of the same words -/
+
+theorem accepts_congr {r s : Re} (h : ∀ w, Matches r w ↔ Matches s w) (w : List Char) : r.accepts w = s.accepts w :=
+  Bool.eq_iff_iff.mpr ((accepts_iff r w).trans ((h w).trans (accepts_iff s w).symm))
+
+theorem longestPrefix_congr {r s : Re} (h : ∀ w, Matches r w ↔ Matches s w) (cs : List Char) :
+    longestPrefix r cs = longestPrefix s cs := by
+  cases hr : longestPrefix r cs with
+  | none =>
+    cases hs : longestPrefix s cs with
+    | none => rfl
+    | some m =>
+      obtain ⟨h1, h2, -⟩ := longestPrefix_some hs
+      exact absurd ((h _).mpr h2) (longestPrefix_none hr m h1)
+  | some n =>
+    obtain ⟨h1, h2, h3⟩ := longestPrefix_some hr
+    cases hs : longestPrefix s cs with
+    | none => exact absurd ((h _).mp h2) (longestPrefix_none hs n h1)
+    | some m =>
+      obtain ⟨h4, h5, h6⟩ := longestPrefix_some hs
+      by_cases h7 : n < m
+      · exact absurd ((h _).mpr h5) (h3 m h7 h4)
+      · by_cases h8 : m < n
+        · exact absurd ((h _).mp h2) (h6 n h8 h1)
+        · rw [show n = m by omega]
+
+theorem seq_congr {r r' s s' : Re} (hr : ∀ w, Matches r w ↔ Matches r' w) (hs : ∀ w, Matches s w ↔ Matches s' w)
+    (w : List Char) : Matches (.seq r s) w ↔ Matches (.seq r' s') w := by
+  constructor
+  · intro h; obtain ⟨u, v, rfl, h1, h2⟩ := seq_inv h; exact .seq ((hr u).mp h1) ((hs v).mp h2)
+  · intro h; obtain ⟨u, v, rfl, h1, h2⟩ := seq_inv h; exact .seq ((hr u).mpr h1) ((hs v).mpr h2)
+
+theorem star_append {r : Re} {u v : List Char} (h1 : Matches (.star r) u) (h2 : Matches (.star r) v) :
+    Matches (.star r) (u ++ v) := by
+  generalize hx : Re.star r = x at h1
+  induction h1 with
+  | starNil => cases hx; exact h2
+  | starCons ha _ _ ih => cases hx; rw [List.append_assoc]; exact .starCons ha (ih rfl)
+  | _ => cases hx
+
+/-- A text of one or more words of `r` is one of one or more words of `s`, if each word of `r` is. -/
+theorem star_mono {r s : Re} (h : ∀ w, Matches r w → Matches (.star s) w) {w : List Char} (hw : Matches (.star r) w) :
+    Matches (.star s) w := by
+  generalize hx : Re.star r = x at hw
+  induction hw with
+  | starNil => exact .starNil
+  | starCons ha _ _ ih => cases hx; exact star_append (h _ ha) (ih rfl)
+  | _ => cases hx
+
+theorem plus_mono {r s : Re} (h : ∀ w, Matches r w → Matches (.plus s) w) {w : List Char} (hw : Matches (.plus r) w) :
+    Matches (.plus s) w := by
+  have h' : ∀ w, Matches r w → Matches (.star s) w := fun w hw => by
+    obtain ⟨u, v, rfl, h1, h2⟩ := seq_inv (h w hw); exact .starCons h1 h2
+  obtain ⟨u, v, rfl, h1, h2⟩ := seq_inv hw
+  obtain ⟨u1, u2, rfl, h3, h4⟩ := seq_inv (h u h1)
+  rw [List.append_assoc]
+  exact .seq h3 (star_append h4 (star_mono h' h2))
+
 end safecc.Front

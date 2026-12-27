@@ -251,10 +251,11 @@ m("surfApart", fmt(len(apart)))
 for k, n in (("ok", "Agree"), ("known", "Differ"), ("slow", "Slow"), ("outside", "Outside")):
     m("surf" + n, fmt(sum(1 for r in surf if r[2] == k)))
 hows = [l.split("\t")[1] for l in open("paper/data/faults.tsv", encoding="utf-8") if not l.startswith("#")]
-if set(hows) != {"proof", "planning", "compare", "unknown"}:
+kinds = ["proof", "planning", "compare", "outside", "unknown"]
+if not set(hows) <= set(kinds):
     sys.exit(f"paper-numbers: paper/data/faults.tsv has the kinds {sorted(set(hows))}")
 m("faultsAll", str(len(hows)))
-for h in sorted(set(hows)):
+for h in kinds:
     m("faults" + h.capitalize(), str(hows.count(h)))
 
 # The agent log and the audits.

@@ -202,6 +202,193 @@ theorem other_one {q : List Char} (h : classify q = some .other) : ∃ c, q = [c
   simp only [kindRe, otherRe] at this
   cases this; exact ⟨_, rfl⟩
 
+/-! ## Literals without a choice
+
+After `\0` in `\012`, the digits `1` and `2` can belong to the escape sequence or be characters of their own. That does not
+change which texts are literals, but the derivatives (`Re.deriv`) keep each possibility, and each escape sequence multiplies them:
+a string literal with 14 of them took more than ten seconds. An escape sequence of one digit describes the same literals, with
+nothing to choose. -/
+
+/-- `escapeRe` with one octal or hexadecimal digit: another one is a character of its own. -/
+def escapeFast : Re :=
+  any [.seq (lit '\\') (.chr fun c => "'\"?\\abfnrtv".toList.contains c),
+    .seq (lit '\\') (.chr isOctal),
+    .seq (word ['\\', 'x']) (.chr isHex),
+    ucn]
+
+/-- `quotedChar` with `escapeFast`. -/
+def quotedFast (q : Char) : Re := .alt (.chr fun c => c != q && c != '\\' && c != '\n') escapeFast
+
+def charFast : Re :=
+  .seq (opt (.chr fun c => c == 'L' || c == 'u' || c == 'U'))
+    (.seq (lit '\'') (.seq (plus (quotedFast '\'')) (lit '\'')))
+
+def stringFast : Re :=
+  .seq (opt (any [word ['u', '8'], lit 'u', lit 'U', lit 'L']))
+    (.seq (lit '"') (.seq (.star (quotedFast '"')) (lit '"')))
+
+/-- `kindRe` with the literals without a choice. -/
+def kindFast : Kind → Re
+  | .charConst => charFast
+  | .stringLit => stringFast
+  | k => kindRe k
+
+theorem isHex_of_octal {c : Char} (h : isOctal c = true) : isHex c = true := by
+  simp only [isOctal, isHex, isDigit, Bool.and_eq_true, Bool.or_eq_true, decide_eq_true_eq] at h ⊢
+  exact .inl (.inl ⟨h.1, Char.le_trans h.2 (by decide)⟩)
+
+/-- A digit of an escape sequence is a character that a literal may have by itself. -/
+theorem quoted_hex {q c : Char} (hq : q = '\'' ∨ q = '"') (h : isHex c = true) : Matches (quotedFast q) [c] := by
+  refine .altL (.chr ?_)
+  simp only [Bool.and_eq_true, bne_iff_ne, ne_eq]
+  refine ⟨⟨?_, ?_⟩, ?_⟩ <;> rintro rfl
+  · rcases hq with rfl | rfl <;> exact absurd h (by decide)
+  · exact absurd h (by decide)
+  · exact absurd h (by decide)
+
+/-- Digits after the first one. -/
+theorem quoted_digits {q : Char} (hq : q = '\'' ∨ q = '"') : ∀ {w : List Char}, (∀ c ∈ w, isHex c = true) →
+    Matches (.star (quotedFast q)) w
+  | [], _ => .starNil
+  | _ :: _, h => .starCons (u := [_]) (quoted_hex hq (h _ (.head _))) (quoted_digits hq fun c hc => h c (.tail _ hc))
+
+theorem chr_inv {p : Char → Bool} {w : List Char} (h : Matches (.chr p) w) : ∃ c, w = [c] ∧ p c = true := by
+  cases h; exact ⟨_, rfl, ‹_›⟩
+
+theorem star_chr {p : Char → Bool} {w : List Char} (h : Matches (.star (.chr p)) w) : ∀ c ∈ w, p c = true := by
+  generalize hx : Re.star (.chr p) = x at h
+  induction h with
+  | starNil => intro c hc; cases hc
+  | starCons ha _ _ ih =>
+    cases hx
+    obtain ⟨d, rfl, hd⟩ := chr_inv ha
+    intro c hc
+    rcases List.mem_cons.mp hc with rfl | hc
+    · exact hd
+    · exact ih rfl c hc
+  | _ => cases hx
+
+/-- Each word of `quotedChar` is one or more words of `quotedFast`. -/
+theorem quoted_fast {q : Char} (hq : q = '\'' ∨ q = '"') {w : List Char} (h : Matches (quotedChar q) w) :
+    Matches (plus (quotedFast q)) w := by
+  have one : ∀ {w}, Matches (quotedFast q) w → Matches (plus (quotedFast q)) w := fun {w} h => by
+    have := Matches.seq h (.starNil (r := quotedFast q)); rwa [List.append_nil] at this
+  cases h with
+  | altL h => exact one (.altL h)
+  | altR h =>
+    cases h with
+    | altL h => exact one (.altR (.altL h))
+    | altR h =>
+      cases h with
+      | altL h =>
+        -- an octal one
+        obtain ⟨u, v, rfl, h1, h2⟩ := seq_inv h
+        obtain ⟨d, t, rfl, h3, h4⟩ := seq_inv h2
+        have ht : ∀ c ∈ t, isHex c = true := by
+          cases h4 with
+          | altL h => cases h; intro c hc; cases hc
+          | altR h =>
+            obtain ⟨a, b, rfl, h5, h6⟩ := seq_inv h
+            obtain ⟨x, rfl, hx⟩ := chr_inv h5
+            intro c hc
+            rcases List.mem_cons.mp hc with rfl | hc
+            · exact isHex_of_octal hx
+            · cases h6 with
+              | altL h => cases h; cases hc
+              | altR h => obtain ⟨y, rfl, hy⟩ := chr_inv h; rw [List.mem_singleton.mp hc]; exact isHex_of_octal hy
+        rw [← List.append_assoc]
+        exact .seq (.altR (.altR (.altL (.seq h1 h3)))) (quoted_digits hq ht)
+      | altR h =>
+        cases h with
+        | altL h =>
+          -- a hexadecimal one
+          obtain ⟨u, v, rfl, h1, h2⟩ := seq_inv h
+          obtain ⟨d, t, rfl, h3, h4⟩ := seq_inv h2
+          rw [← List.append_assoc]
+          exact .seq (.altR (.altR (.altR (.altL (.seq h1 h3))))) (quoted_digits hq (star_chr h4))
+        | altR h => exact one (.altR (.altR (.altR (.altR h))))
+
+/-- Each word of `quotedFast` is one of `quotedChar`. -/
+theorem fast_quoted {q : Char} {w : List Char} (h : Matches (quotedFast q) w) : Matches (quotedChar q) w := by
+  cases h with
+  | altL h => exact .altL h
+  | altR h =>
+    refine .altR ?_
+    cases h with
+    | altL h => exact .altL h
+    | altR h =>
+      refine .altR ?_
+      cases h with
+      | altL h =>
+        obtain ⟨u, v, rfl, h1, h2⟩ := seq_inv h
+        refine .altL (.seq h1 ?_)
+        have := Matches.seq h2 (.altL (s := .seq (.chr isOctal) (opt (.chr isOctal))) .eps); rwa [List.append_nil] at this
+      | altR h =>
+        refine .altR ?_
+        cases h with
+        | altL h =>
+          obtain ⟨u, v, rfl, h1, h2⟩ := seq_inv h
+          refine .altL (.seq h1 ?_)
+          have := Matches.seq h2 (.starNil (r := .chr isHex)); rwa [List.append_nil] at this
+        | altR h => exact .altR h
+
+theorem plus_star {r : Re} {w : List Char} (h : Matches (plus r) w) : Matches (.star r) w := by
+  obtain ⟨u, v, rfl, h1, h2⟩ := seq_inv h; exact .starCons h1 h2
+
+theorem one_plus {r : Re} {w : List Char} (h : Matches r w) : Matches (plus r) w := by
+  have := Matches.seq h (.starNil (r := r)); rwa [List.append_nil] at this
+
+/-- The literals without a choice are the literals. -/
+theorem kindFast_iff (k : Kind) (w : List Char) : Matches (kindFast k) w ↔ Matches (kindRe k) w := by
+  cases k with
+  | charConst =>
+    refine seq_congr (fun _ => .rfl) (seq_congr (fun _ => .rfl) (seq_congr (fun w => ⟨?_, ?_⟩) fun _ => .rfl)) w
+    · exact plus_mono fun w h => one_plus (fast_quoted h)
+    · exact plus_mono fun w h => quoted_fast (.inl rfl) h
+  | stringLit =>
+    refine seq_congr (fun _ => .rfl) (seq_congr (fun _ => .rfl) (seq_congr (fun w => ⟨?_, ?_⟩) fun _ => .rfl)) w
+    · exact star_mono fun w h => plus_star (one_plus (fast_quoted h))
+    · exact star_mono fun w h => plus_star (quoted_fast (.inr rfl) h)
+  | _ => exact .rfl
+
+theorem any_map_congr {α : Type} {f g : α → Re} {w : List Char} (h : ∀ a, Matches (f a) w ↔ Matches (g a) w) :
+    ∀ l : List α, Matches (any (l.map f)) w ↔ Matches (any (l.map g)) w
+  | [] => .rfl
+  | a :: l => by
+    have ih := any_map_congr h l
+    constructor
+    · intro hw
+      cases hw with
+      | altL hw => exact .altL ((h a).mp hw)
+      | altR hw => exact .altR (ih.mp hw)
+    · intro hw
+      cases hw with
+      | altL hw => exact .altL ((h a).mpr hw)
+      | altR hw => exact .altR (ih.mpr hw)
+
+/-- `classify` with the literals without a choice. -/
+def classifyFast (p : List Char) : Option Kind := kinds.find? fun k => (kindFast k).accepts p
+
+@[csimp] theorem classify_eq_fast : @classify = @classifyFast := by
+  funext p
+  unfold classify classifyFast
+  congr 1
+  funext k
+  exact (accepts_congr (kindFast_iff k) p).symm
+
+/-- The length of the longest preprocessing token (§6.4p4) at the start of a text, if one is there. -/
+def tokenLength (cs : List Char) : Option Nat := longestPrefix ppTokenRe cs
+
+/-- `ppTokenRe` with the literals without a choice. -/
+def ppTokenFast : Re := any (kinds.map kindFast)
+
+/-- `tokenLength` with the literals without a choice. -/
+def tokenLengthFast (cs : List Char) : Option Nat := longestPrefix ppTokenFast cs
+
+@[csimp] theorem tokenLength_eq_fast : @tokenLength = @tokenLengthFast := by
+  funext cs
+  exact (longestPrefix_congr (fun _ => any_map_congr (fun k => kindFast_iff k _) kinds) cs).symm
+
 /-! ## Phase 3: the specification -/
 
 /-- What phase 3 produces: a preprocessing token of a class with its
@@ -330,7 +517,7 @@ def go : Nat → List Char → Except String (List Item)
       (go n (cs.tail.dropWhile (· != '\n'))).map
         (.ws ('/' :: '/' :: cs.tail.takeWhile (· != '\n')) :: ·)
     else
-      match longestPrefix ppTokenRe (c :: cs) with
+      match tokenLength (c :: cs) with
       | some m =>
         match classify ((c :: cs).take m) with
         | some k =>

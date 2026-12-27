@@ -96,7 +96,8 @@ theorem go_complete {cs : List Char} {is : List Item} (h : Lexes cs is) : ∀ {n
     | zero => rw [he] at hn; simp at hn
     | succ n =>
       -- the token is the longest prefix
-      have hm : longestPrefix ppTokenRe (q ++ cs) = some q.length := by
+      have hm : tokenLength (q ++ cs) = some q.length := by
+        unfold tokenLength
         have hq' : Matches ppTokenRe ((q ++ cs).take q.length) := by
           rw [List.take_left]; exact (classify_spec hc).2
         cases hp : longestPrefix ppTokenRe (q ++ cs) with
@@ -137,7 +138,8 @@ theorem go_complete {cs : List Char} {is : List Item} (h : Lexes cs is) : ∀ {n
     | succ n =>
       have hc : classify [q] = some .other := by rcases hq with rfl | rfl <;> decide
       have h1 : q ≠ '\n' ∧ isSpace q = false ∧ q ≠ '/' := by rcases hq with rfl | rfl <;> decide
-      have hm : longestPrefix ppTokenRe (q :: cs) = some 1 := by
+      have hm : tokenLength (q :: cs) = some 1 := by
+        unfold tokenLength
         have hq' : Matches ppTokenRe ((q :: cs).take 1) := (classify_spec hc).2
         cases hp : longestPrefix ppTokenRe (q :: cs) with
         | none => exact absurd hq' (longestPrefix_none hp 1 (by simp))
