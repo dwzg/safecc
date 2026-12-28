@@ -50,11 +50,13 @@ tests/Run/function_compare.c
 tests/Run/fwd_tags.c
 tests/Run/generic_const.c
 tests/Run/generic_select.c
+tests/Run/idle_functions.c
 tests/Run/init_nested.c
 tests/Run/init.c
 tests/Run/kept_calls.c
 tests/Run/kept_volatile.c
 tests/Run/main_args.c
+tests/Run/misc.c
 tests/Run/mixed.c
 tests/Run/multichar_thread.c
 tests/Run/offsetof.c
@@ -83,6 +85,7 @@ tests/Run/ordinary/words.c
 tests/Run/param_or_type.c
 tests/Run/paren_name.c
 tests/Run/place_left.c
+tests/Run/pointer_to_bool.c
 tests/Run/pointers.c
 tests/Run/reject/reserved_enum.c
 tests/Run/reject/reserved_member.c

@@ -65,6 +65,8 @@ tests/Run/generic_select.c	inside	inside	0
 tests/Run/generic.c	lunit	expr:generic	20	statement: _Generic(…) [int]
 tests/Run/globals.c	lunit	expr:object-type	14	initializer: shapes [shapes : struct shape[0]]
 tests/Run/headers.c	lunit	file:static-assert	21	(size_t)&(…)->i
+tests/Run/idle_functions.c	inside	inside	0	
+tests/Run/idle_two_ways.c	lunit	file:prototype-not-defined	4	rows
 tests/Run/init_nested.c	inside	inside	0	
 tests/Run/init.c	inside	inside	0	
 tests/Run/kept_calls.c	inside	inside	0	
@@ -72,7 +74,7 @@ tests/Run/kept_volatile.c	inside	inside	0
 tests/Run/long_double.c	lunit	expr:variadic-argument	60	condition: 1, <lit>, <lit>, 4, <lit>, <lit> [<lit> : long double]
 tests/Run/main_args.c	inside	inside	0	
 tests/Run/many_args.c	lunit	fun:more-than-8-params	7	
-tests/Run/misc.c	lunit	ctx:initializer	55	a : safecc.C.IntKind.int*
+tests/Run/misc.c	inside	inside	0	
 tests/Run/mixed.c	inside	inside	0	
 tests/Run/multichar_thread.c	inside	inside	0	
 tests/Run/offsetof.c	inside	inside	0	
@@ -104,6 +106,7 @@ tests/Run/ordinary/words.c	inside	inside	0
 tests/Run/param_or_type.c	inside	inside	0	
 tests/Run/paren_name.c	inside	inside	0	
 tests/Run/place_left.c	inside	inside	0	
+tests/Run/pointer_to_bool.c	inside	inside	0	
 tests/Run/pointers.c	inside	inside	0	
 tests/Run/pragma_register.c	lunit	fundef:return-or-param-type	13	static int g
 tests/Run/reject/addr_rvalue.c	elab	elab	0	line 2: in function 'main': the operand of & is not an lvalue (C17 6.5.3.2p1) | lunit0: expr:unary-& line 2
@@ -202,6 +205,19 @@ tests/Run/reject/generic_incomplete.c	elab	elab	0	line 2: in function 'main': th
 tests/Run/reject/generic_none.c	elab	elab	0	line 2: in function 'main': no generic association for the type long of the controlling expression (C17 6.5.1.1p2) | lunit0: expr:generic line 2
 tests/Run/reject/generic_unselected.c	elab	elab	0	line 2: in function 'main': the operand of * has type int, not a pointer type | lunit0: expr:unary-* line 2
 tests/Run/reject/goto_undefined.c	elab	elab	0	line 2: in function 'main': goto to the label 'nowhere', which is not defined (C17 6.8.6.1p1) | lunit0: unit:body-constraint line 0
+tests/Run/reject/idle_block_type.c	elab	elab	0	line 2: in function 'main': 'f' is declared with the types int(int) and long(int) (C17 6.7p4) | lunit0: decl:declarator-form line 2
+tests/Run/reject/idle_constant.c	elab	elab	0	line 2: 'f' is declared twice in a scope (C17 6.7p3) | lunit0: file:prototype-redeclared line 2
+tests/Run/reject/idle_dup_param.c	elab	elab	0	line 2: 'a' is declared twice in a parameter list (C17 6.7p3) | lunit0: file:prototype line 2
+tests/Run/reject/idle_linkage.c	elab	elab	0	line 2: 'f' is declared with internal and with external linkage (C17 6.2.2p7) | lunit0: file:prototype-not-defined line 2
+tests/Run/reject/idle_object.c	elab	elab	0	line 2: 'f' is declared twice in a scope (C17 6.7p3) | lunit0: file:prototype-redeclared line 2
+tests/Run/reject/idle_param_storage.c	elab	elab	0	line 2: the storage-class specifier 'static' in a parameter declaration (C17 6.7.6.3p2) | lunit0: file:prototype line 2
+tests/Run/reject/idle_returns.c	elab	elab	0	line 2: a function that returns an array (C17 6.7.6.3p1) | lunit0: file:prototype line 2
+tests/Run/reject/idle_sizeof.c	elab	elab	0	the function 'f' is used but not defined | lunit0: file:prototype-not-defined line 3
+tests/Run/reject/idle_storage.c	elab	elab	0	line 2: more than one storage-class specifier (C17 6.7.1p2) | lunit0: file:static-prototype line 2
+tests/Run/reject/idle_typedef.c	elab	elab	0	line 2: 'f' is declared twice in a scope (C17 6.7p3) | lunit0: file:prototype-redeclared line 2
+tests/Run/reject/idle_types.c	elab	elab	0	line 2: 'f' is declared with the types int(int) and int(long) (C17 6.7p4) | lunit0: file:prototype-redeclared line 2
+tests/Run/reject/idle_used.c	elab	elab	0	the function 'f' is used but not defined | lunit0: file:prototype-not-defined line 2
+tests/Run/reject/idle_void.c	elab	elab	0	line 2: a parameter type list of void and an ellipsis (C17 6.7.6.3p10) | lunit0: file:variadic-prototype line 2
 tests/Run/reject/if_char_range.c	parse	parse	0	a character constant is out of range of its type (C17 6.4.4.4p9)
 tests/Run/reject/if_struct.c	elab	elab	0	line 3: in function 'main': the condition of an if statement has type struct s, not a scalar type | lunit0: ctx:condition line 3
 tests/Run/reject/include_comment.c	parse	parse	0	preprocess: a header name is empty or has ', \, ", // or /* in it (undefined, C17 6.4.7p3)
