@@ -236,7 +236,7 @@ def Rets.params (r : Rets) (d : Declarator) (kr : List Decl) (body : List BlockI
 an identifier, a member, or an element of these (§6.5.2.2p1). -/
 def Rets.callee (r : Rets) : Expr → Option RetTy
   | .ident x => (r.obj x).bind (·.ret)
-  | .paren e | .unary "*" e | .index e _ => r.callee e
+  | .paren e | .unary "*" e | .unary ".old" e | .index e _ => r.callee e
   | .member _ _ m => (r.mem m).bind (·.ret)
   | _ => none
 

@@ -6015,15 +6015,15 @@ theorem QResB.rval_nv (hs : PSane dm) (hc : ctx.dm = dm) {e : Ast.Expr} {c : Cl}
     cases hr
     simp [NVOk, aggOk]
 
-theorem qtyArgs_length : ∀ (as : List Ast.Expr) (ts : List CType),
-    qtyArgs dm σ as ts = true → as.length = ts.length
+theorem qtyArgs_length {o : Bool} : ∀ (as : List Ast.Expr) (ts : List CType),
+    qtyArgs dm σ o as ts = true → as.length = ts.length
   | [], [], _ => rfl
   | _ :: as, _ :: ts, h => by
     simp only [qtyArgs, Bool.and_eq_true] at h
     simp [qtyArgs_length as ts h.2]
   | [], _ :: _, h | _ :: _, [], h => by simp [qtyArgs] at h
 
-theorem qtyArgs_trailing : ∀ (as : List Ast.Expr) (ts : List CType), qtyArgs dm σ as ts = true →
+theorem qtyArgs_trailing {o : Bool} : ∀ (as : List Ast.Expr) (ts : List CType), qtyArgs dm σ o as ts = true →
     ∀ a t, as.getLast? = some a → ts.getLast? = some t → (isTrailing a = true ↔ t = argsTy)
   | [], _, _, _, _, h, _ => by cases h
   | _ :: _, [], h, _, _, _, _ => by simp [qtyArgs] at h
@@ -6033,7 +6033,7 @@ theorem qtyArgs_trailing : ∀ (as : List Ast.Expr) (ts : List CType), qtyArgs d
     simp only [List.getLast?_singleton, Option.some.injEq] at ha ht
     subst ha ht
     simp only [qtyArgs, Bool.and_eq_true, beq_iff_eq] at h
-    rw [h.1.2, beq_iff_eq]
+    rw [h.1.1.2, beq_iff_eq]
   | _ :: _ :: _, [_], h, _, _, _, _ => by have := qtyArgs_length _ _ h; simp at this
   | a :: b :: as, t :: u :: ts, h, a', t', ha, ht => by
     rw [List.getLast?_cons_cons] at ha ht
@@ -6126,7 +6126,7 @@ theorem elab_bfLv (hs : PSane dm) (hc : ctx.dm = dm) {e : Ast.Expr} {arrow : Boo
 
 /-- A call of the fragment passes the arguments after the named ones as one,
 which the elaborator takes as it is. -/
-theorem qtyArgs_callForm {as : List Ast.Expr} {ts : List CType} (h : qtyArgs dm σ as ts = true)
+theorem qtyArgs_callForm {o : Bool} {as : List Ast.Expr} {ts : List CType} (h : qtyArgs dm σ o as ts = true)
     (h8 : ts.length ≤ 8) : callForm as ts false = (as, ts, false) :=
   callForm_eq (qtyArgs_length as ts h) h8 (qtyArgs_trailing as ts h)
 
@@ -7542,51 +7542,124 @@ theorem elab_simpleQ {N : Nat} (ih : ElabBelow dm σ ctx env N) :
   | .trailing .., _ + 1, _, hb, _, _, _, _, _, _, _, _, _ | .compound .., _ + 1, _, hb, _, _, _, _, _, _, _, _, _ => by
     simp [bfBase] at hb
 
+/-- A null pointer constant `(void *)0` has the type `void *` (§6.3.2.3p3). -/
+theorem voidNull_ty : ∀ {e : Ast.Expr} {c : Cl}, qty dm σ e = some c → voidNull dm σ e = some true →
+    c.vt = .pointer {} .void
+  | .paren e, c, hq, h => by
+    simp only [voidNull] at h
+    simp only [qty] at hq
+    exact voidNull_ty hq h
+  | .cast tn e, c, hq, h => by
+    simp only [voidNull] at h
+    split at h
+    · rename_i ht
+      rw [qty_cast] at hq
+      simp only [castCl, ltyName_noTd (td := σ.tds) ht] at hq
+      repeat' split at hq
+      all_goals first | (cases hq; done) | (cases hq; simp_all [Cl.vt]; done)
+    · split at h <;> cases h
+  | .ident _, _, _, h | .const _, _, _, h | .string _, _, _, h | .generic .., _, _, h | .index .., _, _, h
+  | .call .., _, _, h | .member .., _, _, h | .postfix .., _, _, h | .compound .., _, _, h
+  | .prefix .., _, _, h | .unary .., _, _, h | .sizeofE _, _, _, h | .sizeofT _, _, _, h
+  | .alignofT _, _, _, h | .binary .., _, _, h | .cond .., _, _, h | .assign .., _, _, h
+  | .comma .., _, _, h | .trailing .., _, _, h => by simp [voidNull] at h
+
+/-- An argument of the fragment is passed as if by assignment (§6.5.2.2p7), also without a
+prototype, where its type is right (`oldFits`, §6.5.2.2p6). -/
+theorem convertArg_eq {o : Bool} {p : CType} {v : EV} {a : Ast.Expr} {w : String} {s s' : Elab.St} {e : CType × Expr}
+    {c : Cl} {nz nv : Bool} (ho : (!o || oldFits p (((some c).map Cl.vt).getD .void)) = true)
+    (hq : argOk (some c) nz nv p = true) (hv : nv = true → c.vt = .pointer {} .void) (ht : v.t = c.vt)
+    (h : convertArg o p v a w s = .ok (e, s')) :
+    e.1 = p ∧ convertTo p { v with src := some a } w s = .ok (e.2, s') := by
+  have key : (if o then oldArg p v else none) = none := by
+    cases o with
+    | false => rfl
+    | true =>
+      simp only [Bool.not_true, Bool.false_or, Option.map_some, Option.getD_some, ↓reduceIte] at ho ⊢
+      unfold oldArg
+      rw [ht, ho]
+      split
+      · rfl
+      simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte]
+      split
+      · rename_i q a' r b hvt
+        simp only [argOk, ptrAsg, hvt] at hq
+        rw [if_neg]
+        intro hd
+        by_cases hnv : nv = true
+        · have := hv hnv
+          rw [hvt] at this
+          cases this
+          simp at hd
+        · simp only [hnv, Bool.false_or, Bool.or_eq_true, Bool.and_eq_true, beq_iff_eq,
+            Bool.not_eq_true'] at hq hd
+          rcases hq with hq | ⟨⟨-, h1⟩, h2⟩
+          · cases hq; simp at hd
+          · rcases hd with ⟨h3, h4⟩ | ⟨h3, h4⟩ <;> simp_all
+      · rfl
+  unfold convertArg at h
+  rw [key] at h
+  obtain ⟨e', s2, h1, h⟩ := st_bind_ok.1 h
+  cases h
+  exact ⟨rfl, h1⟩
+
 /-- The arguments of a call of the fragment as the elaborator gives
 them (`ArgsOf`) evaluate in the core as `qrunArgs` says (`QArgs`), where
 the elaborator is correct below the fuel `N`. -/
-theorem argsOf_qargsB (hs : PSane dm) (hc : ctx.dm = dm) {N : Nat}
+theorem argsOf_qargsB (hs : PSane dm) (hc : ctx.dm = dm) {N : Nat} {o : Bool}
     (ih : ElabBelow dm σ ctx env N) :
-    ∀ (as : List Ast.Expr) (ts : List CType) (i : Nat) (s0 s1 : Elab.St) (es : List Expr),
-      PAgrees dm σ s0 ctx env → qtyArgs dm σ as ts = true → (∀ t ∈ ts, objTy σ.tags t = true) →
-      ArgsOf N as ts i s0 es s1 →
-      PKeeps s0 s1 ∧ QArgs dm ctx env es ts (fun m => qrunArgs dm σ m as ts)
+    ∀ (as : List Ast.Expr) (ts : List CType) (i : Nat) (s0 s1 : Elab.St) (es : List (CType × Expr)),
+      PAgrees dm σ s0 ctx env → qtyArgs dm σ o as ts = true → (∀ t ∈ ts, objTy σ.tags t = true) →
+      ArgsOf N o as ts i s0 es s1 →
+      PKeeps s0 s1 ∧ es.map (·.1) = ts ∧ QArgs dm ctx env (es.map (·.2)) ts (fun m => qrunArgs dm σ m as ts)
   | [], [], _, _, _, _, _, _, _, hA => by
     obtain ⟨rfl, rfl⟩ := hA
-    exact ⟨PKeeps.refl _, QArgs.nil⟩
+    exact ⟨PKeeps.refl _, rfl, QArgs.nil⟩
   | a :: as, t :: ts, i, s0, s1, es, ha0, hq, hts, hA => by
     obtain ⟨n', hn', v0, s2, v1, s3, e, s4, es', h1, h2, h3, rfl, hA⟩ := hA
     simp only [qtyArgs, Bool.and_eq_true] at hq
-    obtain ⟨⟨hq1, -⟩, hq2⟩ := hq
+    obtain ⟨⟨⟨hq1, -⟩, ho⟩, hq2⟩ := hq
     rcases hqa : qty dm σ a with _ | ca
     · simp [hqa, argOk] at hq1
-    rw [hqa] at hq1
+    rw [hqa] at hq1 ho
     have hR := ih a n' hn' ha0 hqa h1
+    obtain ⟨-, -, -, t1, -⟩ := hR.rval hs hc ha0 hqa h2
+    obtain ⟨he1, h3⟩ := convertArg_eq ho hq1 (fun h => voidNull_ty hqa (by simpa using h)) t1 h3
     have hnv := fun h : (voidNull dm σ a == some true) = true =>
       nv_voidNull hs.sane ha0.ice h1 h2 (hR.rval_nv hs hc ha0 hqa h2) (by simpa using h)
     obtain ⟨k1, ev⟩ := QRes.arg hs hc ha0 hqa hq1 hnv (hts t List.mem_cons_self) hR h2 h3
-    obtain ⟨k2, evs⟩ := argsOf_qargsB hs hc ih as ts (i + 1) s4 s1 es' (ha0.keep k1) hq2
+    obtain ⟨k2, hes, evs⟩ := argsOf_qargsB hs hc ih as ts (i + 1) s4 s1 es' (ha0.keep k1) hq2
       (fun t' h' => hts t' (List.mem_cons_of_mem _ h')) hA
-    exact ⟨k1.trans k2, QArgs.cons ev evs⟩
+    exact ⟨k1.trans k2, by simp [he1, hes], QArgs.cons ev evs⟩
   | [], _ :: _, _, _, _, _, _, _, _, hA | _ :: _, [], _, _, _, _, _, _, _, hA => by
     simp [ArgsOf] at hA
 
 /-- The function an identifier that is not reserved denotes. -/
 theorem fnId_some {f : Ast.Expr} {g : String} {r : CType} {ps : List CType}
     (h : fnId σ f = some (g, r, ps)) :
-    ∃ x, f = .ident x ∧ reserved x = false ∧ σ.ids x = some (.fn g r ps) := by
+    ∃ x, (Ast.oldFn f).2 = .ident x ∧ reserved x = false ∧ σ.ids x = some (.fn g r ps) := by
   unfold fnId at h
   split at h
-  · rename_i x
+  · rename_i x hx0
     split at h
     · cases h
     rename_i hr
     split at h
     · rename_i hσ
       cases h
-      exact ⟨x, rfl, by simpa using hr, hσ⟩
+      exact ⟨x, hx0, by simpa using hr, hσ⟩
     · cases h
   · cases h
+
+/-- A callee that is an expression of the fragment is not marked (`Ast.oldFn`). -/
+theorem oldFn_qty {f : Ast.Expr} {c : Cl} (h : qty dm σ f = some c) : Ast.oldFn f = (false, f) := by
+  unfold Ast.oldFn
+  split
+  · rename_i e
+    simp only [qty] at h
+    repeat' split at h
+    all_goals simp_all
+  · rfl
 
 /-- A call that may be evaluated as a void expression is a call of a
 function with a prototype, which an identifier that is not reserved
@@ -7596,11 +7669,11 @@ parameters (§6.5.2.2p1, p2). -/
 theorem discOk_call {f : Ast.Expr} {args : List Ast.Expr}
     (h : discOk dm σ (.call f args) = true) :
     (∃ g r ps, fnId σ f = some (g, r, ps) ∧ (∀ t ∈ ps, objTy σ.tags t = true) ∧
-        qtyArgs dm σ args ps = true) ∨
+        qtyArgs dm σ (Ast.oldFn f).1 args ps = true) ∨
       (fnId σ f = none ∧ ∃ c pq r ps, qty dm σ f = some c ∧
         c.vt = .pointer pq (.function r ps false) ∧
         objTy σ.tags (.pointer pq (.function r ps false)) = true ∧
-          qtyArgs dm σ args ps = true) := by
+          qtyArgs dm σ (Ast.oldFn f).1 args ps = true) := by
   simp only [discOk, vcallOk, qty_callId, callCl, vcallB, vret, Bool.or_eq_true] at h
   rcases hf : fnId σ f with _ | ⟨g, r, ps⟩
   · right
@@ -7654,14 +7727,17 @@ theorem elab_callP (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat}
     (ha : PAgrees dm σ s ctx env) (hq : qty dm σ f = some c)
     (hvt : c.vt = .pointer pq (.function r ps false))
     (hobj : objTy σ.tags (.pointer pq (.function r ps false)) = true)
-    (hqa : qtyArgs dm σ args ps = true)
+    (hqa : qtyArgs dm σ (Ast.oldFn f).1 args ps = true)
     (he : elabExpr (n + 2) (.call f args) s = .ok (v, s')) :
     ∃ fe ces, PKeeps s s' ∧ v = { e := .call (coreFunType r ps false) fe ces, t := r } ∧
       QR dm ctx env fe (.pointer pq (.function r ps false)) (fun m => qval dm σ m f) ∧
       QArgs dm ctx env ces ps (fun m => qrunArgs dm σ m args ps) := by
+  have ho := oldFn_qty hq
   have he' := he
   rw [elabExpr] at he'
   el_simp at he'
+  rw [ho] at he' hqa
+  dsimp only at he' hqa
   rcases h0 : elabExpr (n + 1) f s with _ | ⟨v0, s1⟩ <;> rw [h0] at he'
   · cases he'
   dsimp only at he'
@@ -7672,10 +7748,10 @@ theorem elab_callP (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat}
   rw [hvt] at ht hF
   obtain ⟨h8, hts⟩ := objTy_fnPtr hobj
   obtain ⟨named, hargs, rfl⟩ := elabExpr_callP h0 h1 ht
-    (ha.keep k1).guard (qtyArgs_length args ps hqa) h8 (qtyArgs_callForm hqa h8) he
-  obtain ⟨k2, hQ⟩ := argsOf_qargsB hs hc ih args ps 1 s2 s' named (ha.keep k1) hqa
+    (ha.keep k1).guard (qtyArgs_length args ps hqa) h8 (qtyArgs_callForm hqa h8) ho he
+  obtain ⟨k2, -, hQ⟩ := argsOf_qargsB hs hc ih args ps 1 s2 s' named (ha.keep k1) hqa
     (fun t ht => (hts t ht).2) hargs
-  exact ⟨fv.e, named, k1.trans k2, rfl, hF, hQ⟩
+  exact ⟨fv.e, _, k1.trans k2, rfl, hF, hQ⟩
 
 /-- A call of a function that returns `void` (`vcallOk`), of the function an
 identifier denotes. -/
@@ -7710,23 +7786,24 @@ theorem elab_callT (hs : PSane dm) (hc : ctx.dm = dm) {N : Nat} (ih : ElabBelow 
     | 1, h1 =>
       rw [elabExpr] at h1
       el_simp at h1
-      cases h0 : elabExpr 0 f s with
+      cases h0 : elabExpr 0 (Ast.oldFn f).2 s with
       | error => simp [h0] at h1
       | ok x => rw [elabExpr] at h0; exact absurd h0 err_ok
     | n + 2, _ => exact ⟨n, rfl⟩
   rcases discOk_call hok with ⟨g, r, ps, hf, hpt, hqa⟩ | ⟨hf, c, pq, r, ps, hq, hvt, hobj, hqa⟩
-  · obtain ⟨x, rfl, hr, hσ⟩ := fnId_some hf
+  · obtain ⟨x, hfx, hr, hσ⟩ := fnId_some hf
     obtain ⟨p, hx, h8, hp, hcall⟩ := ha.fn x g r ps hσ
     generalize hcore : g = core at hx hp
     rw [ha.dm] at hcall
     obtain ⟨named, hargs, rfl⟩ :=
-      elabExpr_call hx hr ha.guard (qtyArgs_length args ps hqa) h8 (qtyArgs_callForm hqa h8) h1
+      elabExpr_call hx hr ha.guard (qtyArgs_length args ps hqa) h8 (qtyArgs_callForm hqa h8) hfx h1
     rw [rval_plain rfl rfl, Except.ok.injEq, Prod.mk.injEq] at h2
     obtain ⟨rfl, rfl⟩ := h2
     have k0 : PKeeps s { s with refs := core :: s.refs } :=
       ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, fun _ h => h, fun _ h => h, rfl, rfl⟩
-    obtain ⟨k1, hQ⟩ := argsOf_qargsB hs hc ih args ps 1 _ _ named (ha.keep k0) hqa
+    obtain ⟨k1, hes, hQ⟩ := argsOf_qargsB hs hc ih args ps 1 _ _ named (ha.keep k0) hqa
       hpt hargs
+    rw [hes, ite_self]
     refine ⟨k0.trans k1, ?_, fun hv => vcallOk_ret hv hf⟩
     simpa only [qdisc, callRun, hf, ↓reduceIte] using QD.call hp hQ hcall
   · obtain ⟨fe, ces, k, rfl, hF, hQ⟩ := elab_callP hs hc ih ha hq hvt hobj hqa h1

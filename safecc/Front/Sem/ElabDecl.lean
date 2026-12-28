@@ -1204,13 +1204,14 @@ theorem nullConst_erase (e : Ast.Expr) : nullConst dm σ.erase e = nullConst dm 
     | some d => cases d <;> simp [h, PDen.erase, enumOf]) rfl e
 
 theorem fnId_erase (f : Ast.Expr) : fnId σ.erase f = fnId σ f := by
-  cases f with
-  | ident x =>
-    simp only [fnId, PEnv.erase_ids]
+  unfold fnId
+  split
+  · rename_i x _
+    simp only [PEnv.erase_ids]
     rcases σ.ids x with _ | d
     · rfl
     · cases d <;> rfl
-  | _ => rfl
+  · rfl
 
 theorem callCl_erase (f : Ast.Expr) (c : Option Cl) (q : List CType → Bool) :
     callCl σ.erase f c q = callCl σ f c q := by
@@ -1354,7 +1355,7 @@ theorem qty_erase (e : Ast.Expr) : qty dm σ.erase e = qty dm σ e := by
     (motive_5 := fun e => bfLV dm σ.erase e = bfLV dm σ e)
     (motive_6 := fun e => volIn dm σ.erase e = volIn dm σ e)
     (motive_7 := fun e => bfL dm σ.erase e = bfL dm σ e)
-    (motive_8 := fun as ts => qtyArgs dm σ.erase as ts = qtyArgs dm σ as ts) <;>
+    (motive_8 := fun o as ts => qtyArgs dm σ.erase o as ts = qtyArgs dm σ o as ts) <;>
     first
     | (rw [bfL, bfL]; simp_all [bfLhs_erase, placePtr_erase]; done)
     | (rw [bfL.eq_def, bfL.eq_def]; split <;> simp_all; done)
@@ -1404,10 +1405,10 @@ theorem qty_erase (e : Ast.Expr) : qty dm σ.erase e = qty dm σ e := by
   all_goals (split <;> (try rfl) <;> rename_i heq <;> simp only [Option.map_eq_some_iff] at heq <;>
     obtain ⟨d, hd, he⟩ := heq <;> cases d <;> simp_all [PDen.erase])
 
-theorem qtyArgs_erase : ∀ (as : List Ast.Expr) (ts : List CType),
-    qtyArgs dm σ.erase as ts = qtyArgs dm σ as ts
+theorem qtyArgs_erase (o : Bool) : ∀ (as : List Ast.Expr) (ts : List CType),
+    qtyArgs dm σ.erase o as ts = qtyArgs dm σ o as ts
   | [], [] => rfl
-  | a :: as, t :: ts => by simp only [qtyArgs, qty_erase, nullConst_erase, voidNull_erase, qtyArgs_erase as ts]
+  | a :: as, t :: ts => by simp only [qtyArgs, qty_erase, nullConst_erase, voidNull_erase, qtyArgs_erase o as ts]
   | [], _ :: _ | _ :: _, [] => rfl
 
 theorem vcallOk_erase (e : Ast.Expr) : vcallOk dm σ.erase e = vcallOk dm σ e := by

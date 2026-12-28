@@ -7497,7 +7497,7 @@ kind: def
 universes: []
 axioms: Classical.choice, Quot.sound, propext
 type-digest: 2a4bdb93700cd21e660126549800283a4f6d392a3d8fcf9084b3e3e7cb15d438
-body-digest: 1f6efe9cff0eac3fdb3a9f674201d530024cb627adb21c44bba9bc4c29ed91fc
+body-digest: 049783f52634b431c112a361241f14047f728b39e9d4031fb4cbffff8a13a7c0
 type:
     safecc.Front.Ast.TransUnit → safecc.Front.Ast.TransUnit
 body:
@@ -7511,9 +7511,11 @@ body:
                   (safecc.Front.Ast.funcUnit
                     (safecc.Front.Ast.fwdUnit List.nil
                       (safecc.Front.Ast.storeUnit
-                        (safecc.Front.Ast.hoistUnit
-                          (safecc.Front.Ast.threadUnit
-                            (safecc.Front.Ast.volUnit (safecc.Front.Ast.voidUnit (safecc.Front.Ast.parenUnit tu)))))))))))))
+                        (safecc.Front.Ast.oldUnit
+                          (safecc.Front.Ast.hoistUnit
+                            (safecc.Front.Ast.threadUnit
+                              (safecc.Front.Ast.volUnit
+                                (safecc.Front.Ast.voidUnit (safecc.Front.Ast.parenUnit tu))))))))))))))
 
 ## safecc.Front.Ast.strDecls
 kind: def

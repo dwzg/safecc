@@ -24,6 +24,7 @@ has none of the constructs is its own rewriting (`hoistUnit_same`,
 * `voidUnit`: functions that are defined without parameters, `int f() {...}` (§6.7.6.3p14).
 * `threadUnit`: `_Thread_local` (§6.7.1, §6.2.4p4).
 * `hoistUnit`: declarations with linkage in a block (§6.2.2p4, p5).
+* `oldUnit`: functions that are defined with an identifier list (§6.9.1p6).
 * `storeUnit`: storage-class specifiers that say nothing (§6.7.1), and types
   that a typedef (§6.7.8) or the declaration of a qualified object (§6.7.3) in a block defines.
 * `packUnit`: the parameters of a function after the seventh (§6.9.1p9).
@@ -684,6 +685,142 @@ def Known.add (k : Known) (e : ExtDecl) : Known :=
 
 /-- What the declarations `tu` say of types. -/
 def Known.of (tu : TransUnit) : Known := tu.foldl Known.add {}
+
+/-! ## Functions defined with an identifier list
+
+`int f(a, b) int a; char *b; {...}` defines a function whose type has no prototype (§6.7.6.3p14, §6.9.1p6). `oldUnit`
+writes it with one, `int f(int a, char *b) {...}`, and marks its calls (`oldCallee`):
+* *The function* is the same: its parameters are the objects that the declarations declare, each of which gets the
+  value of its argument converted as by assignment (§6.9.1p10), with a prototype or without.
+* *A call* without a prototype in scope is undefined if the number of its arguments is another one than that of the
+  parameters, or the promoted type of one is not that of its parameter (§6.5.2.2p6). With a prototype the first is a
+  constraint, and the second a conversion (§6.5.2.2p2, p7). So all calls of `f` in the unit have to have the right
+  number of arguments, and the mark has the semantics ask for the types (`Elab.oldFits`) and the elaborator make
+  a call undefined where they are not right. A call converts the promoted argument to the type of the parameter, which
+  is the argument converted to it, as a promotion keeps the value (§6.3.1.1p3, §6.3.1.5p1).
+* *Another declaration of `f`* has to be `T f();` at file scope, and gets the same prototype. So all identifiers and
+  tags in the types of the parameters have to be declared before the first one, and mean there what they mean in the
+  definition (at file scope an identifier has one meaning, §6.7p3).
+* *`f` as a value or an operand* has the type, so `f` occurs nowhere but in these calls and declarations.
+Other translation units may call `f` without a prototype, with promoted arguments, and their declarations of it have to
+be compatible with the promoted types (§6.7.6.3p15). So the parameters of a function that is not `static` have to have
+types that are their own promotions. -/
+
+/-- The parameters that the declarations `kr` declare for the identifier list `ids`, in the order of the list, if they
+declare these and nothing else, with no storage-class specifier but `register` and no type of their own (§6.9.1p6),
+and no type of one names another. -/
+def krParams (ids : List String) (kr : List Decl) : Option (List Param) :=
+  let ds := kr.flatMap fun
+    | .decl ss ds => if ds.isEmpty then [none] else ds.map fun
+      | ⟨d, none⟩ => some (ss, d)
+      | _ => none
+    | _ => [none]
+  let ok := ds.all fun
+    | some (ss, d) =>
+      let ys := identsTree treeFuel (Param.mk ss d).tree
+      d.name?.any ids.contains && !definesTree treeFuel (Param.mk ss d).tree &&
+      (ys.filter ids.contains).length == 1 &&
+      ss.all fun
+        | .storage k => k == "register"
+        | .func _ | .alignasT _ | .alignasE _ => false
+        | _ => true
+    | none => false
+  if ok && ds.length == ids.length && ids.eraseDups.length == ids.length then
+    ids.mapM fun x => (ds.findSome? fun
+      | some (ss, d) => if d.name? == some x then some (Param.mk ss d) else none
+      | none => none)
+  else none
+
+/-- The function that an external declaration defines with an identifier list that is not empty, and its parameters
+(`krParams`). -/
+def ExtDecl.oldDef : ExtDecl → Option (String × List Param)
+  | .fn _ _ (.mk _ (.func (.ident f) ps false)) kr _ =>
+    (identList? ps).bind fun ids => (krParams ids kr).map (f, ·)
+  | _ => none
+
+/-- Whether an external declaration declares `f` as `T f();` or defines it with an identifier list. -/
+def ExtDecl.declsOld (f : String) (e : ExtDecl) : Bool :=
+  (e.oldDef.map (·.1)) == some f || match e with
+    | .decl _ (.decl _ [⟨d, none⟩]) => d.noPars == some (f, false)
+    | _ => false
+
+/-- The external declaration without its declarator. -/
+def ExtDecl.noDeclr : ExtDecl → ExtDecl
+  | .fn l ss _ kr body => .fn l ss (.mk [] .none) kr body
+  | .decl l (.decl ss _) => .decl l (.decl ss [])
+  | e => e
+
+/-- Whether the declaration specifiers of an external declaration have `static`. -/
+def ExtDecl.isStatic (e : ExtDecl) : Bool := e.specs.any fun
+  | .storage k => k == "static"
+  | _ => false
+
+/-- Whether the type of a parameter is certainly its own default argument promotion (§6.5.2.2p6): that of a pointer, an
+array or a function, a structure or union type, or an arithmetic type of the rank of `int` or a higher one or `double`. -/
+def Param.selfPromoted : Param → Bool
+  | .mk ss d => d.near 0 != 0 || ss.all fun
+    | .prim p => !["char", "short", "_Bool", "float"].contains p
+    | .qual _ | .storage _ | .su .. | .suRef .. | .enum .. | .enumRef _ => true
+    | _ => false
+
+/-- The functions that `oldUnit` writes with a prototype, and their parameters. -/
+def oldFns (tu : TransUnit) : List (String × List Param) :=
+  match tu.filterMap ExtDecl.oldDef with
+  | [] => []
+  | fs =>
+    -- the identifiers of the unit without the declarators of these functions and their calls
+    let xs := tu.flatMap fun e =>
+      let e := if fs.any fun (f, _) => e.declsOld f then e.noDeclr else e
+      identsTree treeFuel (e.mapE fun
+        | .call (.ident f) as =>
+          if fs.any fun (g, ps) => g == f && ps.length == as.length then .call (.const (.int 0 .int)) as
+          else .call (.ident f) as
+        | e => e).tree
+    fs.filter fun (f, ps) =>
+      let before := tu.takeWhile fun e => !e.declsOld f
+      let k := Known.of before
+      !xs.contains f && (tu.filterMap ExtDecl.oldDef).countP (·.1 == f) == 1 &&
+      (tu.any (fun e => e.declsOld f && e.isStatic) || ps.all Param.selfPromoted) &&
+      ps.all fun p =>
+        let t := p.tree
+        let tags := tagsTree false false treeFuel t
+        tags.all k.tags.contains && (identsTree treeFuel t).all fun y =>
+          (match p with | .mk _ d => d.name? == some y) || tags.contains y ||
+            before.any fun e => redeclares false y treeFuel e.tree
+
+/-- A parameter without `register`, which in a prototype that is no definition says nothing (§6.7.6.3p2). -/
+def Param.noReg : Param → Param
+  | .mk ss d => .mk (ss.filter fun
+    | .storage _ => false
+    | _ => true) d
+
+/-- The declarator of a function with the parameters `ps`. -/
+def Declarator.withPars (ps : List Param) : Declarator → Declarator
+  | .mk ptrs (.func d _ v) => .mk ptrs (.func d ps v)
+  | d => d
+
+/-- The translation unit with prototypes for its functions `oldFns`, and marks at their calls, if it has one declarator
+in each declaration (`extSingle`) and is not too deep (`fitsUnit`). -/
+def oldUnit (tu : TransUnit) : TransUnit :=
+  match oldFns tu with
+  | [] => tu
+  | fs =>
+    if tu.all extSingle && fitsUnit tu then tu.map fun e =>
+      let e : ExtDecl := match (fs.find? fun (f, _) => e.declsOld f), e with
+        | some (_, ps), .fn l ss d _ body => .fn l ss (d.withPars ps) [] body
+        | some (_, ps), .decl l (.decl ss [⟨d, i⟩]) => .decl l (.decl ss [⟨d.withPars (ps.map Param.noReg), i⟩])
+        | _, e => e
+      e.mapE fun
+        | .call (.ident f) as => if fs.any (·.1 == f) then .call (oldCallee (.ident f)) as else .call (.ident f) as
+        | e => e
+    else tu
+
+/-- A unit without such a function is its own `oldUnit`. -/
+theorem oldUnit_same {tu : TransUnit} (h : oldFns tu = []) : oldUnit tu = tu := by
+  rw [oldUnit, h]
+
+theorem oldUnit_multi {tu : TransUnit} (h : tu.all extSingle = false) : oldUnit tu = tu := by
+  unfold oldUnit; split <;> simp [h]
 
 /-! ## Leaving out `_Thread_local` -/
 

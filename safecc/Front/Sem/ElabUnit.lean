@@ -1220,7 +1220,7 @@ theorem qty_ret (σ : PEnv) (r : CType) (e : Ast.Expr) : qty dm { σ with ret :=
     (motive_5 := fun e => bfLV dm { σ with ret := r } e = bfLV dm σ e)
     (motive_6 := fun e => volIn dm { σ with ret := r } e = volIn dm σ e)
     (motive_7 := fun e => bfL dm { σ with ret := r } e = bfL dm σ e)
-    (motive_8 := fun as ts => qtyArgs dm { σ with ret := r } as ts = qtyArgs dm σ as ts) <;>
+    (motive_8 := fun o as ts => qtyArgs dm { σ with ret := r } o as ts = qtyArgs dm σ o as ts) <;>
     first
     | (rw [bfL, bfL]; simp_all [bfLhs_ret, placePtr_withRet]; done)
     | (rw [bfL.eq_def, bfL.eq_def]; split <;> simp_all; done)

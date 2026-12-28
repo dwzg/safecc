@@ -877,7 +877,8 @@ def castCl (tn : Ast.TypeName) (c : Option Cl) : Option Cl :=
 where the callee of a call is one: its name, its return type and its
 parameter types. Another callee is an expression whose value is a pointer
 to a function (§6.5.2.2p1). -/
-def fnId : Ast.Expr → Option (String × CType × List CType)
+def fnId (f : Ast.Expr) : Option (String × CType × List CType) :=
+  match (Ast.oldFn f).2 with
   | .ident x =>
     if reserved x then none
     else match σ.ids x with

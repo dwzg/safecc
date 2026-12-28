@@ -312,6 +312,18 @@ def widthOf : Expr → Bool × Expr
   | .unary ".unit" w => (true, w)
   | w => (false, w)
 
+/-- The callee `f` of a call of a function whose definition has an identifier list
+(§6.9.1p6), which the translator writes with a prototype (`safecc.Front.Rewrite`,
+`oldUnit`): a call without a prototype in scope is undefined unless the promoted
+types of its arguments are those of the parameters (§6.5.2.2p6). No program can write
+the operator. -/
+def oldCallee (f : Expr) : Expr := .unary ".old" f
+
+/-- Whether `oldCallee` marks the callee of a call, and the callee without the mark. -/
+def oldFn : Expr → Bool × Expr
+  | .unary ".old" f => (true, f)
+  | f => (false, f)
+
 /-- The identifier that each function definition declares as an array of the
 characters of the function's name (§6.4.2.2p1, `funcUnit`). It is reserved
 (§7.1.3p1): the parser rejects a program that declares it. -/

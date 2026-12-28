@@ -5040,6 +5040,16 @@ int main(void) { op g = (void *)0, h = inc; struct act a = { (void *)0, 3 }; int
 #guard bothReject "int f(void) { return 0; } int main(void) { void *p = f; return p == 0; }"
 #guard bothReject "int main(void) { int (*g)(void); g = (void *)1; return 0; }"
 
+-- a definition with an identifier list (§6.9.1p6): a call is of the fragment
+-- where the promoted type of each argument is that of the parameter (§6.5.2.2p6)
+#guard coreRun "int f(a, p) short a; char *p; { return a + *p; } int main(void) { char c = 5; return f(c, &c) + f(70000, \"\"); }" == some 4474
+#guard lunitOf "int f(a) int a; { return a; } int main(void) { return f(1.0); }" == none
+#guard lunitOf "int f(a) int a; { return a; } int main(void) { return f(1L); }" == none
+#guard lunitOf "int f(p) int *p; { return p == 0; } int main(void) { return f(0); }" == none
+#guard lunitOf "int f(p) void *p; { return p == 0; } int main(void) { int a; return f(&a); }" == none
+#guard (lunitOf "int f(void *p) { return p == 0; } int main(void) { int a; return f(&a); }").isSome
+#guard (lunitOf "int f(p) void *p; { return p == 0; } int main(void) { char a; return f(&a); }").isSome
+
 /-! ## Pointers to arrays -/
 
 -- `T (*p)[n]`, also in arrays, structures, typedefs and block statics, a

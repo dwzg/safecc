@@ -589,6 +589,24 @@ ellipsis (§6.7.6.3p15). It is a pointer to `void` with the qualifier
 cannot name the type. -/
 def argsTy : CType := .pointer { restrict := true } .void
 
+/-- Whether an argument of the type `vt` is right for a parameter of the type `p` of a
+function that is called without a prototype (§6.5.2.2p6): the types are the same after
+the default argument promotions, or both are pointers to a character type or `void`,
+qualified or not. (The third case of the clause, an integer whose value both the
+signed and the unsigned type have, is not here, as it depends on the value.) -/
+def oldFits (p vt : CType) : Bool :=
+  let bytes : CType → Bool
+    | .void | .int .char | .int .schar | .int .uchar => true
+    | _ => false
+  let kind : IntKind → IntKind
+    | .bool | .char | .schar | .uchar | .short | .ushort => .int
+    | k => k
+  match p, vt with
+  | .int a, .int b => kind a == kind b
+  | .float a, .float b => (if a == .float then .double else a) == (if b == .float then .double else b)
+  | .pointer q a, .pointer r b => (q == r && a == b) || (bytes a && bytes b)
+  | p, vt => p == vt
+
 /-- Whether an object of the type `t` fits in one element of the array that
 holds the arguments of a call after the named ones (`Ast.argsDecl`): eight
 bytes, aligned to a multiple of eight. -/

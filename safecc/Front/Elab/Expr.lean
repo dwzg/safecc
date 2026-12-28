@@ -661,14 +661,14 @@ def elabParams : Nat → List Ast.Param → E (List (Option String × QType))
 
 /-- The arguments of a call, converted to the parameter types as if by
 assignment (§6.5.2.2p7). -/
-def elabArgs : Nat → List Ast.Expr → List CType → Nat → E (List Expr)
-  | 0, _, _, _ => err "elaboration: out of fuel"
-  | _, [], [], _ => return []
-  | n + 1, a :: as, p :: ps, i => do
+def elabArgs : Nat → Bool → List Ast.Expr → List CType → Nat → E (List (CType × Expr))
+  | 0, _, _, _, _ => err "elaboration: out of fuel"
+  | _, _, [], [], _ => return []
+  | n + 1, o, a :: as, p :: ps, i => do
     let v ← rval (← elabExpr n a)
-    let e ← convertTo p { v with src := some a } s!"argument {i}"
-    return e :: (← elabArgs n as ps (i + 1))
-  | _, _, _, _ => err "a call with the wrong number of arguments (C17 6.5.2.2p2)"
+    let e ← convertArg o p v a s!"argument {i}"
+    return e :: (← elabArgs n o as ps (i + 1))
+  | _, _, _, _, _ => err "a call with the wrong number of arguments (C17 6.5.2.2p2)"
 
 /-- The arguments of a call after those for the parameters of the function
 (§6.5.2.2p7), each with its type after the default argument promotions
@@ -828,7 +828,9 @@ def elabExpr : Nat → Ast.Expr → E EV
         | _, _ => pure i)
       derefEV (← addEV a i)
     | .call f args =>
-      let f ← rval (← elabExpr n f)
+      -- a function that is called without a prototype (`Ast.oldCallee`)
+      let old := (Ast.oldFn f).1
+      let f ← rval (← elabExpr n (Ast.oldFn f).2)
       match f.t with
       | .pointer _ (.function r ps noProto) =>
         let (args, ps, variadic) := callForm args ps noProto
@@ -847,8 +849,11 @@ def elabExpr : Nat → Ast.Expr → E EV
             pure (((s.funIdx c).map fun i => s.funSigs[i]!.counts).getD [])
           | _ => pure [] : E (List (Nat × Nat)))
         let named ← (if (← get).guard && !counts.isEmpty && !variadic then
-            elabCounted n args ps counts
-          else elabArgs n (args.take ps.length) ps 1)
+            return ps.zip (← elabCounted n args ps counts)
+          else elabArgs n old (args.take ps.length) ps 1)
+        -- without a prototype, the types that the arguments give the call
+        let ps := if old then named.map (·.1) else ps
+        let named := named.map (·.2)
         -- the arguments after the named ones get the default argument
         -- promotions (§6.5.2.2p7)
         if !variadic && args.length > ps.length then

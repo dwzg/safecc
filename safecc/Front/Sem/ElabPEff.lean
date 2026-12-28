@@ -1100,7 +1100,7 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
   | .call f args, 1, s, c, v, s', ha, ht, he => by
     rw [elabExpr] at he
     el_simp at he
-    cases h0 : elabExpr 0 f s with
+    cases h0 : elabExpr 0 (Ast.oldFn f).2 s with
     | error => simp [h0] at he
     | ok x => rw [elabExpr] at h0; exact absurd h0 err_ok
   | .call f args, n + 2, s, c, v, s', ha, ht, he => by
@@ -1114,16 +1114,17 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
         cases ht
         simp only [Bool.and_eq_true] at hb
         obtain ⟨⟨-, hpt⟩, hqa⟩ := hb
-        obtain ⟨x, rfl, hr, hσ⟩ := fnId_some hf
+        obtain ⟨x, hfx, hr, hσ⟩ := fnId_some hf
         obtain ⟨p, hx, h8, hp, hcall⟩ := ha.fn x g r ps hσ
         generalize hcore : g = core at hx hp
         rw [ha.dm] at hcall
         obtain ⟨named, hargs, rfl⟩ :=
-          elabExpr_call hx hr ha.guard (qtyArgs_length args ps hqa) h8 (qtyArgs_callForm hqa h8) he
+          elabExpr_call hx hr ha.guard (qtyArgs_length args ps hqa) h8 (qtyArgs_callForm hqa h8) hfx he
         have k0 : PKeeps s { s with refs := core :: s.refs } :=
           ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, fun _ h => h, fun _ h => h, rfl, rfl⟩
-        obtain ⟨k1, hQ⟩ := argsOf_qargsB hs hc ih args ps 1 _ s' named (ha.keep k0) hqa
+        obtain ⟨k1, hes, hQ⟩ := argsOf_qargsB hs hc ih args ps 1 _ s' named (ha.keep k0) hqa
           (List.all_eq_true.1 hpt) hargs
+        rw [hes, ite_self]
         refine ⟨k0.trans k1, rfl, rfl, NVOk.of rfl (by cases r <;> rfl), rfl, (QR.call hp hQ hcall).mono
           fun m _ x m' fp hx => ⟨fp, ?_⟩⟩
         simpa only [qrun_callId, callRun, hf, Bool.false_eq_true, ↓reduceIte] using hx

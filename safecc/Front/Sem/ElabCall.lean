@@ -21,17 +21,18 @@ open safecc.C safecc.C.Interp safecc.Front.Elab
 parameters `ps`, the first numbered `i`: each argument, elaborated with
 less fuel than `N`, its value, then that converted to the type of its
 parameter (§6.5.2.2p7). -/
-def ArgsOf (N : Nat) : List Ast.Expr → List CType → Nat → Elab.St → List Expr → Elab.St → Prop
+def ArgsOf (N : Nat) (o : Bool) :
+    List Ast.Expr → List CType → Nat → Elab.St → List (CType × Expr) → Elab.St → Prop
   | [], [], _, s, es, s' => es = [] ∧ s' = s
   | a :: as, p :: ps, i, s, es, s' => ∃ n < N, ∃ v0 s1 v s2 e s3 es',
     elabExpr n a s = .ok (v0, s1) ∧ rval v0 s1 = .ok (v, s2) ∧
-    convertTo p { v with src := some a } s!"argument {i}" s2 = .ok (e, s3) ∧ es = e :: es' ∧
-      ArgsOf N as ps (i + 1) s3 es' s'
+    convertArg o p v a s!"argument {i}" s2 = .ok (e, s3) ∧ es = e :: es' ∧
+      ArgsOf N o as ps (i + 1) s3 es' s'
   | _, _, _, _, _, _ => False
 
-theorem elabArgs_ok {N : Nat} : ∀ (args : List Ast.Expr) (ps : List CType) (n i : Nat)
-    (s s' : Elab.St) (es : List Expr), n ≤ N → elabArgs n args ps i s = .ok (es, s') →
-    ArgsOf N args ps i s es s'
+theorem elabArgs_ok {N : Nat} {o : Bool} : ∀ (args : List Ast.Expr) (ps : List CType) (n i : Nat)
+    (s s' : Elab.St) (es : List (CType × Expr)), n ≤ N → elabArgs n o args ps i s = .ok (es, s') →
+    ArgsOf N o args ps i s es s'
   | _, _, 0, i, s, s', es, _, h => by rw [elabArgs] at h; exact absurd h err_ok
   | [], [], n + 1, i, s, s', es, _, h => by
     rw [elabArgs] at h <;> try (intro h; cases h)
@@ -52,6 +53,15 @@ theorem elabArgs_ok {N : Nat} : ∀ (args : List Ast.Expr) (ps : List CType) (n 
     unfold elabArgs at h; exact absurd h err_ok
   | _ :: _, [], n + 1, _, _, _, _, _, h => by
     unfold elabArgs at h; exact absurd h err_ok
+
+/-- One core argument for each argument. -/
+theorem ArgsOf.length {N : Nat} {o : Bool} : ∀ {args : List Ast.Expr} {ps : List CType} {i : Nat}
+    {s s' : Elab.St} {es : List (CType × Expr)}, ArgsOf N o args ps i s es s' → es.length = ps.length
+  | [], [], _, _, _, _, h => by rw [h.1]; rfl
+  | _ :: _, _ :: _, _, _, _, _, h => by
+    obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, rfl, h⟩ := h
+    simp [h.length]
+  | [], _ :: _, _, _, _, _, h | _ :: _, [], _, _, _, _, h => by simp [ArgsOf] at h
 
 /-- A call that passes one argument for each parameter, and the arguments
 after the named ones as one, where the function has a parameter for them
@@ -96,9 +106,10 @@ theorem elabExpr_call {n : Nat} {f : String} {args : List Ast.Expr} {core : Iden
     (hx : s.ids.findSome? (·.lookup f) = some (.func core (.function r ps false)))
     (hr : reserved f = false) (hg : s.guard = false) (hlen : args.length = ps.length)
     (h8 : ps.length ≤ 8) (hcf : callForm args ps false = (args, ps, false))
-    (he : elabExpr (n + 2) (.call (.ident f) args) s = .ok (v, s')) :
-    ∃ named, ArgsOf (n + 2) args ps 1 { s with refs := core :: s.refs } named s' ∧
-      v = { e := .call (coreFunType r ps false) (.funcAddr core) named, t := r } := by
+    {g : Ast.Expr} (hf : (Ast.oldFn g).2 = .ident f) (he : elabExpr (n + 2) (.call g args) s = .ok (v, s')) :
+    ∃ named, ArgsOf (n + 2) (Ast.oldFn g).1 args ps 1 { s with refs := core :: s.refs } named s' ∧
+      v = { e := .call (coreFunType r (if (Ast.oldFn g).1 then named.map (·.1) else ps) false) (.funcAddr core)
+              (named.map (·.2)), t := r } := by
   have hid : elabExpr (n + 1) (.ident f) s =
       .ok ({ e := .funcAddr core, t := .function r ps false, fn := true },
         { s with refs := core :: s.refs }) := by
@@ -120,7 +131,7 @@ theorem elabExpr_call {n : Nat} {f : String} {args : List Ast.Expr} {core : Iden
   have hb : hasBlock ps false = false := by simp [hasBlock]; omega
   rw [elabExpr] at he
   el_simp at he
-  rw [hid] at he
+  rw [hf, hid] at he
   dsimp only at he
   rw [hrv] at he
   dsimp only at he
@@ -128,12 +139,21 @@ theorem elabExpr_call {n : Nat} {f : String} {args : List Ast.Expr} {core : Iden
   generalize hs1 : { s with refs := core :: s.refs } = s1 at he ⊢
   have hg1 : s1.guard = false := by rw [← hs1]; exact hg
   simp only [StateT.bind, StateT.get, StateT.pure, pure, Except.pure, hg1, hl', decide_false,
-    Bool.false_and, Bool.and_false, Bool.not_false, Bool.and_self, Bool.false_eq_true, ↓reduceIte, hb, bind,
+    Bool.false_and, Bool.and_false, Bool.not_false, Bool.and_self, Bool.false_eq_true, ↓reduceIte, bind,
     Except.bind] at he
   obtain ⟨⟨named, s2⟩, h1, he⟩ := bind_ok.1 he
-  simp only [Except.ok.injEq, Prod.mk.injEq] at he
+  have hA := elabArgs_ok (N := n + 2) args ps (n + 1) 1 s1 s2 named (by omega) h1
+  have hln : (if (Ast.oldFn g).1 then named.map (·.1) else ps).length = ps.length := by
+    split
+    · simp [hA.length]
+    · rfl
+  have hb' : hasBlock (if (Ast.oldFn g).1 then named.map (·.1) else ps) false = false := by
+    simp only [hasBlock, hln] at hb ⊢; exact hb
+  have hl2 : ¬ args.length > (if (Ast.oldFn g).1 then named.map (·.1) else ps).length := by rw [hln]; exact hl'
+  simp only [hb', hl2, decide_false, Bool.and_false, Bool.not_false, Bool.and_self, Bool.false_eq_true, ↓reduceIte,
+    StateT.pure, pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at he
   obtain ⟨rfl, rfl⟩ := he
-  exact ⟨named, elabArgs_ok args ps (n + 1) 1 s1 s2 named (by omega) h1, rfl⟩
+  exact ⟨named, hA, rfl⟩
 
 /-- A call through a value of a pointer-to-function type, of a function
 with a prototype, whose arguments the psABI passes in registers, those after
@@ -145,16 +165,18 @@ theorem elabExpr_callP {n : Nat} {f : Ast.Expr} {args : List Ast.Expr} {pq : Qua
     (h0 : elabExpr (n + 1) f s = .ok (v0, s1)) (hr : rval v0 s1 = .ok (fv, s2))
     (ht : fv.t = .pointer pq (.function r ps false))
     (hg : s2.guard = false) (hlen : args.length = ps.length) (h8 : ps.length ≤ 8)
-    (hcf : callForm args ps false = (args, ps, false))
+    (hcf : callForm args ps false = (args, ps, false)) (hf : Ast.oldFn f = (false, f))
     (he : elabExpr (n + 2) (.call f args) s = .ok (v, s')) :
-    ∃ named, ArgsOf (n + 2) args ps 1 s2 named s' ∧
-      v = { e := .call (coreFunType r ps false) fv.e named, t := r } := by
+    ∃ named, ArgsOf (n + 2) false args ps 1 s2 named s' ∧
+      v = { e := .call (coreFunType r ps false) fv.e (named.map (·.2)), t := r } := by
   have htk : List.take ps.length args = args := List.take_of_length_le (by omega)
   have hl : ¬ args.length < ps.length := by omega
   have hl' : ¬ args.length > ps.length := by omega
   have hb : hasBlock ps false = false := by simp [hasBlock]; omega
   rw [elabExpr] at he
   el_simp at he
+  rw [hf] at he
+  dsimp only at he
   rw [h0] at he
   dsimp only at he
   rw [hr] at he

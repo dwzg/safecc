@@ -433,6 +433,10 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
        (§6.2.7p4), and all identifiers and tags in it mean the same there. In
        the function, all that names it has to be in the scope of such a
        declaration, of any block (`linkScope`).
+     - `oldUnit`: a definition with an identifier list gets a prototype, and
+       its calls a mark (`Ast.oldCallee`), if the unit has no other use of the
+       function (§6.9.1p6). With the mark the types of the arguments have to
+       be right before a conversion (`Elab.oldFits`, §6.5.2.2p6).
      - `storeUnit`: `register` of a scalar object whose address no `&` can
        take (`&(*p)->next` does not take that of `p`), `auto`, and
        `extern` for a function, say nothing and are left out (§6.7.1); a

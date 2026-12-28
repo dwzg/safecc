@@ -85,7 +85,7 @@ theorem scratchPtr_ret : scratchPtr { σ with ret := r } = scratchPtr σ := rfl
 theorem volIn_ret (e : Ast.Expr) : volIn dm { σ with ret := r } e = volIn dm σ e := by
   induction e using volIn.induct (dm := dm) (σ := σ) (motive_1 := fun _ => True)
     (motive_2 := fun _ => True) (motive_3 := fun _ => True) (motive_4 := fun _ => True)
-    (motive_5 := fun _ => True) (motive_7 := fun _ => True) (motive_8 := fun _ _ => True) <;>
+    (motive_5 := fun _ => True) (motive_7 := fun _ => True) (motive_8 := fun _ _ _ => True) <;>
     first
     | trivial
     | (rw [volIn, volIn]; simp_all [tds_ret, qty_ret, bfOfV_withRet]; done)

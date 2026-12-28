@@ -636,6 +636,28 @@ def convertTo (dst : CType) (v : EV) (what : String) : E Expr := do
     else err s!"{what}: the types {v.t} and {dst} are not compatible"
   | _, _ => err s!"{what}: a value of type {v.t} is not converted to {dst} (C17 6.5.16.1p1)"
 
+/-- The argument `v` of a call without a prototype for a parameter of the type `p`, with
+the type that the call gives the parameter, where it is not passed as by assignment. An
+argument of another type makes the call undefined if it is executed (`oldFits`, §6.5.2.2p6):
+it is passed as it is, and the call has another type than the function (§6.5.2.2p9). A
+pointer to a qualified character type may be passed for one to an unqualified type
+(§6.5.2.2p6), which an assignment does not allow (§6.5.16.1p1). -/
+def oldArg (p : CType) (v : EV) : Option (CType × Expr) :=
+  if v.t == .void then none
+  else if !oldFits p v.t then some (v.t, v.e)
+  else match p, v.t with
+    | .pointer q _, .pointer r _ =>
+      if (r.const && !q.const) || (r.volatile && !q.volatile) then some (p, .cast v.t p v.e) else none
+    | _, _ => none
+
+/-- The value `v` of the argument `a` converted to the type `p` of its parameter, as if by
+assignment (§6.5.2.2p7), or with `o` passed without a prototype (`oldArg`, §6.5.2.2p6), and the
+type of the parameter that the call has. -/
+def convertArg (o : Bool) (p : CType) (v : EV) (a : Ast.Expr) (what : String) : E (CType × Expr) :=
+  match (if o then oldArg p v else none) with
+  | some r => pure r
+  | none => do return (p, ← convertTo p { v with src := some a } what)
+
 /-- The type specifiers of §6.7.2p2 that are keywords, counted. -/
 structure PrimCount where
   void : Nat := 0

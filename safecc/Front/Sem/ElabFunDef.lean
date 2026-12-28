@@ -94,7 +94,7 @@ theorem qty_call (e : Ast.Expr) : qty dm { σ with call := cl, sigs := sg, fst :
     (motive_5 := fun e => bfLV dm { σ with call := cl, sigs := sg, fst := fst, pf := pf } e = bfLV dm σ e)
     (motive_6 := fun e => volIn dm { σ with call := cl, sigs := sg, fst := fst, pf := pf } e = volIn dm σ e)
     (motive_7 := fun e => bfL dm { σ with call := cl, sigs := sg, fst := fst, pf := pf } e = bfL dm σ e)
-    (motive_8 := fun as ts => qtyArgs dm { σ with call := cl, sigs := sg, fst := fst, pf := pf } as ts = qtyArgs dm σ as ts) <;>
+    (motive_8 := fun o as ts => qtyArgs dm { σ with call := cl, sigs := sg, fst := fst, pf := pf } o as ts = qtyArgs dm σ o as ts) <;>
     first
     | (rw [bfL, bfL]; simp_all [bfLhs_call, placePtr_call]; done)
     | (rw [bfL.eq_def, bfL.eq_def]; split <;> simp_all; done)
@@ -141,10 +141,10 @@ theorem qty_call (e : Ast.Expr) : qty dm { σ with call := cl, sigs := sg, fst :
        all_goals try (rename_i h; exact absurd (((h _ _ _).1 rfl rfl rfl).symm.trans
          ((h _ _ _).2 rfl rfl rfl)) (by decide)))
 
-theorem qtyArgs_call : ∀ (as : List Ast.Expr) (ts : List CType),
-    qtyArgs dm { σ with call := cl, sigs := sg, fst := fst, pf := pf } as ts = qtyArgs dm σ as ts
+theorem qtyArgs_call (o : Bool) : ∀ (as : List Ast.Expr) (ts : List CType),
+    qtyArgs dm { σ with call := cl, sigs := sg, fst := fst, pf := pf } o as ts = qtyArgs dm σ o as ts
   | [], [] => rfl
-  | a :: as, t :: ts => by simp only [qtyArgs, qty_call, nullConst_call, voidNull_call, qtyArgs_call as ts]
+  | a :: as, t :: ts => by simp only [qtyArgs, qty_call, nullConst_call, voidNull_call, qtyArgs_call o as ts]
   | [], _ :: _ | _ :: _, [] => rfl
 
 theorem vcallOk_call' (e : Ast.Expr) : vcallOk dm { σ with call := cl, sigs := sg, fst := fst, pf := pf } e = vcallOk dm σ e := by
