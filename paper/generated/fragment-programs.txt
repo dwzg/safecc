@@ -55,6 +55,7 @@ tests/Run/init_nested.c
 tests/Run/init.c
 tests/Run/kept_calls.c
 tests/Run/kept_volatile.c
+tests/Run/later_struct.c
 tests/Run/main_args.c
 tests/Run/misc.c
 tests/Run/mixed.c

@@ -305,7 +305,9 @@ pointer in \lean{==}, octal escapes of two digits, the wrong type of a large
 decimal constant, a floating constant cut off instead of rounded,
 \lean{i + i++} without undefined behaviour, three rewrites of declarations
 that change the meaning (\cref{sec:elaborator}), a fourth that gives every function defined with \lean{()} a
-prototype, also where the program can see the difference (§6.7.6.3p14), a rewrite that forgets the object for the value of an
+prototype, also where the program can see the difference (§6.7.6.3p14), two more after which a valid program
+is rejected (a function that the unit uses taken for one that is only declared, and a pointer moved behind a
+declaration that names it), a rewrite that forgets the object for the value of an
 assignment to a bit-field, two wrong choices of the object that keeps an address
 during an assignment, after which a valid program has no value, two bit-fields in one byte taken for one object, which
 makes assignments to both unsequenced, an \lean{offsetof} that accepts the element after the last one of an array

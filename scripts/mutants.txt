@@ -768,6 +768,33 @@ edit safecc/C/Memory.lean
 -  4096 ≤ a && decide (4096 ≤ b) && ds.any fun d => d.1 ≤ a && a ≤ d.1 + d.2 && decide ((d.1 : Int) ≤ b ∧ b ≤ d.1 + d.2)
 +  4096 ≤ a && decide (4096 ≤ b) && (ds.any fun d => d.1 ≤ a && a ≤ d.1 + d.2) && ds.any fun d => decide ((d.1 : Int) ≤ b ∧ b ≤ d.1 + d.2)
 
+mutant spec-idle-used
+kind spec
+what a function that the unit uses and does not define is taken for one that is only declared (§6.9p5)
+follow the elaborator and the semantics read the same rewritten unit: a program that is right is rejected
+edit safecc/Front/Rewrite.lean
+-    fs.filter fun f => !bad.contains f && (!xs.contains f || !links.contains f && tu.all fun e => e.idleProto == some f || e.harmless f)
++    fs.filter fun f => !bad.contains f && (!xs.contains f || !links.contains f)
+
+mutant spec-later-between
+kind spec
+what a pointer to a structure is declared behind the structure though something in between names it (§6.2.1p7)
+follow the elaborator and the semantics read the same rewritten unit: a program that is right is rejected
+edit safecc/Front/Rewrite.lean
+-          if js.all (·.isSome) && !(rest.take (j + 1)).any fun e => (identsTree treeFuel e.tree).contains x then [(i, i + 1 + j)] else []
++          if js.all (·.isSome) then [(i, i + 1 + j)] else []
+
+mutant spec-pointer-init
+kind spec
+what a pointer initializes an object of any integer type, not of _Bool alone (§6.5.16.1p1)
+edit safecc/Front/Sem/LStmt.lean
+-    | .int k, .pointer .. => k == .bool
+-    | .float k, .int _ | .float k, .float _ => fragFlt k
+-    | .pointer .., .pointer .. => ptrAsg t cl.vt false (voidNull dm σ e == some true)
++    | .int _, .pointer .. => true
++    | .float k, .int _ | .float k, .float _ => fragFlt k
++    | .pointer .., .pointer .. => ptrAsg t cl.vt false (voidNull dm σ e == some true)
+
 mutant spec-old-argument
 kind spec
 what a function defined with an identifier list may be called with any argument that an assignment converts (§6.5.2.2p6)
