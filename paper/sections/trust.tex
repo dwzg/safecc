@@ -301,7 +301,8 @@ that change the meaning (\cref{sec:elaborator}), a fourth that gives every funct
 prototype, also where the program can see the difference (§6.7.6.3p14), a rewrite that forgets the object for the value of an
 assignment to a bit-field, two wrong choices of the object that keeps an address
 during an assignment, after which a valid program has no value, two bit-fields in one byte taken for one object, which
-makes assignments to both unsequenced, two in the names that belong to the implementation (§7.1.3), a typedef name accepted
+makes assignments to both unsequenced, an \lean{offsetof} that accepts the element after the last one of an array
+(§7.19p3), two in the names that belong to the implementation (§7.1.3), a typedef name accepted
 beside another type specifier, an \lean{_Atomic} before a parenthesis taken for a qualifier, and in
 the preprocessor a \texttt{\textbackslash} that \texttt{\#} does not escape,
 \texttt{\%:\%:} not taken for \texttt{\#\#}, and in \texttt{\#if} the wrong

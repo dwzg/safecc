@@ -77,6 +77,7 @@ tests/Run/mixed.c	inside	inside	0
 tests/Run/multichar_thread.c	inside	inside	0	
 tests/Run/offsetof.c	inside	inside	0	
 tests/Run/old_style_bytes.c	lunit	expr:unary-.old	9	return: .oldlength [<type>*]
+tests/Run/old_style_sign.c	lunit	expr:unary-.old	13	initializer: .oldlow [<type>*]
 tests/Run/old_style.c	lunit	file:prototype	5	int add
 tests/Run/ordinary/base64.c	inside	inside	0	
 tests/Run/ordinary/bits.c	inside	inside	0	
@@ -750,6 +751,8 @@ tests/Run/ub/old_style_none.c	lunit	fundef:no-prototype	2	int f
 tests/Run/ub/old_style_null.c	lunit	expr:unary-.old	4	return: .oldf [<type>*]
 tests/Run/ub/old_style_qualifier.c	lunit	expr:unary-.old	4	return: .oldfirst [<type>*]
 tests/Run/ub/old_style_rank.c	lunit	expr:unary-.old	4	return: .oldf [<type>*]
+tests/Run/ub/old_style_sign.c	lunit	expr:unary-.old	4	return: .oldlow [<type>*]
+tests/Run/ub/old_style_sign2.c	lunit	expr:unary-.old	3	return: .oldneg [<type>*]
 tests/Run/ub/old_style_type.c	lunit	expr:unary-.old	3	return: .oldf [<type>*]
 tests/Run/ub/old_style_void.c	lunit	expr:unary-.old	4	return: .oldfirst [<type>*]
 tests/Run/ub/overflow.c	inside	inside	0	
@@ -792,3 +795,4 @@ tests/Run/wide_once.c	inside	inside	0
 tests/Run/wide_ops.c	inside	inside	0	
 tests/Run/wide_shift_assign.c	inside	inside	0	
 tests/Run/wide.c	inside	inside	0	
+tests/Run/zero_runs.c	inside	inside	0	

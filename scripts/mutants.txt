@@ -768,6 +768,20 @@ edit safecc/C/Memory.lean
 -  4096 ≤ a && decide (4096 ≤ b) && ds.any fun d => d.1 ≤ a && a ≤ d.1 + d.2 && decide ((d.1 : Int) ≤ b ∧ b ≤ d.1 + d.2)
 +  4096 ≤ a && decide (4096 ≤ b) && (ds.any fun d => d.1 ≤ a && a ≤ d.1 + d.2) && ds.any fun d => decide ((d.1 : Int) ≤ b ∧ b ≤ d.1 + d.2)
 
+mutant spec-old-argument
+kind spec
+what a function defined with an identifier list may be called with any argument that an assignment converts (§6.5.2.2p6)
+edit safecc/Front/Sem/PEff.lean
+-      (!o || Elab.oldFits t (((qty a).map Cl.vt).getD .void)) && qtyArgs o as ts
++      (!o || Elab.oldFits t t) && qtyArgs o as ts
+
+mutant spec-offset-past
+kind spec
+what offsetof takes the element after the last one of an array (§7.19p3)
+edit safecc/Front/Sem/PBase.lean
+-      | some (s, _) => if 0 ≤ x ∧ x < n then some (t, o + x.toNat * s) else none
++      | some (s, _) => if 0 ≤ x ∧ x ≤ n then some (t, o + x.toNat * s) else none
+
 mutant spec-device-size
 kind spec
 what a store in a register of a device is seen with another number of bytes (§5.1.2.3p6)
