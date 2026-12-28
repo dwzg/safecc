@@ -28,6 +28,7 @@ tests/Run/compound_literals.c
 tests/Run/control.c
 tests/Run/conversions.c
 tests/Run/core_names.c
+tests/Run/declarator_forms.c
 tests/Run/dim_later.c
 tests/Run/discarded_no_value.c
 tests/Run/else_nearest.c
@@ -405,6 +406,7 @@ tests/Run/trap/sub_assign.c
 tests/Run/trap/ullong_div_zero.c
 tests/Run/trap/ullong_rem_zero.c
 tests/Run/trap/ullong_shr_count.c
+tests/Run/type_names.c
 tests/Run/ub/align_int.c
 tests/Run/ub/align.c
 tests/Run/ub/beyond.c
@@ -417,6 +419,7 @@ tests/Run/ub/dangling_compare.c
 tests/Run/ub/dangling.c
 tests/Run/ub/divmin.c
 tests/Run/ub/divzero.c
+tests/Run/ub/funtype.c
 tests/Run/ub/half_pointer.c
 tests/Run/ub/literal.c
 tests/Run/ub/loopuninit.c
@@ -431,6 +434,7 @@ tests/Run/ub/ptrdiff.c
 tests/Run/ub/shift.c
 tests/Run/ub/shiftneg.c
 tests/Run/ub/two_pointers.c
+tests/Run/ub/type_names.c
 tests/Run/ub/uninit.c
 tests/Run/ub/va_arg_end.c
 tests/Run/ub/va_arg_none.c

@@ -453,6 +453,10 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
        completes gets one element (§6.9.2p5). Not where an operand of `sizeof` or `&` names the array before it
        is complete, for only there does the size matter (§6.3.2.1p3), nor
        where the size names something or an initializer list does not show it.
+     - `typeUnit`: a type name with a function or array declarator in a cast, `sizeof`,
+       `_Alignof` or `_Generic`, as in `((void (*)(void))p)()`, gets a typedef name
+       (§6.7.8p3), declared before the function. What the type names has to be
+       declared at file scope before, and not again in the function.
      - `oldUnit`: a definition with an identifier list gets a prototype, and
        its calls a mark (`Ast.oldCallee`), if the unit has no other use of the
        function (§6.9.1p6). With the mark the types of the arguments have to

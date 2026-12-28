@@ -38,7 +38,7 @@ tests/Run/control.c	inside	inside	0
 tests/Run/conversions.c	inside	inside	0	
 tests/Run/core_names.c	inside	inside	0	
 tests/Run/decl_scopes.c	lunit	decl:block-extern	7	extern int a
-tests/Run/declarator_forms.c	lunit	expr:cast-type-name	28	statement: (const int)&m [const int]
+tests/Run/declarator_forms.c	inside	inside	0	
 tests/Run/declarators.c	lunit	fundef:declarator	16	static int row
 tests/Run/dim_address.c	lunit	fundef:declarator	5	static int whole
 tests/Run/dim_later.c	inside	inside	0	
@@ -64,7 +64,7 @@ tests/Run/function_compare.c	inside	inside	0
 tests/Run/fwd_tags.c	inside	inside	0	
 tests/Run/generic_const.c	inside	inside	0	
 tests/Run/generic_select.c	inside	inside	0	
-tests/Run/generic.c	lunit	expr:generic	20	statement: _Generic(…) [int]
+tests/Run/generic.c	lunit	file:prototype-not-defined	12	undefined_function
 tests/Run/globals.c	inside	inside	0	
 tests/Run/headers.c	lunit	file:static-assert	21	(size_t)&(…)->i
 tests/Run/idle_functions.c	inside	inside	0	
@@ -418,6 +418,11 @@ tests/Run/reject/thread_param.c	elab	elab	0	line 2: the storage-class specifier 
 tests/Run/reject/thread_register.c	elab	elab	0	line 2: in function 'f': more than one storage-class specifier (C17 6.7.1p2) | lunit0: decl:register line 2
 tests/Run/reject/thread_three.c	elab	elab	0	line 2: more than one storage-class specifier (C17 6.7.1p2) | lunit0: file:static-object line 2
 tests/Run/reject/thread_typedef.c	elab	elab	0	line 2: more than one storage-class specifier (C17 6.7.1p2) | lunit0: file:typedef line 2
+tests/Run/reject/type_name_array.c	elab	elab	0	line 2: in function 'main': a cast from int to int[2] (C17 6.5.4p2) | lunit0: expr:cast-types line 2
+tests/Run/reject/type_name_double.c	elab	elab	0	line 2: in function 'main': a cast from double to int(int) * (C17 6.5.4p4) | lunit0: expr:cast-types line 2
+tests/Run/reject/type_name_open.c	elab	elab	0	line 2: in function 'main': the type int[] is incomplete or not an object type | lunit0: file:typedef line 2
+tests/Run/reject/type_name_static.c	elab	elab	0	line 2: type qualifiers or 'static' in an array declarator that is not the outermost array type of a parameter (C17 6.7.6.2p1) | lunit0: file:typedef line 2
+tests/Run/reject/type_name_twice.c	elab	elab	0	line 2: in function 'main': two generic associations with compatible types: int(int) * (C17 6.5.1.1p2) | lunit0: expr:generic line 2
 tests/Run/reject/typedef_expr.c	parse	parse	0	line 3: syntax error at 'T': a type name where an expression is expected
 tests/Run/reject/undeclared.c	elab	elab	0	line 2: in function 'main': 'x' is not declared (C17 6.5.1p2) | lunit0: expr:identifier-not-in-scope line 2
 tests/Run/reject/va_paste.c	parse	parse	0	preprocess: ## forms __VA_ARGS__ outside a variadic macro (C17 6.10.3p5)
@@ -574,7 +579,7 @@ tests/Run/safe/reject/size_static.c	inside	inside	0
 tests/Run/safe/reject/stored_call_counted.c	inside	inside	0	
 tests/Run/safe/reject/stored_call_keep.c	inside	inside	0	
 tests/Run/safe/reject/stored_call_pass.c	inside	inside	0	
-tests/Run/safe/reject/stored_call_type.c	lunit	init:list	4	table : <type>*[1]
+tests/Run/safe/reject/stored_call_type.c	lunit	init:undefined-constant	0	table
 tests/Run/safe/reject/stored_const.c	inside	inside	0	
 tests/Run/safe/reject/stored_local_struct.c	inside	inside	0	
 tests/Run/safe/reject/stored_order.c	inside	inside	0	
@@ -754,6 +759,8 @@ tests/Run/trap/sub_assign.c	inside	inside	0
 tests/Run/trap/ullong_div_zero.c	inside	inside	0	
 tests/Run/trap/ullong_rem_zero.c	inside	inside	0	
 tests/Run/trap/ullong_shr_count.c	inside	inside	0	
+tests/Run/type_names_inner.c	lunit	expr:sizeof-type	7	return: sizeof(struct ops) [struct ops]
+tests/Run/type_names.c	inside	inside	0	
 tests/Run/typedef_params.c	lunit	file:typedef	10	typedef char open
 tests/Run/ub/align_int.c	inside	inside	0	
 tests/Run/ub/align.c	inside	inside	0	
@@ -769,7 +776,7 @@ tests/Run/ub/divmin.c	inside	inside	0
 tests/Run/ub/divzero.c	inside	inside	0	
 tests/Run/ub/funtype_many.c	lunit	fun:more-than-8-params	3	
 tests/Run/ub/funtype_variadic.c	lunit	decl:object-type	4	p : <type>*
-tests/Run/ub/funtype.c	lunit	expr:cast-type-name	3	initializer: (long)f [long]
+tests/Run/ub/funtype.c	inside	inside	0	
 tests/Run/ub/half_pointer.c	inside	inside	0	
 tests/Run/ub/literal.c	inside	inside	0	
 tests/Run/ub/loopuninit.c	inside	inside	0	
@@ -794,6 +801,7 @@ tests/Run/ub/ptrdiff.c	inside	inside	0
 tests/Run/ub/shift.c	inside	inside	0	
 tests/Run/ub/shiftneg.c	inside	inside	0	
 tests/Run/ub/two_pointers.c	inside	inside	0	
+tests/Run/ub/type_names.c	inside	inside	0	
 tests/Run/ub/uninit.c	inside	inside	0	
 tests/Run/ub/va_arg_end.c	inside	inside	0	
 tests/Run/ub/va_arg_none.c	inside	inside	0	

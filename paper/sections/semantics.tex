@@ -93,7 +93,8 @@ Memory follows the provenance model of TS~6010 (PNVI-ae-udi) \citep{ts6010,wg14n
 the identity of the allocation it was derived from, and the contents are
 lists of abstract bytes. Allocation identities are never reused. A gap of
 one byte between allocations makes provenance recovery for integers cast
-to pointers unambiguous. Where objects are placed is the choice of an
+to pointers unambiguous. This holds for objects only: an integer converted to a pointer to a function (§6.3.2.3p5) designates no function, also if it is
+the address of one, so a call through it, as a boot loader makes, is undefined in our semantics and outside the theorem. Where objects are placed is the choice of an
 oracle of the platform.
 
 The surface semantics and the core semantics use this same memory model,

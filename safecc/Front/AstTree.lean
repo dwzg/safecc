@@ -242,4 +242,132 @@ def someX (p : Expr → Bool) (q : Spec → Bool) : ExtDecl → Bool
   | .fn _ specs d kr body => someSs p q specs || someDr p q d || kr.any (someD p q) || someB p q body
   | .decl _ d => someD p q d
 
+/-! ## What the expressions in a function give -/
+
+mutual
+/-- What `p` gives for the expression and for the expressions in it, those in type names among them. -/
+def gatherE {α : Type} (p : Expr → List α) (e : Expr) : List α := p e ++ match e with
+  | .ident _ | .const _ | .string _ => []
+  | .paren e | .member e _ _ | .postfix _ e | .prefix _ e | .unary _ e | .sizeofE e => gatherE p e
+  | .index a b | .binary _ a b | .comma a b | .assign _ a b => gatherE p a ++ gatherE p b
+  | .cond c a b => gatherE p c ++ gatherE p a ++ gatherE p b
+  | .call f as => gatherE p f ++ gatherL p as
+  | .trailing _ as => gatherL p as
+  | .generic c as => gatherE p c ++ gatherG p as
+  | .sizeofT t | .alignofT t => gatherT p t
+  | .cast t e => gatherT p t ++ gatherE p e
+  | .compound t items _ => gatherT p t ++ gatherIs p items
+
+/-- `gatherE` for the expressions of a list. -/
+def gatherL {α : Type} (p : Expr → List α) : List Expr → List α
+  | [] => []
+  | e :: es => gatherE p e ++ gatherL p es
+
+/-- `gatherE` for an expression that may be left out. -/
+def gatherO {α : Type} (p : Expr → List α) : Option Expr → List α
+  | none => []
+  | some e => gatherE p e
+
+/-- `gatherE` for the expressions of generic associations. -/
+def gatherG {α : Type} (p : Expr → List α) : List GenericAssoc → List α
+  | [] => []
+  | .mk (some t) e :: as => gatherT p t ++ gatherE p e ++ gatherG p as
+  | .mk none e :: as => gatherE p e ++ gatherG p as
+
+/-- `gatherE` for the expressions of a type name. -/
+def gatherT {α : Type} (p : Expr → List α) : TypeName → List α
+  | .mk specs d => gatherSs p specs ++ gatherDr p d
+
+/-- `gatherE` for the expressions of declaration specifiers. -/
+def gatherSs {α : Type} (p : Expr → List α) : List Spec → List α
+  | [] => []
+  | s :: ss => gatherSp p s ++ gatherSs p ss
+
+/-- `gatherE` for the expressions of a declaration specifier. -/
+def gatherSp {α : Type} (p : Expr → List α) (s : Spec) : List α := match s with
+  | .su _ _ ms => gatherMs p ms
+  | .enum _ items _ => gatherEn p items
+  | .alignasT t => gatherT p t
+  | .alignasE e => gatherE p e
+  | _ => []
+
+/-- `gatherE` for the expressions of member declarations. -/
+def gatherMs {α : Type} (p : Expr → List α) : List StructDecl → List α
+  | [] => []
+  | .field specs ds :: ms => gatherSs p specs ++ gatherW p ds ++ gatherMs p ms
+  | .assert e _ :: ms => gatherE p e ++ gatherMs p ms
+
+/-- `gatherE` for the expressions of member declarators. -/
+def gatherW {α : Type} (p : Expr → List α) : List StructDeclarator → List α
+  | [] => []
+  | .mk d w :: ds => gatherDr p d ++ gatherO p w ++ gatherW p ds
+
+/-- `gatherE` for the values of enumerators. -/
+def gatherEn {α : Type} (p : Expr → List α) : List Enumerator → List α
+  | [] => []
+  | .mk _ v :: es => gatherO p v ++ gatherEn p es
+
+/-- `gatherE` for the expressions of a declarator. -/
+def gatherDr {α : Type} (p : Expr → List α) : Declarator → List α
+  | .mk _ d => gatherDd p d
+
+/-- `gatherE` for the expressions of a direct declarator. -/
+def gatherDd {α : Type} (p : Expr → List α) : DirectDecl → List α
+  | .none | .ident _ => []
+  | .paren d => gatherDr p d
+  | .array d _ n => gatherDd p d ++ gatherO p n
+  | .func d ps _ => gatherDd p d ++ gatherPs p ps
+
+/-- `gatherE` for the expressions of parameters. -/
+def gatherPs {α : Type} (p : Expr → List α) : List Param → List α
+  | [] => []
+  | .mk specs d :: ps => gatherSs p specs ++ gatherDr p d ++ gatherPs p ps
+
+/-- `gatherE` for the expressions of an initializer. -/
+def gatherI {α : Type} (p : Expr → List α) : Init → List α
+  | .expr e => gatherE p e
+  | .list items _ => gatherIs p items
+
+/-- `gatherE` for the expressions of the initializers of a list. -/
+def gatherIs {α : Type} (p : Expr → List α) : List InitItem → List α
+  | [] => []
+  | .mk ds i :: rest => gatherDs p ds ++ gatherI p i ++ gatherIs p rest
+
+/-- `gatherE` for the expressions of designators. -/
+def gatherDs {α : Type} (p : Expr → List α) : List Designator → List α
+  | [] => []
+  | .index e :: ds => gatherE p e ++ gatherDs p ds
+  | .field _ :: ds => gatherDs p ds
+end
+
+/-- `gatherE` for the expressions of a declaration. -/
+def gatherD {α : Type} (p : Expr → List α) : Decl → List α
+  | .decl specs ds => gatherSs p specs ++ ds.flatMap fun d => gatherDr p d.d ++ d.init.toList.flatMap (gatherI p)
+  | .assert e _ => gatherE p e
+
+mutual
+/-- `gatherE` for the expressions of a statement. -/
+def gatherS {α : Type} (p : Expr → List α) : Stmt → List α
+  | .labeled _ s | .default s => gatherS p s
+  | .case e s => gatherE p e ++ gatherS p s
+  | .compound items => gatherB p items
+  | .expr e | .return e => e.toList.flatMap (gatherE p)
+  | .ifThen c s | .switch c s | .while c s | .doWhile s c => gatherE p c ++ gatherS p s
+  | .ifElse c t e => gatherE p c ++ gatherS p t ++ gatherS p e
+  | .for i c st s => i.toList.flatMap (gatherE p) ++ c.toList.flatMap (gatherE p) ++ st.toList.flatMap (gatherE p) ++ gatherS p s
+  | .forDecl d c st s => gatherD p d ++ c.toList.flatMap (gatherE p) ++ st.toList.flatMap (gatherE p) ++ gatherS p s
+  | .goto _ | .continue | .break => []
+
+/-- `gatherS` for block items. -/
+def gatherB {α : Type} (p : Expr → List α) : List BlockItem → List α
+  | [] => []
+  | .decl _ d :: rest => gatherD p d ++ gatherB p rest
+  | .stmt _ s :: rest => gatherS p s ++ gatherB p rest
+end
+
+/-- `gatherE` for the expressions of an external declaration. -/
+def gatherX {α : Type} (p : Expr → List α) : ExtDecl → List α
+  | .fn _ specs d kr body => gatherSs p specs ++ gatherDr p d ++ kr.flatMap (gatherD p) ++ gatherB p body
+  | .decl _ d => gatherD p d
+
 end safecc.Front.Ast

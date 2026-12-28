@@ -9,7 +9,8 @@ static assertions in blocks; bit-fields of the values of calls, of objects
 without an initializer, and in the initializers of static objects; functions that
 are only declared, whose names the program gives to other things as well;
 pointers at file scope to a structure that is completed later; and arrays at file
-scope that are used before a declaration gives them a size. All behaviour is defined: arithmetic is unsigned, and
+scope that are used before a declaration gives them a size; and type names with function
+and array declarators in casts, sizeof and generic selections. All behaviour is defined: arithmetic is unsigned, and
 converted by assignment.
 
 usage: gen_decls.py FROM TO DIR   writes DIR/rSSSS.c for the seeds FROM to TO-1
@@ -148,6 +149,13 @@ class Gen:
             if t in ("int", "unsigned") and m.random() < 0.6:
                 use.append(f"(unsigned)++{x}{'[0]' if t == 'int' else '[1][0]'}")
         first.append("int lone[];")
+        # what the names in these type names mean is the same in each program, but not each time in the same declaration
+        types = ["((unsigned (*)(unsigned))twice)(h)", "((unsigned (*)(unsigned x))(void (*)(void))half)(h)", "(*(const int (*)[2])gm[1])[1]", "((const int (*)[2])(const void *)gm)[1][0]",
+                 f"sizeof(short[{m.randrange(1, 9)}])", f"sizeof(struct s (*[{m.randrange(1, 9)}])(struct bf *)) / sizeof(void *)", "_Alignof(struct s[2])",
+                 "_Generic(half, unsigned (*)(int): 3, unsigned (*)(unsigned): 4)", "_Generic(&gm, int (*)[2][2]: 5, const int (*)[2][2]: 6, default: 7)",
+                 "((int (*)(void))0 == 0)"]
+        use += [f"(unsigned){t}" for t in m.sample(types, m.randrange(1, 6))]
+        m.shuffle(use)
         body = " ".join(f"h = h * 31u + ({u});" for u in use)
         return first + [f"static unsigned opened(unsigned h) {{ {body} return h + (unsigned)lone[0]++; }}"], last
 

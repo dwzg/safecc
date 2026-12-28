@@ -4303,8 +4303,9 @@ int main(void) {
 -- arguments that cannot be passed to the parameters (§6.5.2.2p2)
 #guard lunitOf "int g(int a) { return a; } int h(int (*f)(int)) { return f(1, 2); } int main(void) { return h(g); }" == none
 -- a pointer converted to another function type, through which a call
--- would be undefined (§6.5.2.2p9), is outside
-#guard lunitOf "int g(long a) { return a; } int h(int (*f)(int)) { return f(1); } int main(void) { return h((int (*)(int))g); }" == none
+-- is undefined (§6.5.2.2p9): the unit is of the fragment, and its program has no value
+#guard (lunitOf "int g(long a) { return a; } int h(int (*f)(int)) { return f(1); } int main(void) { return h((int (*)(int))g); }").isSome
+#guard coreRun "int g(long a) { return a; } int h(int (*f)(int)) { return f(1); } int main(void) { return h((int (*)(int))g); }" == none
 
 /-! ## Calls through `*f` (§6.5.3.2p4, §6.3.2.1p4) -/
 
@@ -6099,9 +6100,9 @@ def genIn : List (String × Int) := [
 def genOut : List (String × Int) := [
   ("struct s { int f : 3; } v; int main(void) { return _Generic(v.f, int: 1, default: 2); }", 1),
   ("struct s { int f : 3; } v = {2}; int main(void) { return _Generic(1, int: v.f, default: 5); }", 2),
-  ("int main(void) { int *p = _Generic(1, int: (void *)0, default: 0L); return p == 0; }", 1),
-  ("int f(void) { return 1; } int main(void) { return _Generic(f, int (*)(void): 3, default: 4); }", 3)]
+  ("int main(void) { int *p = _Generic(1, int: (void *)0, default: 0L); return p == 0; }", 1)]
 #guard genOut.all fun p => lunitOf p.1 == none && coreRun p.1 == some p.2
+#guard inRun "int f(void) { return 1; } int main(void) { return _Generic(f, int (*)(void): 3, default: 4); }" 3
 -- constraint violations (§6.5.1.1p2): no association fits, two compatible types, two
 -- with `default`, an incomplete type
 #guard bothReject "int main(void) { return _Generic(1L, int: 1, char: 2); }"
@@ -6829,8 +6830,17 @@ def everyday : List String := [
   "static _Bool has(const int *p) { return p; } int main(void) { int a = 0; return !has(&a); }",
   "extern int t[]; static int f(void) { return t[1]; } int t[2] = {1, 2}; int main(void) { return f() - 2; }",
   "extern const char *names[]; static char f(int i) { return names[i][0]; } const char *names[] = {\"ab\", \"c\"}; int main(void) { return f(1) - 'c' + (int)(sizeof names / sizeof names[0]) - 2; }",
-  "int one[]; int main(void) { return one[0]; }"]
+  "int one[]; int main(void) { return one[0]; }",
+  "static int f(int x) { return x; } int main(void) { return _Generic(&f, int (*)(int): 0, default: 1); }",
+  "static void g(void) { ((void (*)(void))0)(); } int main(void) { return 0; }",
+  "int main(void) { char a = 0; return _Generic(a, char: 0, int[4]: 2, default: 5); }",
+  "static void h(void) { } void (*const table[2])(void) = { h, (void (*)(void))0 }; int main(void) { table[0](); return table[1] != (void (*)(void))0; }",
+  "static int f(int a, const char *b) { return a + !b; } int main(void) { void (*p)(void) = (void (*)(void))f; return ((int (*)(int a, const char *b))p)(0, \"\"); }",
+  "int main(void) { int a[2][3] = {{0}}; int *p = a[0]; return (*(int (*)[3])p)[1] + (int)sizeof(int[3]) - 12; }"]
 #guard everyday.all fun src => inRun src 0
+-- the semantics gives an integer that is converted to a pointer to a function (§6.3.2.3p5, implementation-defined) no function, also where
+-- the integer is the address of one: a call through it has no meaning there
+#guard coreRun "static int f(void) { return 0; } int main(void) { unsigned long p = (unsigned long)f; return ((int (*)(void))p)(); }" == none
 -- a tentative definition with internal linkage and an incomplete type is undefined (§6.9.2p3): the compiler takes it, the semantics does not
 #guard outRun "static int t[]; static int f(void) { return t[1]; } static int t[] = {1, 2}; int main(void) { return f() - 2; }" 0
 -- an array whose size or address is taken before it is complete, or whose size a name gives, keeps its declaration (`Ast.dimUnit`)
@@ -6847,10 +6857,9 @@ def everyday : List String := [
 def everydayOut : List (String × List String) := [
   ("declarators of parameters, and declarators in parentheses", [
     "static int inc(int x) { return x + 1; } static int app(int (*g)(int), int x) { return g(x); } static int call(int (*f)(int (*)(int), int), int x) { return f(inc, x); } int main(void) { return call(app, 2) - 3; }"]),
-  ("type names with array and function declarators", [
-    "static int f(int x) { return x; } int main(void) { return _Generic(&f, int (*)(int): 0, default: 1); }",
-    "static void g(void) { ((void (*)(void))0)(); } int main(void) { return 0; }",
-    "int main(void) { char a = 0; return _Generic(a, char: 0, int[4]: 2, default: 5); }"]),
+  ("type names with array and function declarators that name something of the function, or whose size does", [
+    "int main(void) { struct s { int a; } x[2] = {{0}}; struct s *p = x; return (*(struct s (*)[2])p)[1].a; }",
+    "enum { N = 3 }; int main(void) { return sizeof(int[N]) != 12; }"]),
   ("`_Alignas` in a block, `register` structures", [
     "int main(void) { _Alignas(16) char b[16]; b[0] = 0; return b[0]; }",
     "struct s { int a; }; int main(void) { register struct s v = { 4 }; return v.a - 4; }"]),

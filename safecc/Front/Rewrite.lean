@@ -27,6 +27,7 @@ has none of the constructs is its own rewriting (`hoistUnit_same`,
 * `idleUnit`: functions that are declared and neither defined nor used (§6.9p5).
 * `laterUnit`: pointers to a structure that is completed after them (§6.7.2.3p4).
 * `dimUnit`: arrays at file scope that are completed after a declaration without a size (§6.2.5p22).
+* `typeUnit`: type names with function and array declarators in expressions (§6.7.7).
 * `oldUnit`: functions that are defined with an identifier list (§6.9.1p6).
 * `storeUnit`: storage-class specifiers that say nothing (§6.7.1), and types
   that a typedef (§6.7.8) or the declaration of a qualified object (§6.7.3) in a block defines.
@@ -1741,6 +1742,94 @@ theorem packUnit_same {tu : TransUnit} (h : manyParams tu = []) : packUnit tu = 
 theorem packUnit_multi {tu : TransUnit} (h : tu.all extSingle = false) : packUnit tu = tu := by
   unfold packUnit; split <;> simp [h]
 
+/-! ## Type names with function and array declarators
+
+`((void (*)(void))p)()` converts to a type that takes more than pointer declarators to write (§6.7.7). The type may have a name (§6.7.8p3), so that the
+expression is `((T)p)()` after `typedef void (*T)(void);`: a typedef declares no new type. The declaration stands before the external declaration
+with the expression, by a name that no source has: the text of the type (`typeText`), so that a unit has one for each.
+* The operand of a cast, of `sizeof` or of `_Alignof`, or the type of a generic association: the type of a compound literal may be an array of
+  unknown size, which the literal completes (§6.5.2.5p4).
+* The type name defines no type, and what it names means the same there: a typedef name or a tag that an external declaration before declares
+  (§6.2.1p7), and that the external declaration with the expression does not declare again (§6.2.1p4). It names nothing else but its own
+  parameters, once each (§6.2.1p4), so no size is that of a variable length array (§6.7.6.2p4).
+* The declarator says nothing that it may not say (`Declarator.wf`), so that the messages on others stay. -/
+
+/-- The type names of the operands and associations that `typeUnit` looks at, if they have a function or array declarator (§6.7.7p1). -/
+def Expr.typeNames : Expr → List TypeName
+  | .cast t _ | .sizeofT t | .alignofT t => pick t
+  | .generic _ as => as.flatMap fun | .mk t _ => t.toList.flatMap pick
+  | _ => []
+where
+  /-- The type name, if it has more than pointer declarators. -/
+  pick : TypeName → List TypeName
+    | .mk _ (.mk _ .none) => []
+    | t => [t]
+
+/-- The identifier that an external declaration declares as a typedef name (§6.7.8p3). -/
+def ExtDecl.typedef? : ExtDecl → Option String
+  | .decl _ (.decl (.storage "typedef" :: _) [⟨d, _⟩]) => d.name?
+  | _ => none
+
+/-- The name that `typeUnit` gives a type. -/
+def TypeName.typeId : TypeName → String
+  | .mk ss d => typeText ss d ++ ":type"
+
+/-- Whether `typeUnit` may give the type name in the external declaration `e` a name, where the declarations before say `k` of types and declare
+the typedef names `tds`. -/
+def TypeName.nameable (k : Known) (tds : List String) (e : ExtDecl) : TypeName → Bool
+  | .mk ss d =>
+    let t := (TypeName.mk ss d).tree
+    let xs := identsTree treeFuel t
+    let tags := tagsTree false false treeFuel t
+    !definesTree treeFuel t && d.bare.wf (k.base ss) false false &&
+      tags.all (fun x => k.tags.contains x && !redeclares true x treeFuel e.tree) &&
+      xs.all fun x => xs.count x == tags.count x || (if tds.contains x then !redeclares false x treeFuel e.tree
+        else xs.count x == 1 && redeclares false x treeFuel t)
+
+/-- The type name `t` as a typedef name, if it is one of `names`. -/
+def TypeName.named (names : List String) (t : TypeName) : TypeName :=
+  match Expr.typeNames.pick t with
+  | [] => t
+  | _ => if names.contains t.typeId then .mk [.typedefName t.typeId] (.mk [] .none) else t
+
+/-- The expression `e` with typedef names for the types of its operand or its associations (`Expr.typeNames`). -/
+def Expr.nameTypes (names : List String) : Expr → Expr
+  | .cast t e => .cast (t.named names) e
+  | .sizeofT t => .sizeofT (t.named names)
+  | .alignofT t => .alignofT (t.named names)
+  | .generic c as => .generic c (as.map fun | .mk t e => .mk (t.map (·.named names)) e)
+  | e => e
+
+/-- The line of an external declaration. -/
+def ExtDecl.line : ExtDecl → Nat
+  | .fn l .. | .decl l _ => l
+
+/-- The external declarations with typedef names for the type names in their expressions, after declarations that say `k` of types and declare the
+typedef names `tds`; those for `seen` are declared. -/
+def typeExts (k : Known) (tds seen : List String) : TransUnit → TransUnit
+  | [] => []
+  | e :: rest =>
+    let ts := ((gatherX Expr.typeNames e).map fun t => (t.typeId, t)).filter fun (_, t) => t.nameable k tds e
+    let new := (ts.map (·.1)).eraseDups.filter (!seen.contains ·)
+    new.filterMap (fun x => (ts.lookup x).map fun
+      | .mk ss d => .decl e.line (.decl (.storage "typedef" :: ss) [⟨d.fill x, none⟩])) ++
+      (if ts.isEmpty then e else e.mapE (Expr.nameTypes (ts.map (·.1)))) :: typeExts (k.add e) (e.typedef?.toList ++ tds) (new ++ seen) rest
+
+/-- Whether an expression of the unit has such a type name. -/
+def typeAny (tu : TransUnit) : Bool := tu.any fun e => !(gatherX Expr.typeNames e).isEmpty
+
+/-- The translation unit with typedef names for the types that its expressions write with function and array declarators (`typeExts`), if it has one
+declarator in each declaration (`extSingle`) and is not too deep (`fitsUnit`). -/
+def typeUnit (tu : TransUnit) : TransUnit :=
+  if typeAny tu && tu.all extSingle && fitsUnit tu then typeExts {} [] [] tu else tu
+
+/-- A unit without such a type name is its own `typeUnit`. -/
+theorem typeUnit_same {tu : TransUnit} (h : typeAny tu = false) : typeUnit tu = tu := by
+  simp [typeUnit, h]
+
+theorem typeUnit_multi {tu : TransUnit} (h : tu.all extSingle = false) : typeUnit tu = tu := by
+  simp [typeUnit, h]
+
 /-! ## The parameters of a prototype
 
 A declaration of a function that is no definition has a parameter of a type that
@@ -1823,7 +1912,8 @@ theorem protoUnit_multi {tu : TransUnit} (h : tu.all extSingle = false) : protoU
 
 /-- A message of the elaborator without the names that are not of the source:
 the tag that a type defined with a typedef or a qualified object in a block gets (`tdefItems`), and the members
-that are parameters (`packName`), and the typedef names of functions that are only declared (`ExtDecl.idle`). -/
+that are parameters (`packName`), and the typedef names of functions that are only declared (`ExtDecl.idle`) and of the types in
+expressions (`TypeName.typeId`). -/
 def plainMsg (m : String) : String :=
   (((m.replace ":type" "").replace ":par" "").replace ":args" "").replace ":idle" ""
 
