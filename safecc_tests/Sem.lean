@@ -6516,7 +6516,11 @@ def voidSts : List (String × Int) := [
 -- function with such a parameter or result where it is defined, and a use of a
 -- structure with a member that points to a type that is never complete are not
 -- of the fragment)
-#guard outRun "struct s *p; struct s { int v; }; struct s x = {4}; int main(void) { p = &x; return p->v; }" 4
+#guard inRun "struct s *p; struct s { int v; }; struct s x = {4}; int main(void) { p = &x; return p->v; }" 4
+#guard inRun "struct s; typedef struct s S; static S *p, *a[2]; struct s { int v; }; struct s x = {4}; int main(void) { a[1] = p = &x; return a[1]->v; }" 4
+-- one that is used before the structure is complete, and one of a structure that never is
+#guard outRun "struct s *p; int f(void) { return p != 0; } struct s { int v; }; int main(void) { return f() + 4; }" 4
+#guard outRun "struct s *p; int main(void) { return p != 0; }" 0
 #guard inRun "typedef struct s *sp; struct s { sp n; int v; }; int main(void) { struct s x = {0, 5}; sp p = &x; return p->v; }" 5
 #guard outRun "struct s *id(struct s *p) { return p; } struct s { int v; }; int main(void) { struct s x = {3}; return id(&x)->v; }" 3
 #guard outRun "struct t { struct never *p; int v; }; int main(void) { struct t a = {0, 2}; return a.v + !a.p; }" 3
@@ -6818,6 +6822,7 @@ def everyday : List String := [
   "union u { int i; float f; }; static union u mk(void) { union u u; u.i = 0; return u; } int main(void) { union u x = mk(); return x.i; }",
   "#include <stdarg.h>\nstruct p { int x, y; }; static int f(int n, ...) { va_list a; va_start(a, n); struct p q = va_arg(a, struct p); va_end(a); return q.y; } int main(void) { struct p q = {1, 2}; return f(1, q) - 2; }",
   "int foo(void); int foo(void);\nint main(void) { return 0; }",
+  "struct list; static struct list *head; struct list { int v; struct list *next; }; int main(void) { return head != 0; }",
   "int main(void) { int a; int *p = &a; _Bool b = p; if (!b) return 1; b = p; return b != 1; }",
   "static _Bool has(const int *p) { return p; } int main(void) { int a = 0; return !has(&a); }"]
 #guard everyday.all fun src => inRun src 0
@@ -6835,7 +6840,6 @@ def everydayOut : List (String × List String) := [
   ("arrays of unknown size and incomplete structures at file scope", [
     "extern int t[]; static int f(void) { return t[1]; } int t[2] = {1, 2}; int main(void) { return f() - 2; }",
     "static int t[]; static int f(void) { return t[1]; } static int t[] = {1, 2}; int main(void) { return f() - 2; }",
-    "struct list; static struct list *head; struct list { int v; struct list *next; }; int main(void) { return head != 0; }",
     "int one[]; int main(void) { return one[0]; }"]),
   ("type names with array and function declarators", [
     "static int f(int x) { return x; } int main(void) { return _Generic(&f, int (*)(int): 0, default: 1); }",

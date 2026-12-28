@@ -6,7 +6,9 @@ functions with up to 14 parameters of all kinds of types, declared before or
 not; objects and functions declared with extern in blocks; register and auto;
 compound literals outside functions; types that a typedef in a block defines;
 static assertions in blocks; bit-fields of the values of calls, of objects
-without an initializer, and in the initializers of static objects. All behaviour is defined: arithmetic is unsigned, and
+without an initializer, and in the initializers of static objects; functions that
+are only declared, whose names the program gives to other things as well; and
+pointers at file scope to a structure that is completed later. All behaviour is defined: arithmetic is unsigned, and
 converted by assignment.
 
 usage: gen_decls.py FROM TO DIR   writes DIR/rSSSS.c for the seeds FROM to TO-1
@@ -21,6 +23,8 @@ class Gen:
     def __init__(self, seed):
         self.r = random.Random(f"decls{seed}")
         self.n = 0
+        # its own numbers, so that the rest of a program is that of its seed
+        self.more = random.Random(f"more{seed}")
 
     def pick(self, xs):
         return self.r.choice(xs)
@@ -93,6 +97,35 @@ class Gen:
     def call(self, i):
         return f"f{i}({', '.join(a() for a in self.args[i])})"
 
+    def unused(self):
+        """Declarations of functions that the program neither defines nor uses. Their names are those of
+        parameters, members, objects and types of blocks, or of nothing else."""
+        m = self.more
+        out = []
+        for f in m.sample(["p0", "p2", "p5", "v", "w", "q", "lo", "hi", "loc", "h", "r", "e", "nobody", "x", "next"], m.randrange(5)):
+            ps = m.sample(["int a", "const char *restrict fmt", "struct s v", "unsigned (*cb)(unsigned r, int)", "int m[][2]", "int n[static 3]", "register char x",
+                           "struct bf *w", "double", "const struct link *p0", "long long y", "void *"], m.randrange(1, 11))
+            t = m.choice(["int ", "void ", "struct s ", "const char *", "struct link *", "double ", "_Bool "])
+            d = f"{m.choice(['', '', 'extern ', 'static '])}{m.choice(['', '', '', '_Noreturn '])}{t}{f}({', '.join(ps)}{m.choice(['', '', ', ...'])});"
+            out += [d] * m.choice([1, 1, 2])
+        return out
+
+    def later(self):
+        """Pointers to a structure before its definition: what stands before the functions, and what main does with them."""
+        m = self.more
+        al = m.random() < 0.5
+        t = "node" if al else "struct node"
+        zero = m.choice(["", " = 0", " = (void *)0"])
+        out = ["struct node;"] if m.random() < 0.6 else []
+        out += ["typedef struct node node;"] if al else []
+        out.append(m.choice([f"static {t} *head{zero}, *tab[3];", f"static {t} *head{zero}; {t} *tab[3];", f"{t} *tab[3]; static {t} *const none = 0, *head{zero};"]))
+        out += m.choice([[], ["static int between;"], [f"int length(const {t} *p);"] if al or out[0] == "struct node;" else []])
+        out.append("struct node { int v; struct node *next; _Bool last; };")
+        k = m.randrange(3)
+        return out, [f"  {t} n1 = {{ {m.randrange(90)}, head, head }}, n2 = {{ {m.randrange(90)}, &n1, tab[1] }};", f"  head = &n2; tab[{k}] = head->next;",
+                     f"  _Bool full = tab[{m.randrange(3)}]; n1.last = head;",
+                     f"  h = h * 7u + (unsigned)(tab[{k}]->v + 3 * head->v) + n1.last * 2u + n2.last + full * 5u;"]
+
     def program(self):
         r = self.r
         self.args = {}
@@ -120,6 +153,13 @@ class Gen:
             funs.append(f)
         if r.random() < 0.7:
             out.insert(r.randrange(len(out)), "extern int later;")
+        before, use = self.later()
+        k = self.more.randrange(len(out) + 1)
+        out[k:k] = before
+        # after the types that the parameters name
+        k = next(i for i, l in enumerate(out) if l.startswith("struct link "))
+        for d in self.unused():
+            out.insert(self.more.randrange(k + 1, len(out) + 1), d)
         out += protos + funs
         m = ["int main(void)", "{", "  extern int later;", "  unsigned h = 17u;",
              f"  h += gs.b + gu.f; gs.a = {self.num()}u; gs.c = -3; gu.b.e = {r.randrange(16)};"]
@@ -127,6 +167,7 @@ class Gen:
             m.append(f"  h = h * 131u + {self.call(i)};")
             if r.random() < 0.5:
                 m.append(f"  h ^= mk(h).b + (h % 3u ? mk(h + 1u) : mk(2)).b;")
+        m += use
         m += ["  h += (unsigned)(ga[0] + gl[0] + later) + gs.a + (unsigned)chain.v[1] + (unsigned)*chain.next->v;",
               "  return (int)((h ^ h >> 8 ^ h >> 16) & 127u);", "}",
               f"int later = {r.randrange(50)};", "unsigned beyond(unsigned x) { return x >> 3; }"]

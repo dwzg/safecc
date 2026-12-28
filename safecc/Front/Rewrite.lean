@@ -25,6 +25,7 @@ has none of the constructs is its own rewriting (`hoistUnit_same`,
 * `threadUnit`: `_Thread_local` (§6.7.1, §6.2.4p4).
 * `hoistUnit`: declarations with linkage in a block (§6.2.2p4, p5).
 * `idleUnit`: functions that are declared and neither defined nor used (§6.9p5).
+* `laterUnit`: pointers to a structure that is completed after them (§6.7.2.3p4).
 * `oldUnit`: functions that are defined with an identifier list (§6.9.1p6).
 * `storeUnit`: storage-class specifiers that say nothing (§6.7.1), and types
   that a typedef (§6.7.8) or the declaration of a qualified object (§6.7.3) in a block defines.
@@ -712,6 +713,92 @@ theorem idleUnit_same {tu : TransUnit} (h : idleFns tu = []) : idleUnit tu = tu 
 
 theorem idleUnit_multi {tu : TransUnit} (h : tu.all extSingle = false) : idleUnit tu = tu := by
   unfold idleUnit; split <;> simp [h]
+
+/-! ## Pointers to a structure that is completed later
+
+`static struct node *head; struct node { ... };` declares a pointer to a type that is incomplete there (§6.2.5p22), which is allowed (§6.7.2.3p4, p5).
+The type is the same one after its definition (§6.7.2.3p4), so the declaration may stand behind that as well, where the type is complete, if nothing in
+between names the identifier: its scope only begins later (§6.2.1p7), and the object lives throughout the execution in any case (§6.2.4p3). In its place stays a
+declaration of the tag, `struct node;`, whose scope has to begin there (§6.7.2.3p8).
+* The object is a pointer or an array of pointers, by the declarator: an object of the structure type itself stays, as the
+  behaviour is undefined if it has internal linkage and its type is incomplete there (§6.9.2p3).
+* An initializer names nothing, as `0` and the expansion of `NULL`. -/
+
+/-- The declarator without its arrays: whether it declares an identifier or an array, by no parentheses and no function declarator. -/
+def DirectDecl.arrays : DirectDecl → Bool
+  | .ident _ => true
+  | .array d _ _ => d.arrays
+  | _ => false
+
+/-- The tags of the structures and unions that the declaration specifiers name, by themselves or by the typedef names `al` (§6.7.8p3). -/
+def specsNamed (al : List (String × List String)) (ss : List Spec) : List String :=
+  ss.flatMap fun
+    | .suRef _ x => [x]
+    | .typedefName y => (al.lookup y).getD []
+    | _ => []
+
+/-- The tags whose types an external declaration defines in its specifiers (§6.7.2.1p8). -/
+def ExtDecl.defTags (e : ExtDecl) : List String :=
+  tagsTree true true treeFuel (Spec.list .declarationSpecifiers e.specs)
+
+/-- The identifier of an object that `laterUnit` may declare later, and the tags that the declaration names. -/
+def ExtDecl.pointsTo (al : List (String × List String)) : ExtDecl → Option (String × List String)
+  | .decl _ (.decl ss [⟨.mk (p :: ps) d, i⟩]) =>
+    if d.arrays && ss.all (fun
+        | .storage k => k == "extern" || k == "static"
+        | .qual _ | .suRef .. | .typedefName _ => true
+        | _ => false) && (tagsTree false false treeFuel (Declarator.mk (p :: ps) d).tree).isEmpty &&
+        i.all fun i => (identsTree treeFuel i.tree).isEmpty then
+      (Declarator.mk (p :: ps) d).name?.map (·, specsNamed al ss) else none
+  | _ => none
+
+/-- The typedef names of `al`, with that of an external declaration. -/
+def ExtDecl.alias (al : List (String × List String)) : ExtDecl → List (String × List String)
+  | .decl _ (.decl (.storage "typedef" :: ss) [⟨d, none⟩]) =>
+    match d.name? with
+    | some x => (x, specsNamed al ss) :: al
+    | none => al
+  | _ => al
+
+/-- Which external declarations go behind which others: those that declare a pointer to a type that is defined behind them. The first of the unit has the
+number `i`; the tags `defs` are defined before it, and `al` are the typedef names. -/
+def laterMoves (i : Nat) (defs : List String) (al : List (String × List String)) : TransUnit → List (Nat × Nat)
+  | [] => []
+  | e :: rest =>
+    (match e.pointsTo al with
+      | some (x, tags) =>
+        match tags.filter (!defs.contains ·) with
+        | [] => []
+        | ts =>
+          let js := ts.map fun t => rest.findIdx? fun e => e.defTags.contains t
+          let j := js.foldl (fun n j => max n (j.getD 0)) 0
+          if js.all (·.isSome) && !(rest.take (j + 1)).any fun e => (identsTree treeFuel e.tree).contains x then [(i, i + 1 + j)] else []
+      | none => []) ++ laterMoves (i + 1) (e.defTags ++ defs) (e.alias al) rest
+
+/-- The declarations of the tags that the specifiers of an external declaration name (§6.7.2.3p7). -/
+def ExtDecl.tagDecls : ExtDecl → TransUnit
+  | .decl l (.decl ss _) => ss.filterMap fun
+    | .suRef u x => some (.decl l (.decl [.suRef u x] []))
+    | _ => none
+  | _ => []
+
+/-- The translation unit with its pointers to a type that is completed later declared after that (`laterMoves`), if it has one declarator in each
+declaration (`extSingle`) and is not too deep (`fitsUnit`). -/
+def laterUnit (tu : TransUnit) : TransUnit :=
+  match laterMoves 0 [] [] tu with
+  | [] => tu
+  | ms =>
+    if tu.all extSingle && fitsUnit tu then
+      tu.zipIdx.flatMap fun (e, k) =>
+        (if ms.any (·.1 == k) then e.tagDecls else [e]) ++ (ms.filter (·.2 == k)).filterMap fun m => tu[m.1]?
+    else tu
+
+/-- A unit without such a pointer is its own `laterUnit`. -/
+theorem laterUnit_same {tu : TransUnit} (h : laterMoves 0 [] [] tu = []) : laterUnit tu = tu := by
+  rw [laterUnit, h]
+
+theorem laterUnit_multi {tu : TransUnit} (h : tu.all extSingle = false) : laterUnit tu = tu := by
+  unfold laterUnit; split <;> simp [h]
 
 /-! ## What the declarations at file scope say of types -/
 
