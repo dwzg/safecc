@@ -246,6 +246,7 @@ import safecc.EndToEndLoop
 import safecc.Front.Guard.LoopChecked
 import safecc.Front.Sem.TurnsEnd
 import safecc.Front.Sem.LoopInv
+import safecc.Front.Sem.LoopEval
 import safecc.Front.Fp.Checked
 import safecc.Front.Fp.Checked128
 import safecc.Front.Fp.Program

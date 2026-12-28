@@ -72,7 +72,8 @@ repository has:
   integers, with the memory that the added functions need set aside
   (`driver_compile_exit_room`). For a program whose `main` does not return,
   as a control loop, `runFile_loop_spec` says that the process never fails and
-  never ends, if the source makes any number of turns of the loop
+  never ends, if the source makes any number of turns of the loop, which may be in
+  `main` or in a function that it calls
   (`LProg.Reaches`), which its author proves with an invariant
   (`safecc_tests/Loops.lean`);
 - devices: the executable is laid out for a platform with memory-mapped

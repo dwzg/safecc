@@ -63,6 +63,28 @@ theorem loopAt_core (C : CoreOk ld ctx) {env : Env} {s : Stmt} {m m' : Mem} {n :
     intro hs
     simp only [stmtOk, Bool.and_eq_true] at hs
     exact .block (Le.act (allocObjects_core C _ _ hs.1) _ _ h) (ih hs.2)
+  | doWhile h ho ht =>
+    intro hs
+    simp only [stmtOk, Bool.and_eq_true] at hs
+    exact .doWhile ((coreAt C _).exec _ _ none hs.2 _ _ h) ho
+      (turns_core C (fun e he => by cases he; exact hs.1) (fun e he => by cases he) hs.2 ht)
+  | @ite env c s1 s2 t m m1 n m' h _ ih =>
+    intro hs
+    simp only [stmtOk, Bool.and_eq_true] at hs
+    obtain ⟨f, v, m0, h1, h2⟩ := h
+    refine .ite (t := t) ⟨f, v, m0, (coreAt C f).rv env c hs.1.1 _ _ h1, h2⟩ ?_
+    cases t
+    · exact ih hs.2
+    · exact ih hs.1.2
+  | labeled _ ih =>
+    intro hs
+    simp only [stmtOk] at hs
+    exact .labeled (ih hs)
+  | call h1 h2 h3 _ ih =>
+    intro hs
+    simp only [stmtOk, exprOk, Bool.and_eq_true] at hs
+    obtain ⟨h4, h5⟩ := enter_core C h3
+    exact .call ((coreAt C _).rv _ _ hs.1 _ _ h1) ((coreAt C _).args _ _ hs.2 _ _ h2) h4 (ih h5)
 
 /-- `main` comes to the same turns of its loop with the types replaced. -/
 theorem loopCall_core (C : CoreOk ld ctx) {p : Pointer} {m m' : Mem} {n : Nat} (h : LoopCall ctx p m n m') :

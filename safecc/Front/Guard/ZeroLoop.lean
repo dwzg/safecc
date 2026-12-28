@@ -45,34 +45,67 @@ theorem turns_zero (hz : ∀ n, ZAll X ctx F n) {env : C.Env} {c st : Option Exp
     obtain ⟨md', g4, hmd⟩ := ih mc' hmc
     exact ⟨md', .next g1 (g2 N (Nat.le_refl _)) ho g3 g4, hmd⟩
 
-theorem loopAt_zero (hz : ∀ n, ZAll X ctx F n) (xs : List Ident) {env : C.Env} {s : Stmt} {n : Nat} {m m1 : Mem}
-    (h : LoopAt ctx env s m n m1) : ∀ m', MR X m m' →
+theorem loopAt_zero {T : FunDef → FunDef} (hF : FunsR ctx F T) (hT : ∀ f, ∃ xs, (T f).body = put ctx.dm ctx.tenv xs f.body)
+    (hz : ∀ n, ZAll X ctx F n) {env : C.Env} {s : Stmt} {n : Nat} {m m1 : Mem}
+    (h : LoopAt ctx env s m n m1) : ∀ (xs : List Ident) m', MR X m m' →
     ∃ m1', LoopAt (other ctx F) env (put ctx.dm ctx.tenv xs s) m' n m1' ∧ MR X m1 m1' := by
   induction h with
   | «while» h =>
-    intro m' hm
+    intro xs m' hm
     obtain ⟨m1', h1, h2⟩ := turns_zero hz xs h m' hm
     exact ⟨m1', .while h1, h2⟩
   | «for» h =>
-    intro m' hm
+    intro xs m' hm
     obtain ⟨m1', h1, h2⟩ := turns_zero hz xs h m' hm
     exact ⟨m1', .for h1, h2⟩
   | left _ ih =>
-    intro m' hm
-    obtain ⟨m1', h1, h2⟩ := ih m' hm
+    intro xs m' hm
+    obtain ⟨m1', h1, h2⟩ := ih xs m' hm
     exact ⟨m1', .left h1, h2⟩
   | @right env s1 s2 f m ma n mb h _ ih =>
-    intro m' hm
+    intro xs m' hm
     obtain ⟨o, ma', ⟨N, h1⟩, hma, hor⟩ := (hz f).stmt env s1 none xs m m' _ ma hm h
     cases hor
-    obtain ⟨m1', h2, h3⟩ := ih ma' hma
+    obtain ⟨m1', h2, h3⟩ := ih xs ma' hma
     exact ⟨m1', .right (h1 N (Nat.le_refl _)) h2, h3⟩
   | @block env ds s env1 ids m ma n mb h _ ih =>
-    intro m' hm
+    intro xs m' hm
     obtain ⟨r, ma', h1, hma, hr⟩ := (ref_allocObjects (F := F)).run m m' _ ma hm (act_ok.1 h)
     subst hr
-    obtain ⟨m1', h2, h3⟩ := ih ma' hma
+    obtain ⟨m1', h2, h3⟩ := ih xs ma' hma
     exact ⟨m1', .block (act_ok.2 h1) h2, h3⟩
+  | @doWhile env c b f o m ma n mb h ho ht =>
+    intro xs m' hm
+    obtain ⟨o', ma', ⟨N, h1⟩, hma, hor⟩ := (hz f).stmt env b none xs m m' _ ma hm h
+    have ho' : o' = o := by
+      rcases ho with rfl | rfl <;> cases hor <;> rfl
+    subst ho'
+    obtain ⟨m1', h2, h3⟩ := turns_zero hz xs ht ma' hma
+    exact ⟨m1', .doWhile (h1 N (Nat.le_refl _)) ho h2, h3⟩
+  | @ite env c s1 s2 t m ma n mb h _ ih =>
+    intro xs m' hm
+    obtain ⟨g, v, m0, h4, h5⟩ := h
+    obtain ⟨w, m0', ⟨N, h6⟩, hm0, hv⟩ := (hz g).rv env c m m' v m0 hm h4
+    obtain ⟨t', ma', h7, hma, ht⟩ := (ref_truth hv).run m0 m0' t ma hm0 (act_ok.1 h5)
+    subst ht
+    obtain ⟨m1', h2, h3⟩ := ih xs ma' hma
+    refine ⟨m1', .ite ⟨N, w, m0', h6 N (Nat.le_refl _), act_ok.2 h7⟩ ?_, h3⟩
+    split
+    · rename_i ht; simpa [ht] using h2
+    · rename_i ht; simpa [ht] using h2
+  | labeled _ ih =>
+    intro xs m' hm
+    obtain ⟨m1', h1, h2⟩ := ih xs m' hm
+    exact ⟨m1', .labeled h1, h2⟩
+  | @call env fty e es f fv m ma g vs mb fd env1 ids mc n md h1 h2 h3 _ ih =>
+    intro xs m' hm
+    obtain ⟨w, ma', ⟨N, h4⟩, hma, hv⟩ := (hz f).rv env e m m' fv ma hm h1
+    obtain ⟨ws, mb', ⟨N2, h5⟩, hmb, hvs⟩ := (hz g).args env es ma ma' vs mb hma h2
+    obtain ⟨r, mc', h6, hmc, hr⟩ := (ref_enterFun hF hv (fty := fty) hvs).run mb mb' _ mc hmb (act_ok.1 h3)
+    subst hr
+    obtain ⟨ys, hy⟩ := hT fd
+    obtain ⟨m1', h7, h8⟩ := ih ys mc' hmc
+    exact ⟨m1', .call (h4 N (Nat.le_refl _)) (h5 N2 (Nat.le_refl _)) (act_ok.2 h6) (by rw [hy]; exact h7), h8⟩
 
 /-- `main` comes to the same turns of its loop with some objects set to 0, with the same events. -/
 theorem loopCall_zero {xs : List (Ident × Ident)} {p : Pointer} {m m1 : Mem} {n : Nat} (hw : m.WF)
@@ -97,7 +130,7 @@ theorem loopCall_zero {xs : List (Ident × Ident)} {p : Pointer} {m m1 : Mem} {n
   obtain ⟨fd, env, ids, ma, h1, h2⟩ := h
   obtain ⟨r, ma', h3, hma, hr⟩ := (ref_enterFun hF (.refl (.ptr p)) (fty := mainType) .nil).run m m _ ma hm (act_ok.1 h1)
   subst hr
-  obtain ⟨m1', h4, h5⟩ := loopAt_zero (zAll rfl hF (fun f => ⟨_, rfl⟩)) _ h2 ma' hma
+  obtain ⟨m1', h4, h5⟩ := loopAt_zero hF (fun f => ⟨_, rfl⟩) (zAll rfl hF (fun f => ⟨_, rfl⟩)) h2 _ ma' hma
   exact ⟨m1', ⟨_, env, ids, ma', act_ok.2 h3, h4⟩, h5.events⟩
 
 end safecc.Front.Guard.Zero

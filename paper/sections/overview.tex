@@ -278,9 +278,10 @@ gives no guarantee for such a program, not even that it fails.
 
 \paragraph{Programs that do not return.}\label{sec:loops} An embedded program often ends in a loop that is meant to run forever. It
 has no value and no last memory, but every turn of the loop that is completed has a memory.
-\lean{Reaches}~$n$~$m$ says that \lean{main} completes what stands before its loop and then $n$ turns, and that the memory is $m$. It is
-defined with the relations for executions that complete, and two theorems say that it means what the semantics of
-\lean{while} and \lean{for} means (\lean{while_iff}, \lean{for_iff}). \lean{runFile_loop_spec} starts from the characters of the file, as
+\lean{Reaches}~$n$~$m$ says that the program completes what stands before its loop and then $n$ turns, and that the memory is $m$. The loop
+may be in \lean{main} or in a function that it calls, at any depth of calls, as in the usual \lean{init(); run();}. The relation is
+defined with those for executions that complete, and three theorems say that its turns mean what the semantics of
+\lean{while}, \lean{for} and \lean{do} means (\lean{while_iff}, \lean{for_iff}, \lean{do_iff}). \lean{runFile_loop_spec} starts from the characters of the file, as
 \lean{runFile_exit_spec} does. If for every $n$ there is a memory after $n$ turns, then the process never
 fails, runs forever, and its accesses to devices are those of the source up to some turn, no others and no
 fewer, for each input of the devices with which the source makes these turns. That there is a memory for every $n$ cannot be

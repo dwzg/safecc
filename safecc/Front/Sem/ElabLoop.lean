@@ -96,11 +96,46 @@ theorem linkedUnit_loops {t : Target} {pf : Platform} {frame : String → Nat}
         exact ⟨f, h1, h2, h3, h4, fun ctx call' a b c d st hst' pf hpf qs hq => (h5 ctx call' a b c d st hst' pf hpf qs hq).ret⟩)
       (elFacts_end hel hdm htenv hga (by rw [startProgram_mainName hst, hmn]))
       (elFacts_norm hel hdm htenv hga) hdm htenv hga
-    obtain ⟨d, call, f', hJ, hf1, -, hroom, hturn⟩ := hr
+    obtain ⟨d, e, call, f', hJ, hf1, -, hroom, hturn⟩ := hr
     have hf1 : fs.lookup "main" = some f' := hf1
     rw [hfm] at hf1
     cases hf1
-    have hok := justified_callOk (prog_bodiesOk hs hdm hu hft' hcf rfl (by rw [hplat, hfr]) (by rw [hplat]) htenv hsto hdev) d call hJ
+    have hcalls := justified_callOk
+      (P := { funs := fun g => fs.lookup g, room := pf.frameRoom, objs := os,
+              startFrame := frame ".start", fst := st, pf := dv })
+      (prog_bodiesOk hs hdm hu hft' hcf rfl (by rw [hplat, hfr]) (by rw [hplat]) htenv hsto hdev)
+    -- the calls that come to a loop, by induction on how deep it is
+    have hK : ∀ e, KOk t.dataModel ctx (LProg.CallTurns t.dataModel
+        { funs := fun g => fs.lookup g, room := pf.frameRoom, objs := os,
+          startFrame := frame ".start", fst := st, pf := dv } e) := by
+      intro e
+      induction e with
+      | zero => exact fun _ _ _ _ _ _ _ _ _ h => h.elim
+      | succ e ih =>
+        rintro g r ts vs m n m' hm hvs ⟨d, call, f, ma, qs, mb, hJ, hg, rfl, rfl, hroom, hal, hst, hturn⟩ p hp
+        have hg : fs.lookup g = some f := hg
+        have hcg : g ∈ funs.map (·.name) := by rw [hfnames]; exact lookup_mem_keys hg
+        obtain ⟨fd, hfd, rfl⟩ := List.mem_map.1 hcg
+        obtain ⟨f1, h1, h2, h3, h4, h5⟩ := hel fd hfd
+        rw [hg] at h1
+        cases h1
+        obtain ⟨p', id, hfp, hpid, hfu⟩ := hptr fd (by rw [hpf, hfuns]; exact List.mem_append_right _ hfd)
+        rw [hp] at hfp
+        cases hfp
+        obtain ⟨hfm', hlok⟩ := lunit_mem hu _ f hg
+        obtain ⟨-, h8, hty⟩ := lfunOk_facts hlok
+        have hft1 := hft' _ f hg
+        obtain ⟨hmb, hql, ids, -, hent⟩ := lenter_core hs hdm (by rw [htenv]; exact hft1.1) hft1.2 hp hpid hfu
+          (by rw [hplat, hfr, hfm']) h2 h3 h4 (fun t h => ⟨(hty t h).1, (hty t h).2.1⟩) (fun t h => (hty t h).2.2) h8 hm hvs
+          (by rw [hplat]; exact hroom) hal hst
+        have hok := hcalls d call hJ
+        have hag := h5 ctx call hdm htenv hga (fun g f' hg => by
+          obtain ⟨q, _, _, hq, -⟩ := hcf g f' hg
+          have := hok g f' hg
+          rw [show corePtr ctx g = q by simp [corePtr, hq]] at this
+          exact ⟨q, hq, this⟩) st hsto _ hdev qs hql
+        exact ⟨fd, _, ids, mb, by unfold act; rw [show List.map (·.2) f.params = f.tys from rfl, hent], hag.loop ih _ _ _ hmb hturn⟩
+    have hok := hcalls d call hJ
     -- the core function `main`
     obtain ⟨fd, hfd, hfdn⟩ : ∃ fd ∈ funs, fd.name = "main" := by
       have : "main" ∈ funs.map (·.name) := by rw [hfnames]; exact lookup_mem_keys hfm
@@ -124,7 +159,7 @@ theorem linkedUnit_loops {t : Target} {pf : Platform} {frame : String → Nat}
     have hframe : ctx.platform.frame fd.name = f.frame := by rw [hplat, hfr, hfdn, (lunit_mem hu "main" f hfm).1]
     have hlook := lookupFun_ok hsm.2.1 hfp hpid hfu (by rw [hframe, hplat]; exact hroom)
     rw [hframe] at hlook
-    have hl := hag.loop _ _ _ (hsm.frames _) hturn
+    have hl := hag.loop (hK e) _ _ _ (hsm.frames _) hturn
     rw [hps] at hl
     refine ⟨fd, [], [], _, ?_, hl⟩
     have hty : fd.type = mainType := by

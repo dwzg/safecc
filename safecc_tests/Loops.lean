@@ -1,6 +1,7 @@
 -- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 import safecc.EndToEndLoop
 import safecc.Front.Sem.LoopInv
+import safecc.Front.Sem.LoopEval
 
 /-!
 # A program that runs forever
@@ -149,7 +150,7 @@ theorem count_reaches {P : LProg} (hf : P.funs "main" = some (mainF c frame ptrs
     ∃ m', P.Reaches c.dm m n m' := by
   refine LProg.reaches_of_inv (fun m => ∃ x, IntObj c.dm m c.k (ptrs "n") x) (fun k m' ht => ?_)
     (m0 := { m with frames := m.frames + frame "main" }) ⟨x, h.wf, h.place, h.value⟩ (fun m ⟨x, h⟩ => turn_ok c frame ptrs P.sigs (fun _ _ _ => .error .unseq) P.fst P.pf m h) n
-  refine ⟨0, fun _ _ _ => .error .unseq, _, (fun _ _ _ _ h => by cases h), hf, main_params .., by rw [main_frame]; exact hroom, ?_⟩
+  refine ⟨0, 0, fun _ _ _ => .error .unseq, _, (fun _ _ _ _ h => by cases h), hf, main_params .., by rw [main_frame]; exact hroom, ?_⟩
   rw [main_body, main_frame]
   exact .block (blk ..) (.loop (.while ht))
 
@@ -248,5 +249,47 @@ def beats (t : Target) (x : Int) (n : Nat) : Option String :=
 #guard [Target.rv64, Target.rv32].all fun t => beats t 0x60 12 == some beatOut
 -- With other answers of the status register the same loop writes something else: the control flow is that of the input.
 #guard [Target.rv64, Target.rv32].all fun t => (beats t 0x61 12).isSome && beats t 0x61 12 != some beatOut
+
+/-! ## A loop in a function that `main` calls
+
+In tests/Device/forever/schedule.c the loop is a `do` statement in an `if` statement of a function with parameters, two calls deep. By
+`evalReaches_sound` the program comes to the memories that `evalReaches` gives (`LProg.Reaches`), which is what `runFile_loop_spec` asks for. -/
+
+/-- The bytes written to the UART up to turn `n` of the loop that the program comes to. -/
+def written (t : Target) (file : String) (n e : Nat) : Option String :=
+  match startFile t (fun _ => none) "loop.c" file (uart 0x60) 100 with
+  | .ok (o, P, m) =>
+    (evalReaches t.dataModel P 100 e m n).map fun m' =>
+      String.ofList ((deviceEvents o.pf m'.events.reverse).filterMap fun e => match e with
+        | .vwrite 0x10000000 1 v => some (Char.ofNat v.toNat)
+        | _ => none)
+  | .error _ => none
+
+def schedule : String := include_str "../tests/Device/forever/schedule.c"
+def scheduleOut : String := include_str "../tests/Device/forever/schedule.out"
+
+-- The first turn of a `do` statement comes after its body: 11 turns are 12 executions of it, and two lines.
+#guard [Target.rv64, Target.rv32].all fun t =>
+  (written t schedule 11 3).any fun w => w.length == 25 && w == String.ofList (scheduleOut.toList.take 25)
+-- The loop is two calls deep.
+#guard (written .rv64 schedule 11 1).isNone
+-- The same evaluator on the program with the loop in `main`.
+#guard [Target.rv64, Target.rv32].all fun t => written t beat 12 0 == some beatOut
+
+/-- A program with one statement in `main` that is not a loop itself. -/
+def small (s : String) : String :=
+  "static volatile unsigned char *const u = (volatile unsigned char *)0x10000000;\n" ++
+  "static void out(unsigned char c) { *u = c; }\nstatic void f(unsigned char c) { L: while (c) { out(c); if (c == 'd') c = 'a'; else c++; } }\n" ++
+  "static int g(int d) { if (d) { out('g'); g(d - 1); } else for (;;) out('.'); return 0; }\nint main(void) { " ++ s ++ " }\n"
+
+#guard written .rv64 (small "f('b');") 5 1 == some "bcdab"
+#guard written .rv64 (small "int i = 0; if (i) f('c'); else f('a');") 3 1 == some "abc"
+#guard written .rv64 (small "int i = 0; if (!i) again: { f('a'); }") 3 1 == some "abc"
+#guard written .rv64 (small "g(3);") 2 4 == some "ggg.."
+-- A finite loop before the last is no turn of it.
+#guard written .rv64 (small "for (int i = 0; i < 3; i++) out('0' + i); f('a');") 2 1 == some "012ab"
+-- A call that does not come to a loop, or a loop that ends, gives no turns beyond it.
+#guard (written .rv64 (small "out('a');") 1 3).isNone
+#guard (written .rv64 (small "f(0);") 1 3).isNone
 
 end LoopTests

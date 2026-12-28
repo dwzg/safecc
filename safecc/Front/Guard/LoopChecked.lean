@@ -15,16 +15,16 @@ happens only with checks that may fire where the source has a meaning.
 namespace safecc.Front.Guard
 
 open safecc.C safecc.C.Interp
-open safecc.C.Machine (LoopCall)
+open safecc.C.Machine (LoopCall Gets)
 open safecc.Compiler (LTS cLTS cChecked cTrap trapStatus)
 
-/-- **The turns of the loop of `main` in the program with checks**, and with some objects set to 0 (`relProgram`): it comes to every turn
+/-- **The turns of the loop of `main` in the program with checks**, and with some objects set to 0 (`relProgram`): the machine gets to every turn
 that the program without them comes to, with the same events, or a run of `main` stops with an error. -/
 theorem loopCall_program {t : safecc.Target} (ht : t ∈ safecc.Target.all) {loose : Bool} {p q : Program}
     (h : relProgram loose t.dataModel p q = true) {pf : Platform} {ctx' : Ctx Stmt} {m : Mem} {mp : Pointer}
     (hst : startProgram t p pf = .ok (ctx', m, mp)) :
     ∃ ctx, startProgram t q pf = .ok (ctx, m, mp) ∧ ∀ n m', LoopCall ctx mp m n m' →
-      (∃ m2, LoopCall ctx' mp m n m2 ∧ m2.events = m'.events) ∨
+      (∃ m2, Gets ctx' n (.call mainType (.ptr mp) [] []) m m2 ∧ m2.events = m'.events) ∨
         ∃ k e, runMain t p pf k = .error e ∧ Halts e ∧ (Arith e = true → loose = true) := by
   have hk : ∀ k, runMain t p pf k = callFun ctx' k mainType (.ptr mp) [] m := by
     intro k; unfold runMain; rw [hst]; rfl
@@ -65,10 +65,10 @@ theorem cChecked_loops {t : safecc.Target} (ht : t ∈ safecc.Target.all) {loose
     rcases cChecked_of_error h1 h2.1 hst with ⟨h4, h5⟩ | ⟨j, f, h4⟩
     · exact .inr ⟨h3 h4, h5⟩
     · exact absurd h4 (hs j f)
-  have hrel : ∀ n m', T n m' → ∃ m2, LoopCall ctx mp m n m2 ∧ m2.events = m'.events :=
+  have hrel : ∀ n m', T n m' → ∃ m2, Gets ctx n (.call mainType (.ptr mp) [] []) m m2 ∧ m2.events = m'.events :=
     fun n m' hl => (hrel n m' (hT n m' hl)).resolve_right hstop
-  obtain ⟨g1, g2, g3⟩ := safecc.Compiler.loops_behaviour (T := fun n m2 => LoopCall ctx mp m n m2 ∧ ∃ m', T n m' ∧ m2.events = m'.events)
-    (fun n m' h => h.1.gets) (fun n => by
+  obtain ⟨g1, g2, g3⟩ := safecc.Compiler.loops_behaviour (T := fun n m2 => Gets ctx n (.call mainType (.ptr mp) [] []) m m2 ∧ ∃ m', T n m' ∧ m2.events = m'.events)
+    (fun n m' h => h.1) (fun n => by
       obtain ⟨m', h1⟩ := hr n
       obtain ⟨m2, h2, h3⟩ := hrel n m' h1
       exact ⟨m2, h2, m', h1, h3⟩)

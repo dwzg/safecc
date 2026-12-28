@@ -309,6 +309,57 @@ theorem AgreeL.agreeEnd_ret0 {k : IntKind} {σ : PEnv} {env : C.Env} {cs : Stmt}
   rw [execStmt]
   ev_simp [e, e2]
 
+/-- A core function is entered as `LCall` enters the function `f`: the frame is taken, the parameters are allocated as `lalloc` does and get the
+values of the arguments as `lstores` gives them (§6.9.1p9, p10, §6.5.2.2p4). -/
+theorem lenter_core (hs : PSane dm) (hc : ctx.dm = dm) {f : LFun} {fd : FunDef} {core : Ident} {p : Pointer} {id : AllocId}
+    (hct : TExt f.σ.tags ctx.tenv) (hpos : ∀ ci ∈ f.σ.tags, 0 < ci.size)
+    (hfp : ctx.funPtrs.lookup core = some p) (hpid : p.prov = .alloc id)
+    (hf : ctx.funcs.lookup id = some fd)
+    (hframe : ctx.platform.frame fd.name = f.frame) (hret : fd.ret = f.ret)
+    (hpt : fd.params.map (·.2) = f.tys) (hnd : (fd.params.map (·.1)).Nodup)
+    (hty : ∀ t ∈ f.tys, valTy t = true ∧ objTy f.σ.tags t = true)
+    (hsz : ∀ t ∈ f.tys, (szOf dm f.σ.tags t : Int) ≤ dm.maxValue (pdKind dm))
+    (h8 : f.params.length ≤ 8) {m : Mem} (hm : Small dm ctx m) {vs : List SV} (hvs : FitsAll dm f.tys vs)
+    (hroomL : m.frames + f.frame ≤ ctx.platform.frameRoom) {m1 m2 : Mem} {ps : List Pointer}
+    (hal : lalloc dm f.σ.tags { m with frames := m.frames + f.frame } f.tys = some (m1, ps))
+    (hst : lstores dm f.σ f.tys ps vs m1 = .ok m2) :
+    Small dm ctx m2 ∧ ps.length = f.params.length ∧ ∃ ids, (∀ m, ids.foldl Mem.kill m = lkillM ps m) ∧
+      enterFun ctx (Elab.coreFunType f.ret f.tys false) (.ptr p) (List.zipWith toVal f.tys vs) m =
+        .ok ((fd, benv fd.params ps [], ids), m2) := by
+  -- the parameters: allocated as `lalloc` does, then the arguments stored
+  have hsz' : ∀ t ∈ f.tys, ∀ sz a, sizeAlign dm f.σ.tags t = some (sz, a) →
+      0 < sz ∧ (sz : Int) ≤ dm.maxValue (pdKind dm) := by
+    intro t ht sz a h
+    obtain ⟨a', h', hp⟩ := objTy_size hs _ hpos t (hty t ht).2
+    rw [h] at h'
+    cases h'
+    exact ⟨hp, hsz t ht⟩
+  have hm2 := (Small.ofLalloc _ (hm.frames _) hsz' hal).lstores hst
+  have hal' : lalloc dm f.σ.tags { m with frames := m.frames + f.frame } (fd.params.map (·.2)) =
+      some (m1, ps) := by rw [hpt]; exact hal
+  obtain ⟨ids, h1, hk, hl⟩ := allocFold_some hc hct fd.params [] [] _ m1 ps hal'
+  have hlf : fd.params.length = f.params.length := by
+    rw [← List.length_map (f := (·.2)), hpt]; simp [LFun.tys]
+  refine ⟨hm2, hl.trans hlf, ids, hk, ?_⟩
+  have hlook := lookupFun_ok hm.2.1 hfp hpid hf (by rw [hframe]; exact hroomL)
+  rw [hframe] at hlook
+  have hvl := hvs.length
+  have hty' : fd.type = Elab.coreFunType f.ret f.tys false := by
+    have h8' : f.tys.length ≤ 8 := by simpa [LFun.tys] using h8
+    simp [Fun.type, Elab.coreFunType, Elab.regParams, Elab.hasBlock, hret, hpt, h8']
+  have hstores := forIn_stores hs hc (benv fd.params ps []) fd.params ps vs m1 m2 hct
+    (benv_new _ _ _ hnd hl) (by
+      rw [hpt]
+      refine fun t ht => ⟨(hty t ht).1, ?_⟩
+      obtain ⟨a', h', -⟩ := objTy_size hs _ hpos t (hty t ht).2
+      rw [h']; rfl)
+    (by rw [hpt]; exact hvs) (by rw [hpt]; exact hst)
+  rw [hpt] at hstores
+  have hlen : fd.params.length = (List.zipWith toVal f.tys vs).length := by
+    simp [hlf, hvl, LFun.tys]
+  ev_simp [enterFun, bindParams, asPtr, hlook, hty', hlen, allocObjects_eq, h1]
+  erw [hstores]
+
 /-- A core function whose body agrees with the body of the function `f`,
 of the name `g`, on the `return`s that end it (`AgreeRet`) and on its
 completions, as the body of `main` (`AgreeEnd`) or of another function
@@ -339,21 +390,8 @@ theorem lcall_coreR (hs : PSane dm) (hc : ctx.dm = dm) {P : LProg}
         ∀ v, ov = some v → Fits dm f.ret v ∧ w = toVal f.ret v := by
   intro m hm vs hvs ov m' ⟨hroomL, m1, ps, m2, m3, hal, hst, hrun, hm'⟩
   subst hm'
-  -- the parameters: allocated as `lalloc` does, then the arguments stored
-  have hsz' : ∀ t ∈ f.params.map (·.2), ∀ sz a, sizeAlign dm f.σ.tags t = some (sz, a) →
-      0 < sz ∧ (sz : Int) ≤ dm.maxValue (pdKind dm) := by
-    intro t ht sz a h
-    obtain ⟨a', h', hp⟩ := objTy_size hs _ hpos t (hty t ht).2
-    rw [h] at h'
-    cases h'
-    exact ⟨hp, hsz t ht⟩
-  have hm2 := (Small.ofLalloc _ (hm.frames _) hsz' hal).lstores hst
-  have hal' : lalloc dm f.σ.tags { m with frames := m.frames + f.frame } (fd.params.map (·.2)) =
-      some (m1, ps) := by rw [hpt]; exact hal
-  obtain ⟨ids, h1, hk, hl⟩ := allocFold_some hc hct fd.params [] [] _ m1 ps hal'
-  have hlf : fd.params.length = f.params.length := by
-    rw [← List.length_map (f := (·.2)), hpt]; simp [LFun.tys]
-  have hkm : ∀ m, ids.foldl Mem.kill m = lkillM ps m := hk
+  obtain ⟨hm2, hl, ids, hkm, hent⟩ := lenter_core hs hc hct hpos hfp hpid hf hframe hret hpt hnd hty hsz h8 hm hvs
+    (by rw [hroom]; exact hroomL) hal hst
   -- the body ends, by a `return` or at its `}`, and the core leaves the
   -- function with the value of the call
   obtain ⟨hr, fu, o, w, hg, hleave, hv⟩ : Small dm ctx m3 ∧ ∃ fu o w,
@@ -362,7 +400,7 @@ theorem lcall_coreR (hs : PSane dm) (hc : ctx.dm = dm) {P : LProg}
       ∀ v, ov = some v → Fits dm f.ret v ∧ w = toVal f.ret v := by
     rcases hrun with ⟨v, rfl, hnv, hrun⟩ | ⟨rfl, hvd, hrun⟩ | ⟨hov, hrun⟩
     · have hrt' : valTy f.ret = true := hrt.resolve_right hnv
-      obtain ⟨hr, fu, hg⟩ := hbody ps (hl.trans hlf) m2 _ m3 hm2 hrun
+      obtain ⟨hr, fu, hg⟩ := hbody ps hl m2 _ m3 hm2 hrun
       have hrc := hrun.retConvd
       rw [LFun.env_ret] at hrc
       obtain ⟨-, w, rfl⟩ := hrc
@@ -373,7 +411,7 @@ theorem lcall_coreR (hs : PSane dm) (hc : ctx.dm = dm) {P : LProg}
           MonadStateOf.modifyGet, StateT.modifyGet]
       · cases hv'
         exact ⟨fits_retConv_val hs.sane hrt' w, rfl⟩
-    · obtain ⟨hr, fu, hg⟩ := hbody ps (hl.trans hlf) m2 _ m3 hm2 hrun
+    · obtain ⟨hr, fu, hg⟩ := hbody ps hl m2 _ m3 hm2 hrun
       simp only [lcoreOut] at hg
       refine ⟨hr, fu, _, .void, hg, ?_, fun v' hv' => by cases hv'⟩
       ev_simp [leaveFun, popFrame, killAll, hframe, hret, hvd, hkm, modify, modifyGet,
@@ -381,7 +419,7 @@ theorem lcall_coreR (hs : PSane dm) (hc : ctx.dm = dm) {P : LProg}
     · by_cases hgm : g = "main"
       · simp only [hgm, ↓reduceIte] at hov
         obtain ⟨hfr, rfl⟩ := hov
-        obtain ⟨hr, fu, o, hg, ho⟩ := hend hgm ps (hl.trans hlf) m2 m3 hm2 hrun
+        obtain ⟨hr, fu, o, hg, ho⟩ := hend hgm ps hl m2 m3 hm2 hrun
         refine ⟨hr, fu, o, .int .int 0, hg, ?_, fun v' hv' => ?_⟩
         · rcases ho with ⟨rfl, hn⟩ | rfl
           · have hfm : ctx.platform.frame ctx.mainName = f.frame := hn ▸ hframe
@@ -394,7 +432,7 @@ theorem lcall_coreR (hs : PSane dm) (hc : ctx.dm = dm) {P : LProg}
           exact ⟨inRange_zero hs.sane _, rfl⟩
       · simp only [hgm, ↓reduceIte] at hov
         subst hov
-        obtain ⟨hr, fu, hg⟩ := hnorm hgm ps (hl.trans hlf) m2 m3 hm2 hrun
+        obtain ⟨hr, fu, hg⟩ := hnorm hgm ps hl m2 m3 hm2 hrun
         refine ⟨hr, fu, .normal, if fd.ret == .void then .void
           else if fd.name == ctx.mainName then .int .int 0 else .missing, hg, ?_,
           fun v' hv' => by cases hv'⟩
@@ -405,27 +443,6 @@ theorem lcall_coreR (hs : PSane dm) (hc : ctx.dm = dm) {P : LProg}
         · split <;> rfl
   refine ⟨(Small.frames hr _).killAll ps, w, fu + 1, fun n hn => ?_, hv⟩
   obtain ⟨n, rfl⟩ : ∃ n', n = n' + 1 := ⟨n - 1, by omega⟩
-  -- entering the function
-  have hlook := lookupFun_ok hm.2.1 hfp hpid hf (by rw [hframe, hroom]; exact hroomL)
-  rw [hframe] at hlook
-  have hvl := hvs.length
-  have hty' : fd.type = Elab.coreFunType f.ret f.tys false := by
-    have h8' : f.tys.length ≤ 8 := by simpa [LFun.tys] using h8
-    simp [Fun.type, Elab.coreFunType, Elab.regParams, Elab.hasBlock, hret, hpt, h8']
-  have hstores := forIn_stores hs hc (benv fd.params ps []) fd.params ps vs m1 m2 hct
-    (benv_new _ _ _ hnd hl) (by
-      rw [hpt]
-      refine fun t ht => ⟨(hty t ht).1, ?_⟩
-      obtain ⟨a', h', -⟩ := objTy_size hs _ hpos t (hty t ht).2
-      rw [h']; rfl)
-    (by rw [hpt]; exact hvs) (by rw [hpt]; exact hst)
-  rw [hpt] at hstores
-  have hent : enterFun ctx (Elab.coreFunType f.ret f.tys false) (.ptr p) (List.zipWith toVal f.tys vs) m =
-      .ok ((fd, benv fd.params ps [], ids), m2) := by
-    have hlen : fd.params.length = (List.zipWith toVal f.tys vs).length := by
-      simp [hlf, hvl, LFun.tys]
-    ev_simp [enterFun, bindParams, asPtr, hlook, hty', hlen, allocObjects_eq, h1]
-    erw [hstores]
   -- the body
   have hexec : execStmt ctx (benv fd.params ps []) n fd.body none m2 = .ok (o, m3) := by
     rw [execStmt_mono _ _ _ (by omega : fu ≤ n) m2 (by rw [hg]; simp), hg]

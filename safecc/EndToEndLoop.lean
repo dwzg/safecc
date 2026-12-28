@@ -10,7 +10,7 @@ import safecc.Compiler.Loop
 # The end-to-end theorem for a program that runs forever
 
 `runFile_exit_spec` is about a program whose `main` returns. A program for a machine that has no operating system often does not:
-its `main` ends in a loop without an end. `runFile_loop_spec` says of it what the process does, from the characters of the source
+its `main` ends in a loop without an end, or calls a function that does. `runFile_loop_spec` says of it what the process does, from the characters of the source
 file on: it never fails and never ends, and what it does at the devices is what the source does there up to some turn of the loop
 (`LProg.Reaches`).
 -/
@@ -282,7 +282,7 @@ theorem returns_not_loops {t : Target} {path : String} {tu : Ast.TransUnit} {ly 
 
 /-- **A program that runs forever, from the characters to the process** (§5.1.1.2, §5.1.2.3p6). `startFile` gives the executable `o`
 for the text `src`, and the program `P` that the text means (as in `runFile_exit_spec`), with the memory `m` at the call of `main`. For any answers `I` of the devices:
-if `main` makes any number of turns of a loop, then the process never fails and never terminates, and its accesses to devices are those of the source, no
+if `main`, or a function that it calls, makes any number of turns of a loop, then the process never fails and never terminates, and its accesses to devices are those of the source, no
 others and no fewer: it shows `tr` exactly if `tr` is a beginning of the accesses up to some turn.
 
 That there is a memory for every number of turns is for the reader of the program to prove (`reaches_of_inv`); no computation shows it. -/

@@ -15,6 +15,41 @@ open safecc.C safecc.C.Interp safecc.Front.Elab
 
 variable {dm : DataModel} {σ : PEnv} {ps : List Pointer} {ctx : Ctx Stmt} {env : C.Env}
 
+/-- Where a call that is an expression statement comes to a loop (`StmtTurns.call`), the core call that the elaborator gives for it does. -/
+theorem elabEffect_loop (hs : PSane dm) (hc : ctx.dm = dm) {e : Ast.Expr} {s s' : Elab.St} {ce : Expr}
+    (ha : PAgrees dm σ s ctx env) (hok : peffOk dm σ e = true) (he : elabEffect e s = .ok (ce, s')) {K : CallLoops} (hK : KOk dm ctx K)
+    (m : Mem) (n : Nat) (m' : Mem) (hm : Small dm ctx m) (h : StmtTurns dm K σ m (.expr (some e)) n m') :
+    Machine.LoopAt ctx env (.expr ce) m n m' := by
+  cases h with
+  | @call _ _ f args g r ps vs m1 fp _ _ hf hq hk =>
+    unfold elabEffect at he
+    simp only [bind, StateT.bind, Except.bind, pure, StateT.pure, Except.pure] at he
+    obtain ⟨⟨v0, s1⟩, h1, he⟩ := bind_ok.1 he
+    rcases h2 : rval v0 s1 with _ | ⟨v, s2⟩ <;> rw [h2] at he <;> cases he
+    obtain ⟨N, hN⟩ : ∃ N, fuel = N + 2 := ⟨fuel - 2, by decide⟩
+    rw [hN] at h1
+    have hok : discOk dm σ (.call f args) = true := by simpa only [peffOk] using hok
+    rcases discOk_call hok with ⟨g', r', ps', hf', hpt, hqa⟩ | ⟨hf', -⟩
+    rotate_left
+    · rw [hf] at hf'; cases hf'
+    rw [hf] at hf'
+    cases hf'
+    obtain ⟨x, hfx, hr, hσ⟩ := fnId_some hf
+    obtain ⟨p, hx, h8, hp, -⟩ := ha.fn x g r ps hσ
+    obtain ⟨named, hargs, rfl⟩ :=
+      elabExpr_call hx hr ha.guard (qtyArgs_length args ps hqa) h8 (qtyArgs_callForm hqa h8) hfx h1
+    rw [rval_plain rfl rfl, Except.ok.injEq, Prod.mk.injEq] at h2
+    obtain ⟨rfl, rfl⟩ := h2
+    have k0 : PKeeps s { s with refs := g :: s.refs } :=
+      ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, fun _ h => h, fun _ h => h, rfl, rfl⟩
+    obtain ⟨-, hes, hQ⟩ := argsOf_qargsB hs hc (elabBelow hs hc _) args ps 1 _ _ named (ha.keep k0) hqa hpt hargs
+    rw [hes, ite_self]
+    obtain ⟨fvs, hm1, N1, hN1⟩ := hQ m hm vs m1 fp hq
+    obtain ⟨fd, env1, ids, m2, h3, h4⟩ := hK g r ps vs m1 n m' hm1 fvs hk p hp
+    refine .call (f := 1) (g := N1) (fv := .ptr p) ?_ (hN1 N1 (Nat.le_refl _)) h3 h4
+    rw [evalRv]
+    simp only [funcVal, hp, act, pure, StateT.pure, Except.pure]
+
 /-- The claim for statements and block items at one fuel of the
 elaborator. -/
 def LStmtClaim (dm : DataModel) (σ : PEnv) (ctx : Ctx Stmt) (env : C.Env) (n : Nat) : Prop :=
@@ -83,7 +118,7 @@ theorem lstmtClaim_succ (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat}
         obtain ⟨ce, s1⟩ := v
         cases he
         obtain ⟨k, hd⟩ := elabEffectP_ok hs hc ha hok heq
-        exact ⟨hσ _ rfl (k.skeeps ha.tyAg), agreeL_expr hd, k.news.congr fun nm => by simp [statsS]⟩
+        exact ⟨hσ _ rfl (k.skeeps ha.tyAg), agreeL_expr hd (elabEffect_loop hs hc ha hok heq), k.news.congr fun nm => by simp [statsS]⟩
     | ifThen c t =>
       simp only [lstmtOk] at hok
       dsimp only at he
