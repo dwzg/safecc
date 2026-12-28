@@ -24,6 +24,7 @@ has none of the constructs is its own rewriting (`hoistUnit_same`,
 * `voidUnit`: functions that are defined without parameters, `int f() {...}` (§6.7.6.3p14).
 * `threadUnit`: `_Thread_local` (§6.7.1, §6.2.4p4).
 * `hoistUnit`: declarations with linkage in a block (§6.2.2p4, p5).
+* `idleUnit`: functions that are declared and neither defined nor used (§6.9p5).
 * `oldUnit`: functions that are defined with an identifier list (§6.9.1p6).
 * `storeUnit`: storage-class specifiers that say nothing (§6.7.1), and types
   that a typedef (§6.7.8) or the declaration of a qualified object (§6.7.3) in a block defines.
@@ -489,34 +490,33 @@ def ExtDecl.typeText : ExtDecl → Option String
   | _ => none
 
 mutual
-/-- The statement without what is in the scope of a declaration of `x` with
-linkage in one of its blocks: from the declaration to the end of the block
-(§6.2.1p4, p7). -/
-def Stmt.beyond (x : String) : Stmt → Stmt
-  | .labeled l s => .labeled l (s.beyond x)
-  | .case e s => .case e (s.beyond x)
-  | .default s => .default (s.beyond x)
-  | .compound items => .compound (BlockItem.beyond x items)
-  | .ifThen c t => .ifThen c (t.beyond x)
-  | .ifElse c t e => .ifElse c (t.beyond x) (e.beyond x)
-  | .switch c s => .switch c (s.beyond x)
-  | .while c s => .while c (s.beyond x)
-  | .doWhile s c => .doWhile (s.beyond x) c
-  | .for i c st s => .for i c st (s.beyond x)
-  | .forDecl d c st s => .forDecl d c st (s.beyond x)
+/-- The statement without what is in the scope of a declaration for which `p` holds in one of its blocks: from the declaration to the end of the
+block, or of the `for` statement (§6.2.1p4, p7, §6.8.5p5). -/
+def Stmt.beyond (p : Decl → Bool) : Stmt → Stmt
+  | .labeled l s => .labeled l (s.beyond p)
+  | .case e s => .case e (s.beyond p)
+  | .default s => .default (s.beyond p)
+  | .compound items => .compound (BlockItem.beyond p items)
+  | .ifThen c t => .ifThen c (t.beyond p)
+  | .ifElse c t e => .ifElse c (t.beyond p) (e.beyond p)
+  | .switch c s => .switch c (s.beyond p)
+  | .while c s => .while c (s.beyond p)
+  | .doWhile s c => .doWhile (s.beyond p) c
+  | .for i c st s => .for i c st (s.beyond p)
+  | .forDecl d c st s => if p d then .compound [] else .forDecl d c st (s.beyond p)
   | s => s
 
-def BlockItem.beyond (x : String) : List BlockItem → List BlockItem
+def BlockItem.beyond (p : Decl → Bool) : List BlockItem → List BlockItem
   | [] => []
-  | .decl l d :: is => if linkDecl d == some x then [] else .decl l d :: BlockItem.beyond x is
-  | .stmt l s :: is => .stmt l (s.beyond x) :: BlockItem.beyond x is
+  | .decl l d :: is => if p d then [] else .decl l d :: BlockItem.beyond p is
+  | .stmt l s :: is => .stmt l (s.beyond p) :: BlockItem.beyond p is
 end
 
 /-- Whether all that names `x` in a function with the specifiers and parameters
 `ps` and the body `body` is in the scope of a declaration of it with linkage in a
 block (`BlockItem.beyond`). -/
 def linkScope (x : String) (ps : List Tree) (body : List BlockItem) : Bool :=
-  !(ps ++ BlockItem.trees (BlockItem.beyond x body)).any (namesTree x treeFuel)
+  !(ps ++ BlockItem.trees (BlockItem.beyond (linkDecl · == some x) body)).any (namesTree x treeFuel)
 
 /-- The declarations with linkage in the blocks of the functions of a unit: the
 number of the function, the line, the declaration and the identifier. -/
@@ -598,6 +598,120 @@ theorem hoistUnit_same {tu : TransUnit} (h : unitLinks tu = []) : hoistUnit tu =
 
 theorem hoistUnit_multi {tu : TransUnit} (h : tu.all extSingle = false) : hoistUnit tu = tu := by
   unfold hoistUnit; split <;> simp [h]
+
+/-! ## Functions that are only declared
+
+A header declares many functions that a program does not use. A declaration of a function that the unit neither defines nor uses in an expression
+(§6.9p5) does nothing but to give the identifier a type, so no execution depends on it (§6.7p5). What such a declaration has to meet are constraints on its type,
+and a typedef of the same declarator has to meet the same ones (§6.7.6.3p2 to p4, §6.7p3): `int f(const char *s);` becomes
+`typedef int f:idle(const char *s);`, by a name that no source has.
+* The unit declares the identifier as nothing else at file scope, and does not refer to the function (`ExtDecl.harmless`): a member, a tag, a parameter or an
+  object of a block may have the same identifier (§6.2.3p1, §6.2.1p4).
+* All declarations of the function write the same type (`typeText`), and all or none have `static` (§6.2.2p7): a typedef name may be declared again only
+  with the same type (§6.7p3), a function with a compatible one (§6.7p4).
+* `_Noreturn` says something of the function and nothing of its type (§6.7.4p8), so it is left out. A declaration with `inline` stays as it is, for such a
+  function has to be defined in the unit (§6.7.4p7), and so does one with an alignment specifier (§6.7.5p2) or an empty list (§6.7.6.3p14).
+* For the ellipsis stands a parameter of type `int`: there has to be another parameter before both (§6.7.6p1, §6.7.6.3p10). `f(void, ...)` stays, for the message.
+A program of several units may define the function in another. That the types agree there (§6.2.7p2) is then not checked where this unit does not use it. -/
+
+/-- The function that an external declaration declares with a parameter type list (§6.7.6.3), where `idleUnit` may write the declaration as a typedef. -/
+def ExtDecl.idleProto : ExtDecl → Option String
+  | .decl _ (.decl ss [⟨.mk _ (.func (.ident f) ps@(_ :: _) v), none⟩]) =>
+    if f != "main" && !(v && ps.any fun
+        | .mk [.prim "void"] (.mk [] .none) => true
+        | _ => false) && ss.all (fun
+        | .storage k => k == "extern" || k == "static"
+        | .func k => k == "_Noreturn"
+        | .alignasT _ | .alignasE _ => false
+        | _ => true) && ss.countP (fun
+        | .storage _ => true
+        | _ => false) ≤ 1 then some f else none
+  | _ => none
+
+/-- The parameter without `register`, if that is its only storage-class specifier (§6.7.6.3p2): no type depends on it (§6.7.6.3p15). -/
+def Param.unregister : Param → Param
+  | .mk ss d =>
+    if ss.countP (fun
+      | .storage _ => true
+      | _ => false) == 1 then .mk (ss.filter fun
+      | .storage k => k != "register"
+      | _ => true) d else .mk ss d
+
+/-- The declaration of the function `f` as a typedef. -/
+def ExtDecl.idle (f : String) : ExtDecl → ExtDecl
+  | .decl l (.decl ss [⟨.mk q (.func (.ident _) ps v), i⟩]) =>
+    .decl l (.decl (.storage "typedef" :: ss.filter fun
+      | .storage _ | .func _ => false
+      | _ => true) [⟨.mk q (.func (.ident (f ++ ":idle")) (ps.map Param.unregister ++ (if v then [.mk [.prim "int"] (.mk [] .none)] else [])) false), i⟩])
+  | e => e
+
+/-- Whether the tree refers to an ordinary identifier `x` or may do so: not where a declarator declares it (§6.7.6), nor as a tag, nor as a
+member after `.` or `->` (§6.2.3p1). -/
+def refersTree (x : String) : Nat → Tree → Bool
+  | 0, _ => true
+  | _ + 1, .leaf (.ident y) => y == x
+  | _ + 1, .leaf _ => false
+  | n + 1, .node y kids =>
+    let name := y == .directDeclarator || y == .structOrUnionSpecifier || y == .enumSpecifier
+    ((none :: kids.map some).zip kids).any fun (prev, k) =>
+      !(match prev, k with
+        | some (.leaf (.punct ".")), _ | some (.leaf (.punct "->")), _ => true
+        | _, .leaf (.ident _) => name
+        | _, _ => false) && refersTree x n k
+
+/-- Whether an external declaration leaves the function `f` of file scope alone: it declares another identifier, and what it names `f` is
+a parameter, or in the scope of a declaration of a block (§6.2.1p4). If it is not, the function is used and not defined, so that the program is
+rejected in any case (§6.9p5). -/
+def ExtDecl.harmless (f : String) : ExtDecl → Bool
+  | .fn _ ss d _ body =>
+    d.name? != some f && !refersTree f treeFuel (Spec.list .declarationSpecifiers ss) &&
+      (d.paramTrees.any (redeclares false f treeFuel) || !(d.tree :: BlockItem.trees (BlockItem.beyond (fun
+        | .decl _ [⟨d, _⟩] => d.name? == some f
+        | _ => false) body)).any (refersTree f treeFuel))
+  | e => e.name? != some f && !refersTree f treeFuel e.tree
+
+/-- The functions that the unit only declares, all with the same type, and does not refer to elsewhere. -/
+def idleFns (tu : TransUnit) : List String :=
+  let defined := tu.filterMap fun
+    | .fn _ _ d _ _ => d.name?
+    | _ => none
+  match (tu.filterMap ExtDecl.idleProto).filter (!defined.contains ·) with
+  | [] => []
+  | fs =>
+    -- the identifiers of the unit, but for those that these declarations declare
+    let xs := Std.HashSet.ofList (tu.flatMap fun e =>
+      let ys := identsTree treeFuel e.tree
+      match e.idleProto with
+      | some f => ys.erase f
+      | none => ys)
+    let ts := tu.filterMap fun e => e.idleProto.map fun f => (f, e.typeText, e.specs.any fun
+      | .storage k => k == "static"
+      | _ => false)
+    -- those of two types or linkages
+    let bad := ((Std.HashSet.ofList ts).toList.foldl (fun (seen, bad) (f, _) =>
+      if seen.contains f then (seen, bad.insert f) else (seen.insert f, bad)) (({} : Std.HashSet String), ({} : Std.HashSet String))).2
+    let links := (unitLinks tu).map (·.2.2.2)
+    fs.filter fun f => !bad.contains f && (!xs.contains f || !links.contains f && tu.all fun e => e.idleProto == some f || e.harmless f)
+
+/-- The translation unit with typedefs for the declarations of its functions `idleFns`, if it has one declarator in each
+declaration (`extSingle`) and is not too deep (`fitsUnit`). -/
+def idleUnit (tu : TransUnit) : TransUnit :=
+  match idleFns tu with
+  | [] => tu
+  | fs =>
+    if tu.all extSingle && fitsUnit tu then
+      let xs := Std.HashSet.ofList fs
+      tu.map fun e => match e.idleProto with
+        | some f => if xs.contains f then e.idle f else e
+        | none => e
+    else tu
+
+/-- A unit without functions that it only declares is its own `idleUnit`. -/
+theorem idleUnit_same {tu : TransUnit} (h : idleFns tu = []) : idleUnit tu = tu := by
+  rw [idleUnit, h]
+
+theorem idleUnit_multi {tu : TransUnit} (h : tu.all extSingle = false) : idleUnit tu = tu := by
+  unfold idleUnit; split <;> simp [h]
 
 /-! ## What the declarations at file scope say of types -/
 
@@ -1499,8 +1613,8 @@ theorem protoUnit_multi {tu : TransUnit} (h : tu.all extSingle = false) : protoU
 
 /-- A message of the elaborator without the names that are not of the source:
 the tag that a type defined with a typedef or a qualified object in a block gets (`tdefItems`), and the members
-that are parameters (`packName`). -/
+that are parameters (`packName`), and the typedef names of functions that are only declared (`ExtDecl.idle`). -/
 def plainMsg (m : String) : String :=
-  ((m.replace ":type" "").replace ":par" "").replace ":args" ""
+  (((m.replace ":type" "").replace ":par" "").replace ":args" "").replace ":idle" ""
 
 end safecc.Front.Ast

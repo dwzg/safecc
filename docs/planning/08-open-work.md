@@ -87,7 +87,7 @@ what the body of the function gives. The steps:
    later with the same type, and a declaration or definition of an
    identifier declared before is of the same function of the same type
    (§6.2.2p5, §6.2.7p2); a function declared and not defined is outside
-   the fragment. The elaborator's state then holds a declaration of each
+   the fragment if the unit uses it (`Ast.idleUnit` takes the others away). The elaborator's state then holds a declaration of each
    function, defined or not (`LinkSigs`, `UInv.decl`, `UInv.redecl`,
    `UInv.stepOld`). *Done* also with objects of static storage duration
    and their constant initializers (`elabUnit_runStatic`,
@@ -127,6 +127,11 @@ what the body of the function gives. The steps:
   where a later initializer for the same union overrides it (§6.7.9p4;
   clang accepts it too). Its value is not used, so no wrong code results;
   the surface semantics rejects the program.
+- Two declarations of a function whose parameters have compatible types that are
+  not the same are rejected, `int f(int (*a)[]); int f(int (*a)[3]);`
+  (§6.7.6.3p15; `compatible` asks for equal types of the parameters). To accept
+  them, a call has to have the type of the definition, as the core program
+  compares the two.
 
 ## Audit findings (2026-12-21)
 

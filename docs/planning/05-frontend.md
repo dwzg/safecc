@@ -433,6 +433,15 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
        (§6.2.7p4), and all identifiers and tags in it mean the same there. In
        the function, all that names it has to be in the scope of such a
        declaration, of any block (`linkScope`).
+     - `idleUnit`: a function that the unit declares with a parameter type list and
+       neither defines nor refers to, as a header has many, becomes a typedef of the same
+       declarator, `int f(int a);` as `typedef int f:idle(int a);`. A typedef has to meet
+       the same constraints, so an error in the declaration is still reported. Not
+       where two declarations write the type in different ways. What refers
+       to the function is decided on the syntax tree with the scopes of parameters
+       and blocks (`ExtDecl.harmless`). A reference that this missed could only make the
+       elaborator reject the program, which it does anyway for a function that is used
+       and not defined.
      - `oldUnit`: a definition with an identifier list gets a prototype, and
        its calls a mark (`Ast.oldCallee`), if the unit has no other use of the
        function (§6.9.1p6). With the mark the types of the arguments have to

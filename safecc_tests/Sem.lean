@@ -1154,8 +1154,15 @@ def lobjsOf (src : String) : Option (List (String × Bool)) :=
   == none
 -- a definition of another type than a declaration before it
 #guard lunitOf "int g(int); int g(long x) { return 0; } int main(void) { return 0; }" == none
--- a declared function that the translation unit does not define is outside the fragment
-#guard lunitOf "int g(int); int main(void) { return 0; }" == none
+-- a declared function that the translation unit neither defines nor uses means nothing (`Ast.idleUnit`), one that it uses is
+-- outside the fragment, in an expression that is not evaluated too
+#guard lunitOf "int g(int); int main(void) { return 0; }" == some ["main"]
+#guard lunitOf "int g(int); int main(void) { return g(0); }" == none
+#guard lunitOf "int g(int); int main(void) { return sizeof g(0) - 4; }" == none
+#guard lunitOf "int g(int); int main(void) { int a = sizeof g(0), g = 0; return g; }" == none
+#guard lunitOf "int g(int); int f(int g) { return g; } int main(void) { { int g = f(0); } return f(0); }" == some ["f", "main"]
+#guard lunitOf "int g(int); int main(void) { { int g = 0; } return g(0); }" == none
+#guard lunitOf "int g(int); int g; int main(void) { return 0; }" == none
 -- a declaration of a function defined before, then a second definition (§6.9p3)
 #guard lunitOf "int g(void) { return 1; } int g(void); int g(void) { return 2; }
   int main(void) { return g(); }" == none
@@ -4168,10 +4175,10 @@ def statConst : String := "int days(int m) { static const int d[12] = {31, 28, 3
   int main(void) { return f(); }" == some ["f", "main"]
 #guard coreRun "static int f(void); int f(void) { return 4; } int f(void);
   int main(void) { return f(); }" == some 4
--- still outside: a prototype of a function the unit does not define,
+-- still outside: a prototype of a function that the unit uses and does not define,
 -- which the fragment asks of each (`lunitA`), and one of another type
 -- than the definition (§6.7p4)
-#guard lunitOf "static int f(void); int main(void) { return 0; }" == none
+#guard lunitOf "static int f(void); int main(void) { return f(); }" == none
 #guard lunitOf "static int f(int); int f(void) { return 4; } int main(void) { return f(); }" == none
 
 /-! ## Address constants of arrays in objects with static storage duration (§6.6p9) -/
@@ -6809,7 +6816,8 @@ def everyday : List String := [
   "struct s { int a; }; int main(void) { static struct s t[2] = {{1}, {2}}; return t[1].a - 2; }",
   "int main(void) { const char *s = u8\"ab\"; return s[1] != 98; }",
   "union u { int i; float f; }; static union u mk(void) { union u u; u.i = 0; return u; } int main(void) { union u x = mk(); return x.i; }",
-  "#include <stdarg.h>\nstruct p { int x, y; }; static int f(int n, ...) { va_list a; va_start(a, n); struct p q = va_arg(a, struct p); va_end(a); return q.y; } int main(void) { struct p q = {1, 2}; return f(1, q) - 2; }"]
+  "#include <stdarg.h>\nstruct p { int x, y; }; static int f(int n, ...) { va_list a; va_start(a, n); struct p q = va_arg(a, struct p); va_end(a); return q.y; } int main(void) { struct p q = {1, 2}; return f(1, q) - 2; }",
+  "int foo(void); int foo(void);\nint main(void) { return 0; }"]
 #guard everyday.all fun src => inRun src 0
 
 /-- The programs outside the fragment, by what is missing: a list that shrinks. -/
@@ -6845,8 +6853,6 @@ def everydayOut : List (String × List String) := [
     "static int f(volatile int n) { return n; } int main(void) { return f(0); }",
     "static int a[2] = {1, 2}; int *volatile p = a; int main(void) { p++; return *p - 2; }",
     "#include <stddef.h>\nint main(void) { const wchar_t *s = L\"ab\"; return s[1] != 98; }"]),
-  ("a function that is declared, and neither defined nor used", [
-    "int foo(void); int foo(void);\nint main(void) { return 0; }"]),
   ("types of functions without a prototype", [
     "static int f(int x) { return x; } int (*g)() = 0; int main(void) { g = f; return g(0); }"])]
 #guard everydayOut.all fun (_, srcs) => srcs.all fun src => outRun src 0

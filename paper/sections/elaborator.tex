@@ -112,7 +112,7 @@ rewrite keeps the meaning is argued in prose
 (\lean{safecc/Front/NameLits.lean}), and it is part of the trusted base.
 The definitions of these rewrites are in the statement lock.
 
-\paragraph{Declarations written in another way.} Nine more steps of
+\paragraph{Declarations written in another way.} Ten more steps of
 \lean{unitDecls} write declarations in a way that the elaborator and the
 semantics already know (\lean{safecc/Front/Rewrite.lean} and
 \lean{NameLits.lean}):
@@ -128,6 +128,8 @@ semantics already know (\lean{safecc/Front/Rewrite.lean} and
   p4);
 \item \lean{hoistUnit} moves a declaration with linkage from a block to file
   scope (§6.2.2p4, p5);
+\item \lean{idleUnit} writes the declaration of a function that the unit neither defines nor uses, as every header has, as a
+  typedef with the same declarator. The declaration then means nothing (§6.7p5, §6.9p5), but the elaborator still checks its type;
 \item \lean{oldUnit} writes a definition with an identifier list, \lean{int f(a) int a; \{...\}} (§6.9.1p6), with a
   prototype, if the unit uses \lean{f} only in calls with the right number of arguments, and marks these calls. A
   call without a prototype is undefined unless the promoted types of its arguments are those of the parameters

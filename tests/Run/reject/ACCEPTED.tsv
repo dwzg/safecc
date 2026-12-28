@@ -2,6 +2,8 @@
 # with the compilers that take it with -std=c17 -pedantic-errors. All others must
 # be rejected by every compiler (scripts/difftest-run.sh, which also checks that
 # this list is right). The clause is in the first line of the program.
+idle_sizeof	gcc clang
+idle_used	gcc clang
 pp_form_feed	clang
 pp_header_name	gcc clang
 pp_pragma_operator	gcc
