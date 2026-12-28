@@ -161,10 +161,9 @@ theorem div128_ok (hF : F.Sep) (hmk : F.p "__safecc_fp_mk128" = some mkS)
     clear hM0 hN0
     obtain ⟨l1, l2, l3, l4⟩ := norm_bounds128 hm0 hma
     obtain ⟨r1, r2, r3, r4⟩ := norm_bounds128 hn0 hmb
-    have hfin := div_round binary128 ((s ^^^ t) == 1) (by omega : 0 < n) hm0 hmb l3 r4 e k
+    have hfin := div_round (D := 115) binary128 ((s ^^^ t) == 1) (by decide) (by omega : 0 < n) hm0 hmb l3 r4 e k
     rw [show ((2 * binary128.mbits + 4 : Nat) : Int) = 2 * binary128.mbits + 4 by simp] at hfin
-    rw [← hfin, show (binary128.mbits + 3 : Nat) = 115 from rfl,
-      show ((binary128.mbits : Nat) : Int) + 4 = 116 from rfl]
+    rw [← hfin, show ((115 : Nat) : Int) + 1 = 116 from rfl]
     clear hfin
     generalize hI : 127 - blen m = i at *
     generalize hJ : 127 - blen n = j at *

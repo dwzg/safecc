@@ -101,12 +101,13 @@ def inI64 (z : Int) : Prop := -9223372036854775808 ≤ z ∧ z < 922337203685477
 def wsub (M a b : Nat) : Nat := (a + M - b) % M
 
 /-- Operators on `unsigned long long` and `unsigned int`, reduced modulo
-`M` (§6.2.5p9). -/
+`M` (§6.2.5p9, §6.5.5p5). -/
 def opU (M : Nat) (op : DataModel.ArithOp) (a b : Nat) : Prop × Nat :=
   match op with
   | .add => (True, (a + b) % M)
   | .sub => (True, wsub M a b)
   | .mul => (True, a * b % M)
+  | .div => (b ≠ 0, a / b)
   | .band => (True, a &&& b)
   | .bor => (True, a ||| b)
   | .bxor => (True, a ^^^ b)

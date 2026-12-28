@@ -63,21 +63,30 @@ def helpers : List (String × String) := [
   ("les", "static int __safecc_ll_les(L a, L b) { return !__safecc_ll_lts(b, a); }"),
   ("gts", "static int __safecc_ll_gts(L a, L b) { return __safecc_ll_lts(b, a); }"),
   ("ges", "static int __safecc_ll_ges(L a, L b) { return !__safecc_ll_lts(a, b); }"),
-  -- the quotient, one bit at a time, or one division of the machine when
-  -- both operands fit a word
-  ("divu", "static L __safecc_ll_divu(L n, L d) { L q, r; int i;\n\
-     q.lo = 0; q.hi = 0; r.lo = 0; r.hi = 0;\n\
-     if (n.hi == 0 && d.hi == 0 && d.lo != 0) { q.lo = n.lo / d.lo; return q; }\n\
-     for (i = n.hi ? 63 : 31; i >= 0; i--) {\n\
-       unsigned bit = i >= 32 ? (n.hi >> (i - 32)) & 1u : (n.lo >> i) & 1u;\n\
-       unsigned carry = r.hi >> 31;\n\
-       r.hi = (r.hi << 1) | (r.lo >> 31);\n\
-       r.lo = (r.lo << 1) | bit;\n\
-       if (carry || !__safecc_ll_ltu(r, d)) {\n\
-         r = __safecc_ll_sub(r, d);\n\
-         if (i >= 32) q.hi |= 1u << (i - 32); else q.lo |= 1u << i;\n\
+  -- the quotient: one division of the machine when both operands fit a
+  -- word, and otherwise one bit at a time, which moves from the low end
+  -- of the dividend `b:a` into its place as the dividend moves out to the
+  -- remainder `r1:r0`. If the high word of the dividend is below the
+  -- divisor, it is the remainder after 32 bits
+  ("divu", "static L __safecc_ll_divu(L n, L d) {\n\
+     int z = d.hi || n.hi < d.lo;\n\
+     unsigned r0 = z ? n.hi : 0u, r1 = 0u, a = z ? 0u : n.lo, b = z ? n.lo : n.hi, x = d.lo, y = d.hi, c;\n\
+     int i = z ? 32 : 64;\n\
+     L q;\n\
+     if (n.hi == 0 && y == 0 && x != 0) { q.lo = n.lo / x; q.hi = 0; return q; }\n\
+     for (; i > 0; i--) {\n\
+       c = r1 >> 31;\n\
+       r1 = (r1 << 1) | (r0 >> 31);\n\
+       r0 = (r0 << 1) | (b >> 31);\n\
+       b = (b << 1) | (a >> 31);\n\
+       a = a << 1;\n\
+       if (c || r1 > y || (r1 == y && r0 >= x)) {\n\
+         r1 = r1 - y - (r0 < x);\n\
+         r0 = r0 - x;\n\
+         a = a | 1u;\n\
        }\n\
      }\n\
+     q.lo = a; q.hi = b;\n\
      return q; }"),
   -- the remainder (§6.5.5p6)
   ("remu", "static L __safecc_ll_remu(L a, L b) { L r;\n\

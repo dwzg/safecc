@@ -133,7 +133,7 @@ theorem bits_int {a b : Int} (ha : 0 ≤ a) (hb : 0 ≤ b) (ha' : inI32 a) (hb' 
   exact ⟨rfl, rfl, by unfold inI32; omega⟩
 
 omit hd in
-/-- An unsigned operator gives the value of `opU` (§6.2.5p9). -/
+/-- An unsigned operator gives the value of `opU` (§6.2.5p9, §6.5.5p5). -/
 theorem opU_sound {k : IntKind} {w : Nat} (hk : dm.isSigned k = false) (hb : k ≠ .bool)
     (hw : dm.width k = w) {op : DataModel.ArithOp} {a b : Nat} (ha : a < 2 ^ w) (hb' : b < 2 ^ w)
     (h : (opU (2 ^ w) op a b).1) :
@@ -156,6 +156,15 @@ theorem opU_sound {k : IntKind} {w : Nat} (hk : dm.isSigned k = false) (hb : k �
     have : ((a + 2 ^ w - b : Nat) : Int) = (a : Int) - b + ((2 ^ w : Nat) : Int) := by omega
     rw [Int.natCast_emod, this, Int.add_emod_right]
   · exact ⟨by congr 1, Nat.mod_lt _ hpos, trivial⟩
+  · have hlt : a / b < 2 ^ w := Nat.lt_of_le_of_lt (Nat.div_le_self ..) ha
+    have hr : dm.inRange k ((a : Int).tdiv b) := by
+      rw [← Int.ofNat_tdiv]
+      unfold DataModel.inRange DataModel.minValue DataModel.maxValue
+      simp only [hk, ite_false, Bool.false_eq_true, hw, ← hc]
+      generalize a / b = q at *
+      omega
+    refine ⟨?_, hlt, trivial⟩
+    rw [ite_eq_right (by simp only at h; omega), ite_eq_left (by simpa using hr), Int.ofNat_tdiv]
   · exact ⟨trivial, Nat.and_lt_two_pow _ hb', trivial⟩
   · exact ⟨trivial, Nat.or_lt_two_pow ha hb', trivial⟩
   · exact ⟨trivial, Nat.xor_lt_two_pow ha hb', trivial⟩

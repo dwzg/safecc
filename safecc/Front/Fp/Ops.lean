@@ -410,19 +410,21 @@ theorem div_cases {f : Format} (hf : Shape f) (a b : Nat) :
   rcases c1 with a1 | a1 | a1 <;> rcases c2 with b1 | b1 | b1 <;> simp [a1, b1, round_quot, s]
 
 /-- The quotient that the function computes, from operands moved to the
-left by `i` and `j` digits, rounds as that of the model. -/
-theorem div_round (f : Format) (s : Bool) {m n i j K : Nat} (hn : 0 < n) (hm : m ≠ 0)
+left by `i` and `j` digits, with `D` digits after the point, rounds as that of
+the model. -/
+theorem div_round (f : Format) (s : Bool) {m n i j K D : Nat} (hD : f.mbits + 3 ≤ D) (hn : 0 < n) (hm : m ≠ 0)
     (hnl : n < 2 ^ (f.mbits + 1)) (hm' : 2 ^ K ≤ m * 2 ^ i) (hn' : n * 2 ^ j < 2 ^ (K + 1)) (e k : Int) :
-    round f s (jamQ (m * 2 ^ i * 2 ^ (f.mbits + 3)) (n * 2 ^ j)) (e - i - (k - j) - (f.mbits + 4)) =
+    round f s (jamQ (m * 2 ^ i * 2 ^ D) (n * 2 ^ j)) (e - i - (k - j) - (D + 1)) =
       round f s (jamQ (m * 2 ^ (2 * f.mbits + 4)) n) (e - k - (2 * f.mbits + 4 : Nat) - 1) := by
   have hj := two_pow_pos j
   -- both are the quotient with more digits
-  have q1 : 2 ^ (f.mbits + 2) ≤ jamQ (m * 2 ^ i * 2 ^ (f.mbits + 3)) (n * 2 ^ j) := by
-    have : 2 ^ (f.mbits + 2) ≤ m * 2 ^ i * 2 ^ (f.mbits + 3) / (n * 2 ^ j) := by
+  have q1 : 2 ^ (f.mbits + 2) ≤ jamQ (m * 2 ^ i * 2 ^ D) (n * 2 ^ j) := by
+    have : 2 ^ (f.mbits + 2) ≤ m * 2 ^ i * 2 ^ D / (n * 2 ^ j) := by
       apply (Nat.le_div_iff_mul_le (Nat.mul_pos hn hj)).2
       have h1 : 2 ^ (f.mbits + 2) * (n * 2 ^ j) ≤ 2 ^ (f.mbits + 2) * 2 ^ (K + 1) :=
         Nat.mul_le_mul_left _ (Nat.le_of_lt hn')
-      have h2 : 2 ^ K * 2 ^ (f.mbits + 3) ≤ m * 2 ^ i * 2 ^ (f.mbits + 3) := Nat.mul_le_mul_right _ hm'
+      have h2 : 2 ^ K * 2 ^ (f.mbits + 3) ≤ m * 2 ^ i * 2 ^ D :=
+        Nat.mul_le_mul hm' (Nat.pow_le_pow_right (by decide) hD)
       have h3 : 2 ^ (f.mbits + 2) * 2 ^ (K + 1) = 2 ^ K * 2 ^ (f.mbits + 3) := by
         rw [← Nat.pow_add, ← Nat.pow_add]; congr 1; omega
       omega
@@ -440,9 +442,9 @@ theorem div_round (f : Format) (s : Bool) {m n i j K : Nat} (hn : 0 < n) (hm : m
       omega
     unfold jamQ; omega
   rw [← round_jamQ f s _ (Nat.mul_pos hn hj) _ (2 * f.mbits + 4 + j) q1,
-    ← round_jamQ f s _ hn _ (i + (f.mbits + 3)) q2]
-  have e1 : m * 2 ^ i * 2 ^ (f.mbits + 3) * 2 ^ (2 * f.mbits + 4 + j) =
-      m * 2 ^ (2 * f.mbits + 4) * 2 ^ (i + (f.mbits + 3)) * 2 ^ j := by
+    ← round_jamQ f s _ hn _ (i + D) q2]
+  have e1 : m * 2 ^ i * 2 ^ D * 2 ^ (2 * f.mbits + 4 + j) =
+      m * 2 ^ (2 * f.mbits + 4) * 2 ^ (i + D) * 2 ^ j := by
     simp only [Nat.mul_assoc, ← Nat.pow_add]; congr 2; omega
   rw [e1, jamQ_scale]
   congr 1; omega

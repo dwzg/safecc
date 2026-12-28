@@ -1253,8 +1253,9 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
      arithmetic and bitwise operators, shifts, comparisons, and the
      conversions from and to the other scalar types. They are written in
      C with `unsigned` arithmetic only (multiplication from 16-bit
-     halves; division one bit of the quotient at a time, or one division
-     of the machine when both operands fit a word) and elaborated like
+     halves; division one bit of the quotient at a time, on words that
+     stay in registers, or one division of the machine when both operands
+     fit a word) and elaborated like
      any source. Only those a program uses are added to it. They are in
      the safe profile: they pass the address of an assigned object
      only, which is why the functions for division assign the object
@@ -1356,8 +1357,9 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
      elaborated like any source; their core terms are added to the
      programs that use them, only those a program needs. They implement the model:
      unpack, operate on 64-bit significands (the product of two
-     binary64 significands from 32-bit halves; division one bit of the
-     quotient at a time), round. Those for `long double` do the same on
+     binary64 significands from 32-bit halves; division with 11 binary
+     digits of the quotient a step, each by a division of 64-bit
+     integers), round. Those for `long double` do the same on
      significands of two words: addition with a carry, the 226-bit
      product of two 113-bit significands from four products of words,
      division one bit at a time.

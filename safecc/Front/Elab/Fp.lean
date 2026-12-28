@@ -270,22 +270,25 @@ def helpers : List (String × String) := [
        unsigned s, t; U m, n, q; int e, k, i, l;\n\
        U inf = (U)((1 << eb) - 1) << mb, nan = inf | (1ULL << (mb - 1)), sign;\n\
        int ca = __safecc_fp_unpack(a, mb, eb, &s, &m, &e), cb = __safecc_fp_unpack(b, mb, eb, &t, &n, &k);\n\
+       U d;\n\
        sign = (U)(s ^ t) << (mb + eb);\n\
        if (ca == 2 || cb == 2 || (ca == 1 && cb == 1)) return nan;\n\
        if (ca == 1) return sign | inf;\n\
        if (cb == 1) return sign;\n\
        if (n == 0) return m == 0 ? nan : sign | inf;\n\
        if (m == 0) return sign;\n\
-       l = 63 - __safecc_fp_len(m); m <<= l; e -= l;\n\
-       l = 63 - __safecc_fp_len(n); n <<= l; k -= l;\n\
+       l = 53 - __safecc_fp_len(m); m <<= l; e -= l;\n\
+       l = 53 - __safecc_fp_len(n); n <<= l; k -= l;\n\
        q = 0;\n\
-       for (i = 0; i < mb + 4; i++) {\n\
-         q <<= 1;\n\
-         if (m >= n) { m -= n; q |= 1; }\n\
-         m <<= 1;\n\
+       if (m >= n) { m -= n; q = 1; }\n\
+       for (i = 0; i < 5; i++) {\n\
+         m <<= 11;\n\
+         d = m / n;\n\
+         m -= d * n;\n\
+         q = (q << 11) + d;\n\
        }\n\
        q = (q << 1) | (m != 0);\n\
-       return __safecc_fp_round(s ^ t, q, e - k - (mb + 4), mb, eb);\n\
+       return __safecc_fp_round(s ^ t, q, e - k - 56, mb, eb);\n\
      }"),
   ("cmp", "static int __safecc_fp_cmp(U a, U b, int mb, int eb) {\n\
        U inf = (U)((1 << eb) - 1) << mb, mag = (1ULL << (mb + eb)) - 1;\n\

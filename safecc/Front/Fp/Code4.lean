@@ -206,33 +206,67 @@ theorem mul_ok {F : Fns} (hF : F.Sep) (hu : F.e "__safecc_fp_unpack" = some unpa
 
 /-- A number moved to the left until it has 63 digits. -/
 theorem norm_bounds {m : Nat} (h : m ≠ 0) (h' : m < 9007199254740992) :
-    1 ≤ blen m ∧ blen m ≤ 53 ∧ 2 ^ 62 ≤ m * 2 ^ (63 - blen m) ∧ m * 2 ^ (63 - blen m) < 2 ^ 63 := by
+    1 ≤ blen m ∧ blen m ≤ 53 ∧ 2 ^ 52 ≤ m * 2 ^ (53 - blen m) ∧ m * 2 ^ (53 - blen m) < 2 ^ 53 := by
   have h1 := blen_le (k := 53) h'
   have h2 : 1 ≤ blen m := by rw [blen_ne h]; omega
   obtain ⟨b1, b2⟩ := log2_bounds h
   rw [← blen_ne h] at b2
-  have h3 := Nat.mul_le_mul_right (2 ^ (63 - blen m)) b1
-  have h4 := (Nat.mul_lt_mul_right (two_pow_pos (63 - blen m))).2 b2
+  have h3 := Nat.mul_le_mul_right (2 ^ (53 - blen m)) b1
+  have h4 := (Nat.mul_lt_mul_right (two_pow_pos (53 - blen m))).2 b2
   rw [← Nat.pow_add] at h3 h4
-  rw [show m.log2 + (63 - blen m) = 62 by rw [blen_ne h] at *; omega] at h3
-  rw [show blen m + (63 - blen m) = 63 by omega] at h4
+  rw [show m.log2 + (53 - blen m) = 52 by rw [blen_ne h] at *; omega] at h3
+  rw [show blen m + (53 - blen m) = 53 by omega] at h4
   exact ⟨h2, h1, h3, h4⟩
 
 /-- The objects of `div` in and after its loop. -/
-def divSt (a b f s t n e k l inf nan sg ca cb : V) (eb : V) (m q : Nat) (i : Int) : St :=
+def divSt (a b f s t n e k l inf nan sg ca cb : V) (eb : V) (m q : Nat) (i d : Option V) : St :=
   ⟨[], [⟨.int .ullong, some a⟩, ⟨.int .ullong, some b⟩,
   ⟨.int .int, some f⟩, ⟨.int .int, some eb⟩, ⟨.int .uint, some s⟩,
   ⟨.int .uint, some t⟩, ⟨.int .ullong, some (.u64 m)⟩, ⟨.int .ullong, some n⟩,
-  ⟨.int .ullong, some (.u64 q)⟩, ⟨.int .int, some e⟩, ⟨.int .int, some k⟩, ⟨.int .int, some (.i32 i)⟩,
+  ⟨.int .ullong, some (.u64 q)⟩, ⟨.int .int, some e⟩, ⟨.int .int, some k⟩, ⟨.int .int, i⟩,
   ⟨.int .int, some l⟩, ⟨.int .ullong, some inf⟩, ⟨.int .ullong, some nan⟩, ⟨.int .ullong, some sg⟩,
-  ⟨.int .int, some ca⟩, ⟨.int .int, some cb⟩]⟩
+  ⟨.int .int, some ca⟩, ⟨.int .int, some cb⟩, ⟨.int .ullong, d⟩]⟩
 
-/-- After `i` steps of the division of `M` by `N`: the quotient has `i`
+/-- After `i` steps of the division of `M` by `N`, each of 11 binary digits:
+the quotient and what remains. -/
+def DivD (M N i r q : Nat) : Prop :=
+  M * 2 ^ (11 * i) = N * q + r ∧ r < N ∧ q < 2 ^ (11 * i + 1)
+
+/-- The invariant of the loop of `div`, with `c` of its 5 steps left. -/
+def divRD (M N : Nat) (st : Nat → Nat → Option V → Option V → St) (c : Nat) (S : St) : Prop :=
+  ∃ i r q d, c + i = 5 ∧ S = st r q (some (.i32 (i : Nat))) d ∧ DivD M N i r q
+
+theorem DivD.step {M N i r q : Nat} (h : DivD M N i r q) :
+    r * 2048 / N < 2048 ∧ DivD M N (i + 1) (r * 2048 - r * 2048 / N * N) (q * 2048 + r * 2048 / N) := by
+  obtain ⟨h1, h2, h3⟩ := h
+  have hd : r * 2048 / N < 2048 := Nat.div_lt_of_lt_mul (by omega)
+  have e1 : M * 2 ^ (11 * (i + 1)) = 2048 * (M * 2 ^ (11 * i)) := by
+    rw [show 11 * (i + 1) = 11 * i + 11 by omega, Nat.pow_add, ← Nat.mul_assoc]; omega
+  have e2 : 2 ^ (11 * (i + 1) + 1) = 2048 * 2 ^ (11 * i + 1) := by
+    rw [show 11 * (i + 1) + 1 = (11 * i + 1) + 11 by omega, Nat.pow_add _ (11 * i + 1)]; omega
+  have e3 := Nat.div_add_mod (r * 2048) N
+  have e4 := Nat.mod_lt (r * 2048) (show 0 < N by omega)
+  have e5 : N * (q * 2048 + r * 2048 / N) = 2048 * (N * q) + N * (r * 2048 / N) := by
+    rw [Nat.mul_add, ← Nat.mul_assoc]; omega
+  refine ⟨hd, ?_, ?_, ?_⟩
+  · rw [e1, e5, Nat.mul_comm _ N]; omega
+  · rw [Nat.mul_comm _ N]; omega
+  · omega
+
+theorem DivD.jam {M N i r q : Nat} (h : DivD M N i r q) :
+    q * 2 + (if r ≠ 0 then 1 else 0) = jamQ (M * 2 ^ (11 * i)) N := by
+  obtain ⟨h1, h2, h3⟩ := h
+  unfold jamQ
+  rw [h1, Nat.mul_add_div (by omega), Nat.mul_add_mod, Nat.div_eq_of_lt h2, Nat.mod_eq_of_lt h2]
+  split <;> omega
+
+/-- For the function for `long double` (`safecc.Front.Fp.Code10`), whose loop
+gives one digit a step. After `i` steps of the division of `M` by `N`: the quotient has `i`
 digits more, and `r` is twice what remains. -/
 def DivI (M N i r q : Nat) : Prop :=
   M * 2 ^ i = 2 * (q * N) + r ∧ r < 2 * N ∧ q < 2 ^ i ∧ (i ≠ 0 → r % 2 = 0)
 
-/-- The invariant of the loop of `div`, with `c` of `n` steps left. -/
+/-- The invariant of the loop of `div128`, with `c` of `n` steps left. -/
 def divR (n M N : Nat) (st : Nat → Nat → Int → St) (c : Nat) (S : St) : Prop :=
   ∃ i r q : Nat, c + i = n ∧ S = st r q i ∧ DivI M N i r q
 
@@ -313,6 +347,8 @@ theorem div_ok {F : Fns} (hF : F.Sep) (hu : F.e "__safecc_fp_unpack" = some unpa
     vc
     generalize signF f a = s at *
     generalize signF f b = t at *
+    refine wp_uninit 18 (by vc) ?_
+    vc
     refine wp_let hF 15 (.u64 (f.sign ((s ^^^ t) == 1))) (by
       vc [se, Nat.mod_eq_of_lt sl]; omega) ?_
     vc
@@ -337,12 +373,12 @@ theorem div_ok {F : Fns} (hF : F.Sep) (hu : F.e "__safecc_fp_unpack" = some unpa
     · subst h; simp [jamQ, round_zero, Format.zero]
     obtain ⟨l1, l2, l3, l4⟩ := norm_bounds hm0 hma
     obtain ⟨r1, r2, r3, r4⟩ := norm_bounds hn0 hmb
-    have hfin := div_round f ((s ^^^ t) == 1) (by omega : 0 < n) hm0 hnl l3 r4 e k
+    have hfin := div_round (D := 55) f ((s ^^^ t) == 1) (by omega) (by omega : 0 < n) hm0 hnl l3 r4 e k
     rw [show ((2 * f.mbits + 4 : Nat) : Int) = 2 * f.mbits + 4 by simp] at hfin
     rw [← hfin]
     clear hfin
-    generalize hI : 63 - blen m = i at *
-    generalize hJ : 63 - blen n = j at *
+    generalize hI : 53 - blen m = i at *
+    generalize hJ : 53 - blen n = j at *
     refine wp_let hF 12 (.i32 i) (by vc [hl, lenS]; omega) ?_
     vc
     refine wp_letop 6 (.u64 (m * 2 ^ i)) (by vc; omega) ?_
@@ -357,53 +393,57 @@ theorem div_ok {F : Fns} (hF : F.Sep) (hu : F.e "__safecc_fp_unpack" = some unpa
     vc
     refine wp_let hF 8 (.u64 0) (by vc) ?_
     vc
-    refine wp_assoc ?_
-    refine wp_let hF 11 (.i32 (0 : Nat)) (by vc) ?_
-    vc
     generalize m * 2 ^ i = M at *
     generalize n * 2 ^ j = N at *
     -- the objects, by those the loop changes
     generalize hst : divSt (.u64 a) (.u64 b) (.i32 f.mbits) (.u32 s) (.u32 t) (.u64 N) (.i32 (e - i))
       (.i32 (k - j)) (.i32 j) (.u64 (f.emask * 2 ^ f.mbits)) (.u64 f.nan) (.u64 (f.sign ((s ^^^ t) == 1)))
       (.i32 (clsF f a)) (.i32 (clsF f b)) (.i32 f.ebits) = st
-    refine wp_seq (fun S' => ∃ r q, S' = st r q (f.mbits + 4 : Nat) ∧ DivI M N (f.mbits + 4) r q) ?_ ?_
-    · refine wp_for (divR (f.mbits + 4) M N st) (f.mbits + 4)
-        (fun c => c ≠ 0) ?_ ?_ (fun _ h => h) ?_ ?_
-      · refine ⟨0, M, 0, rfl, by rw [← hst]; rfl, by simp, by omega, by simp, by simp⟩
-      · rintro c _ ⟨i, r, q, h1, rfl, h2⟩
+    -- the first digit
+    refine wp_seq (fun S' => ∃ r q, S' = st r q none none ∧ DivD M N 0 r q) ?_ ?_
+    · refine wp_ite hF (N ≤ M) (by vc) (fun h => ?_) (fun h => ?_)
+      · refine wp_letop 6 (.u64 (M - N)) (by vc; exact wsub_le h (by omega)) ?_
+        vc
+        refine wp_set hF 8 (.u64 1) (by vc) ?_
+        exact ⟨M - N, 1, by rw [← hst]; rfl, by omega, by omega, by decide⟩
+      · exact ⟨M, 0, by rw [← hst]; rfl, by omega, by omega, by decide⟩
+    rintro _ ⟨r, q, rfl, h0⟩
+    refine wp_assoc ?_
+    refine wp_let hF 11 (.i32 (0 : Nat)) (by subst hst; vc [divSt]) ?_
+    refine wp_seq (fun S' => ∃ r q d, S' = st r q (some (.i32 (5 : Nat))) d ∧ DivD M N 5 r q) ?_ ?_
+    · refine wp_for (divRD M N st) 5 (fun c => c ≠ 0) ?_ ?_ (fun _ h => h) ?_ ?_
+      · exact ⟨0, r, q, none, rfl, by rw [← hst]; rfl, h0⟩
+      · rintro c _ ⟨i, r, q, d, h1, rfl, h2⟩
         subst hst
         vc [divSt]; omega
-      · rintro c _ - ⟨i, r, q, h1, rfl, h2⟩
-        have hq : q < 2 ^ 56 := Nat.lt_of_lt_of_le h2.2.2.1 (Nat.pow_le_pow_right (by decide) (by omega))
+      · rintro c _ - ⟨i, r, q, d, h1, rfl, h2⟩
+        have hq : q < 2 ^ 45 := Nat.lt_of_lt_of_le h2.2.2 (Nat.pow_le_pow_right (by decide) (by omega))
         have hr := h2.2.1
         obtain ⟨s1, s2⟩ := h2.step
+        have s3 := s2.2.1
+        have s4 : r * 2048 / N * N ≤ r * 2048 := Nat.div_mul_le_self ..
         subst hst
-        refine wp_letop 8 (.u64 (q * 2)) (by vc [divSt]; omega) ?_
+        refine wp_letop 6 (.u64 (r * 2048)) (by vc [divSt]; omega) ?_
         vc [divSt]
-        have hor : q * 2 ||| 1 = q * 2 + 1 := by rw [or_one]; omega
-        refine wp_iteseq hF (N ≤ r) (by vc) (fun h => ?_) (fun h => ?_)
-        · refine wp_assoc ?_
-          refine wp_letop 6 (.u64 (r - N)) (by vc; exact wsub_le h (by omega)) ?_
-          vc
-          refine wp_letop 8 (.u64 (q * 2 + 1)) (by vc [hor]) ?_
-          vc
-          refine wp_op 6 (.u64 ((r - N) * 2)) (by vc; omega) ?_
-          vc
-          refine wp_op 11 (.i32 ((i + 1 : Nat) : Int)) (by vc; omega) ?_
-          exact ⟨i + 1, (r - N) * 2, q * 2 + 1, by omega, rfl, s1 h⟩
-        · refine wp_skipseq ?_
-          refine wp_op 6 (.u64 (r * 2)) (by vc; omega) ?_
-          vc
-          refine wp_op 11 (.i32 ((i + 1 : Nat) : Int)) (by vc; omega) ?_
-          exact ⟨i + 1, r * 2, q * 2, by omega, rfl, s2 (by omega)⟩
-      · rintro c _ hc ⟨i, r, q, h1, rfl, h2⟩
-        obtain rfl : i = f.mbits + 4 := by omega
-        exact ⟨r, q, rfl, h2⟩
-    · rintro _ ⟨r, q, rfl, h⟩
-      have hq : q < 2 ^ 56 := Nat.lt_of_lt_of_le h.2.2.1 (Nat.pow_le_pow_right (by decide) (by omega))
+        refine wp_let hF 18 (.u64 (r * 2048 / N)) (by vc; omega) ?_
+        vc
+        generalize r * 2048 / N = D at *
+        refine wp_letop 6 (.u64 (r * 2048 - D * N)) (by
+          vc; rw [Nat.mod_eq_of_lt (by omega)]; exact wsub_le s4 (by omega)) ?_
+        vc
+        refine wp_set hF 8 (.u64 (q * 2048 + D)) (by vc; omega) ?_
+        vc
+        refine wp_op 11 (.i32 ((i + 1 : Nat) : Int)) (by vc; omega) ?_
+        exact ⟨i + 1, r * 2048 - D * N, q * 2048 + D, some (.u64 D), by omega, rfl, s2⟩
+      · rintro c _ hc ⟨i, r, q, d, h1, rfl, h2⟩
+        obtain rfl : i = 5 := by omega
+        exact ⟨r, q, d, rfl, h2⟩
+    · rintro _ ⟨r, q, d, rfl, h⟩
+      have hq : q < 2 ^ 56 := h.2.2
       have hj := h.jam
+      rw [show 11 * 5 = 55 from rfl] at hj
       subst hst
-      generalize jamQ (M * 2 ^ (f.mbits + 3)) N = J at *
+      generalize jamQ (M * 2 ^ 55) N = J at *
       have hJl : J ≤ q * 2 + 1 := by rw [← hj]; split <;> omega
       refine wp_let hF 8 (.u64 J) (by
         vc [divSt, bit64, ← hj]
@@ -411,7 +451,7 @@ theorem div_ok {F : Fns} (hF : F.Sep) (hu : F.e "__safecc_fp_unpack" = some unpa
         rw [Nat.mod_eq_of_lt (by omega)]
         split <;> simp [hor]) ?_
       vc [divSt]
-      refine wp_ret hF (.u64 (Ieee.round f ((s ^^^ t) == 1) J (e - i - (k - j) - (f.mbits + 4))))
+      refine wp_ret hF (.u64 (Ieee.round f ((s ^^^ t) == 1) J (e - i - (k - j) - 56)))
         ⟨?_, ?_, trivial⟩ ⟨rfl, rfl⟩
       · vc [hr, roundS, g1]; omega
       · vc [hr, roundS, fmt_eq]

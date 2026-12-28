@@ -31,6 +31,7 @@ tests/Run/core_names.c
 tests/Run/declarator_forms.c
 tests/Run/dim_later.c
 tests/Run/discarded_no_value.c
+tests/Run/division_words.c
 tests/Run/else_nearest.c
 tests/Run/empty_lists.c
 tests/Run/empty_string_literals.c
