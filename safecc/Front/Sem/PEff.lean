@@ -961,6 +961,7 @@ def qty : Ast.Expr → Option Cl
       | some (.lv (.int k) ⟨false, _⟩), some cr =>
         match cr.vt with
         | .int _ | .float _ => some (.rv (.int k))
+        | .pointer .. => if k = .bool then some (.rv (.int k)) else none
         | _ => none
       | some (.lv (.pointer q t) ⟨false, _⟩), some cr =>
         if ptrAsg (.pointer q t) cr.vt (nullConst dm σ r) (voidNull dm σ r == some true) then some (.rv (.pointer q t)) else none

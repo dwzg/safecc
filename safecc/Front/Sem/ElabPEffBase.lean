@@ -3354,6 +3354,13 @@ theorem ptrConvRun_int {c : Option Cl} {k k' : IntKind}
   unfold ptrConvRun
   rw [h]
 
+/-- A pointer converted as if by assignment to an integer type, `_Bool`. -/
+theorem ptrConvRun_bool {c : Option Cl} {k : IntKind} {q : Quals} {u : CType}
+    (r : Mem → Except Err (SV × Mem × BFoot)) (h : c.map Cl.vt = some (.pointer q u)) :
+    ptrConvRun dm σ (.int k) c r = qmapM r fun m1 v => pToInt dm k m1 v.toPtr := by
+  unfold ptrConvRun
+  rw [h]
+
 /-- An integer converted as if by assignment to a pointer type: a null
 pointer constant (§6.5.16.1p1). -/
 theorem ptrConvRun_nullc {q : Quals} {u : CType} {c : Option Cl} {k : IntKind}
@@ -7196,11 +7203,45 @@ theorem convertTo_src {t : CType} {v : EV} {x : Option Ast.Expr} {w : String} (h
   obtain ⟨e, vt, a1, a2, a3, a4, a5, a6, a7, a8⟩ := v
   cases t <;> cases vt <;> first | rfl | (cases h; done) | (rename_i k _ _; cases k <;> rfl)
 
+/-- Whether a value of type `vt` converted to the type `t` as if by assignment is converted by more than `toKind` and a cast between pointers:
+between arithmetic types, one of them a floating type, or from a pointer to `_Bool`. -/
+def cnv (t vt : CType) : Bool := fltConv t vt || toBool t vt
+
+theorem cnv_flt {t vt : CType} (h : cnv t vt = false) : fltConv t vt = false := (Bool.or_eq_false_iff.1 h).1
+
+theorem cnv_bool {k : IntKind} {q : Quals} {u : CType} (h : (k == IntKind.bool) = true) : cnv (.int k) (.pointer q u) = true := h
+
+theorem cnv_no {k : IntKind} {q : Quals} {u : CType} (h : (k == IntKind.bool) = true) (hf : cnv (.int k) (.pointer q u) = false) : False := by
+  rw [cnv_bool h] at hf; cases hf
+
+/-- **A value converted as if by assignment**, where `cnv` says that the conversion is one of these. -/
+theorem convertTo_cnv (hs : PSane dm) (hc : ctx.dm = dm) {a : Ast.Expr} {c : Cl} {t : CType} {w : String}
+    {s s' : Elab.St} {v : EV} {e : Expr} (ha : PAgrees dm σ s ctx env) (hq : qty dm σ a = some c)
+    (hf : cnv t c.vt = true) (hto : objTy σ.tags t = true) (ht : v.t = c.vt)
+    (ev : QR dm ctx env v.e c.vt fun m => qval dm σ m a)
+    (h : convertTo t { v with src := some a } w s = .ok (e, s')) :
+    PKeeps s s' ∧ QR dm ctx env e t (ptrConvRun dm (σ.fpAt dm a) t (qty dm σ a) fun m => qval dm σ m a) := by
+  by_cases hf1 : fltConv t c.vt = true
+  · exact convertTo_fp hs hc ha hq hf1 hto ht ev h
+  obtain ⟨q, u, rfl, hvt⟩ : ∃ q u, t = .int .bool ∧ c.vt = .pointer q u := by
+    have h2 : toBool t c.vt = true := (Bool.or_eq_true_iff.1 hf).resolve_left hf1
+    revert h2
+    cases t <;> cases c.vt <;> first
+      | (intro h2; cases h2; done)
+      | (rename_i k q u; intro h2; exact ⟨q, u, by rw [beq_iff_eq.1 h2], rfl⟩)
+  rw [hvt] at ht ev
+  rw [convertTo_src (by rw [ht]; rfl)] at h
+  simp only [convertTo, ht, pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
+  obtain ⟨rfl, rfl⟩ := h
+  refine ⟨PKeeps.refl _, ?_⟩
+  rw [ptrConvRun_bool _ (by rw [hq]; exact congrArg some hvt)]
+  exact QR.ptrToInt hs.sane hc ev _
+
 /-- The type of an object that an arithmetic value initializes, or that a
 function returns, is one of the fragment (`linitOk`, `retOk`). -/
-theorem fltConv_obj {E : TypeEnv} {t vt : CType} (hf : fltConv t vt = true)
+theorem fltConv_obj {E : TypeEnv} {t vt : CType} (hf : cnv t vt = true)
     (h : ∀ k, t = .float k → fragFlt k = true) : objTy E t = true := by
-  cases t <;> cases vt <;> simp only [fltConv, Bool.false_eq_true] at hf <;> first | rfl | exact h _ rfl
+  cases t <;> cases vt <;> first | (cases hf; done) | rfl | exact h _ rfl
 
 /-- A value of a type converted to the type is itself. -/
 theorem QR.argConv (hs : PSane dm) {ce : Expr} {t : CType} {r : Mem → Except Err (SV × Mem × BFoot)}
@@ -7360,17 +7401,18 @@ theorem QRes.arg (hs : PSane dm) (hc : ctx.dm = dm) {a : Ast.Expr} {c : Cl} {t :
   have nv := h.rval_nv hs hc ha hp hr
   obtain ⟨k2, l2, f2, t2, ev2⟩ := h.rval hs hc ha hp hr
   have hmap : (qty dm σ a).map Cl.vt = some c.vt := by rw [hp]; rfl
-  by_cases hfl : fltConv t c.vt = true
-  · obtain ⟨k3, q3⟩ := convertTo_fp hs hc (ha.keep k2) hp hfl hto t2 ev2 h3
+  by_cases hfl : cnv t c.vt = true
+  · obtain ⟨k3, q3⟩ := convertTo_cnv hs hc (ha.keep k2) hp hfl hto t2 ev2 h3
     exact ⟨k2.trans k3, q3.argConv hs⟩
-  replace hfl : fltConv t c.vt = false := by simpa using hfl
-  rw [convertTo_src (by rw [t2]; exact hfl)] at h3
+  replace hfl : cnv t c.vt = false := by simpa using hfl
+  rw [convertTo_src (by rw [t2]; exact cnv_flt hfl)] at h3
   cases t with
   | int k =>
     unfold argOk at hok
     rcases hvt : c.vt <;> simp only [hvt] at hok <;> try cases hok
     rotate_left
     · rw [hvt] at hfl; cases hfl
+    · rw [hvt] at hfl; exact (cnv_no hok hfl).elim
     rw [hvt] at t2 ev2 hmap
     rw [ptrConvRun_int _ hmap]
     simp only [convertTo, t2, pure, StateT.pure, Except.pure, Except.ok.injEq,
@@ -7384,7 +7426,7 @@ theorem QRes.arg (hs : PSane dm) (hc : ctx.dm = dm) {a : Ast.Expr} {c : Cl} {t :
   | composite ck tag =>
     -- a structure or union of the parameter's type, whose value is a
     -- copy of its bytes (§6.5.2.2p4)
-    rw [ptrConvRun_nptr _ hmap hfl (by simp) (by simp)]
+    rw [ptrConvRun_nptr _ hmap (cnv_flt hfl) (by simp) (by simp)]
     simp only [argOk, beq_iff_eq] at hok
     rw [hok] at t2 ev2
     simp only [convertTo, t2, beq_self_eq_true, Bool.and_self, ↓reduceIte,

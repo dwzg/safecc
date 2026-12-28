@@ -272,7 +272,7 @@ theorem retConv_int (k : IntKind) (v : SV) :
 /-- Whether the expression of a `return` statement is of the fragment:
 of integer type, in a function that returns an integer type; of the
 return type, a structure or union type; of an integer or a floating type,
-in a function that returns one; a pointer that may be assigned
+in a function that returns one; a pointer in a function that returns a `_Bool` (§6.3.1.2p1); a pointer that may be assigned
 to an object of the pointer return type, of that type or, where one of
 the two points to `void`, of another (`ptrAsg`); or a null pointer
 constant in a function that returns a pointer (§6.8.6.4p1, p3,
@@ -285,6 +285,7 @@ def retOk (e : Ast.Expr) : Bool :=
   | some cl =>
     match σ.ret, cl.vt with
     | .int _, .int _ | .int _, .float _ => true
+    | .int k, .pointer .. => k == .bool
     | .float k, .int _ | .float k, .float _ => fragFlt k
     | .pointer q u, .pointer .. =>
       ptrAsg σ.ret cl.vt false (voidNull dm σ e == some true) && (u == .void || objTy σ.tags u || q == {} && fnTy σ.tags u)
@@ -3435,12 +3436,13 @@ that may be assigned to it (`ptrAsg`: of its type or, where one of the
 two points to `void`, of another) or a null pointer constant
 (§6.3.2.3p3) a pointer object, a structure or union of the type of a
 structure or union object, an integer or a floating value an object of an
-integer or a floating type. -/
+integer or a floating type, a pointer a `_Bool` (§6.3.1.2p1). -/
 def linitOk (σ : PEnv) (t : CType) (e : Ast.Expr) : Bool :=
   match qty dm σ e with
   | some cl =>
     match t, cl.vt with
     | .int _, .int _ | .int _, .float _ => true
+    | .int k, .pointer .. => k == .bool
     | .float k, .int _ | .float k, .float _ => fragFlt k
     | .pointer .., .pointer .. => ptrAsg t cl.vt false (voidNull dm σ e == some true)
     | .pointer .., .int _ => nullConst dm σ e

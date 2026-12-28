@@ -1468,14 +1468,14 @@ theorem elabStoreV_ok {K : Nat} (hs : PSane dm) (hc : ctx.dm = dm)
   have ev := ihE e n hn ha hq h1
   obtain ⟨k2, l2, f2, t2, ev2⟩ := ev.rval hs hc ha hq h2
   have hmap : (some cl).map Cl.vt = some cl.vt := rfl
-  by_cases hfl : fltConv (.int k) cl.vt = true
-  · obtain ⟨k5, q5⟩ := convertTo_fp hs hc (ha.keep k2) hq hfl (by rfl) t2 ev2 h3
+  by_cases hfl : cnv (.int k) cl.vt = true
+  · obtain ⟨k5, q5⟩ := convertTo_cnv hs hc (ha.keep k2) hq hfl (by rfl) t2 ev2 h3
     rw [hq] at q5
     refine ⟨k2.trans k5, (exprP_of (QR.vstore (σ := σ) hs.sane hc ha.dev hl (q5.same Same.settled))).congr fun m => ?_⟩
     simp only [linitV, hq]
-  replace hfl : fltConv (.int k) cl.vt = false := by simpa using hfl
-  rw [convertTo_src (by rw [t2]; exact hfl)] at h3
-  rcases hvt : cl.vt <;> simp only [hvt] at hok hfl <;> (try cases hok) <;> (try cases hfl)
+  replace hfl : cnv (.int k) cl.vt = false := by simpa using hfl
+  rw [convertTo_src (by rw [t2]; exact cnv_flt hfl)] at h3
+  rcases hvt : cl.vt <;> simp only [hvt] at hok hfl <;> (try cases hok) <;> (try cases hfl) <;> (try exact (cnv_no hok hfl).elim)
   rw [hvt] at t2 ev2
   simp only [convertTo, t2, pure, StateT.pure, Except.pure, Except.ok.injEq,
     Prod.mk.injEq] at h3

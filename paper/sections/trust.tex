@@ -136,6 +136,13 @@ script & Meta code, unverified. Each has planted faults that it must
   aim at what depends on the target: conversions, calls, types and layout. The largest run, on 2026-12-27, had
   3{,}162 programs and 15{,}810 executables, with no difference. In an earlier batch 18 of 1{,}500 programs had undefined behaviour by a mistake of
   the generator; our interpreter named it in all of them, and the three versions of GCC disagreed in 14.
+\item \emph{Generators written by others.} On 2026-12-28 we compared 600 programs of Csmith~2.3.0~\citep{yang2011pldi} and
+  YARPGen~2.0~\citep{livinskii2020oopsla}, 300 of each, with the same three builds of GCC, for both targets, with run-time checks and without.
+  In 566 all executables return the same value. In the other 34 those of GCC did not end within five seconds, so they say
+  nothing. One of the 566 took safecc longer than that on RV32. The programs were made ready first: functions of our own stand for the
+  headers of Csmith, and casts for its implicit conversions between pointers to different types, which C17 does not
+  allow (§6.5.16.1p1). A program returns eight bits of its checksum, which would miss one wrong checksum in 256. The compiler was that of commit
+  \texttt{04b96407}. Unlike the other tests here, this one is run by hand, not by the gate.
 \item \emph{Differential tests of layout} (\lean{scripts/difftest-static.sh}):
   sizes, alignments and offsets against clang for both targets.
 \item \emph{Bare-metal runs}: the programs of \lean{tests/Device} write
@@ -146,7 +153,7 @@ script & Meta code, unverified. Each has planted faults that it must
 \item \emph{Unit tests}: \guardsTests{} \texttt{\#guard} checks and the
   kernel-checked runs in \lean{safecc_tests} (\klinesTests{} lines).
 \end{itemize}
-All of these run in \lean{scripts/ci.sh}, the gate that the project's
+Except for the comparison with the generators of others, all of these are in \lean{scripts/ci.sh}, the gate that the project's
 rules require before every push, and in CI on every push.
 
 \subsection{Checks of the checks}

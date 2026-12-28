@@ -345,6 +345,7 @@ theorem ptrConvRun_eq (t : CType) (k : Option Cl) {rF r} (h : Sim rF r) :
   all_goals first
     | exact fpConv_eq _ _ _ (qnum_eq h)
     | exact qnumFor_eq _ h
+    | exact qmapM_eq h (fun _ _ => pToInt_eq ..)
     | (split
        · first | exact h | exact fpConv_eq _ _ _ (qnum_eq h)
        · first | exact h | exact qmap_eq h fun _ _ => pconv_eq ..)

@@ -285,10 +285,15 @@ theorem lcptr_ok {m : Mem} (hm : LMemOk dm ptrs tab fns m) {t : CType} {c : Opti
       obtain ⟨sv', h1, h2⟩ := lcpconv_ok hm h hv
       exact ⟨sv', qmap_of hr h1, h2⟩
   · have hp' : ∀ q a, t ≠ .pointer q a := fun q a e => hp ⟨q, a, e⟩
+    have hnp : ∀ k q a, t = .int k → vt ≠ .pointer q a := by
+      rintro k q a rfl rfl
+      unfold lcptr at h
+      rw [hc] at h
+      cases h
     have h1 : v = w := by
       unfold lcptr at h
       rw [hc] at h
-      cases t <;> first | (exact absurd rfl (hp' _ _); done) |
+      cases t <;> cases vt <;> first | (exact absurd rfl (hp' _ _); done) | (exact absurd rfl (hnp _ _ _ rfl); done) |
         (simp only [hf, Bool.false_and, Bool.false_eq_true, ↓reduceIte] at h; exact Option.some.inj h)
     subst h1
     refine ⟨sv, ?_, hv⟩
@@ -296,7 +301,7 @@ theorem lcptr_ok {m : Mem} (hm : LMemOk dm ptrs tab fns m) {t : CType} {c : Opti
     · obtain ⟨k, rfl⟩ := hi
       unfold ptrConvRun
       rw [hc]
-      cases vt <;> first | (cases hf; done) | exact qnumFor_of hr hv.num
+      cases vt <;> first | (cases hf; done) | (exact absurd rfl (hnp _ _ _ rfl); done) | exact qnumFor_of hr hv.num
     · rw [ptrConvRun_nptr _ hc hf hp' (fun k e => hi ⟨k, e⟩)]
       exact hr
 
@@ -347,6 +352,7 @@ theorem lcarm_none {E : TypeEnv} {t : CType} {c : Option Cl} :
   · rfl
   · split
     · split <;> rfl
+    · rfl
     · split <;> rfl
     · rfl
 
@@ -1182,6 +1188,7 @@ theorem lcinit_ok (hs : PSane dm) {m : Mem} (hm : LMemOk dm ptrs tab fns m) (hf 
       unfold lcptr at h
       split at h
       · split at h <;> cases h
+      · cases h
       · split at h <;> cases h
       · cases h
     rw [hv] at h

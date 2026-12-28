@@ -672,6 +672,7 @@ def linitOkQ (Q : Ast.Expr → Option Cl) (t : CType) (e : Ast.Expr) : Bool :=
   | some cl =>
     match t, cl.vt with
     | .int _, .int _ | .int _, .float _ => true
+    | .int k, .pointer .. => k == .bool
     | .float k, .int _ | .float k, .float _ => fragFlt k
     | .pointer .., .pointer .. => ptrAsg t cl.vt false (voidNull dm σ e == some true)
     | .pointer .., .int _ => nullConst dm σ e

@@ -517,14 +517,14 @@ theorem elab_leaf {env : C.Env} (hs : PSane dm) (hc : ctx.dm = dm)
   obtain ⟨k2, l2, f2, t2, ev2⟩ := ev.rval hs hc ha hq h2
   have nv := ev.rval_nv hs hc ha hq h2
   have hmap : (some cl).map Cl.vt = some cl.vt := rfl
-  by_cases hfl : fltConv t cl.vt = true
-  · -- a conversion between arithmetic types, one of them a floating type
-    obtain ⟨k5, q5⟩ := convertTo_fp hs hc (ha.keep k2) hq hfl hot t2 ev2 h3
+  by_cases hfl : cnv t cl.vt = true
+  · -- a conversion between arithmetic types, one of them a floating type, or to `_Bool`
+    obtain ⟨k5, q5⟩ := convertTo_cnv hs hc (ha.keep k2) hq hfl hot t2 ev2 h3
     rw [hq] at q5
     exact ⟨k2.trans k5, fun _ => q5.argConv hs⟩
-  replace hfl : fltConv t cl.vt = false := by simpa using hfl
-  rw [convertTo_src (by rw [t2]; exact hfl)] at h3
-  cases t <;> rcases hvt : cl.vt <;> simp only [hvt] at hok hfl <;> (try cases hok) <;> (try cases hfl)
+  replace hfl : cnv t cl.vt = false := by simpa using hfl
+  rw [convertTo_src (by rw [t2]; exact cnv_flt hfl)] at h3
+  cases t <;> rcases hvt : cl.vt <;> simp only [hvt] at hok hfl <;> (try cases hok) <;> (try cases hfl) <;> (try exact (cnv_no hok hfl).elim)
   · rename_i k k'
     rw [hvt] at t2 ev2 hmap
     rw [ptrConvRun_int _ hmap]

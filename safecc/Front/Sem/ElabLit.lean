@@ -70,9 +70,9 @@ theorem elabStore_ok (hs : PSane dm) (hc : ctx.dm = dm) (ihE : ElabBelow dm σ c
   have nv := ev.rval_nv hs hc ha hq h2
   obtain ⟨k2, l2, f2, t2, ev2⟩ := ev.rval hs hc ha hq h2
   have hmap : (some cl).map Cl.vt = some cl.vt := rfl
-  by_cases hfl : fltConv t cl.vt = true
+  by_cases hfl : cnv t cl.vt = true
   · -- a conversion between arithmetic types, one of them a floating type
-    obtain ⟨k5, q5⟩ := convertTo_fp hs hc (ha.keep k2) hq hfl hot t2 ev2 h3
+    obtain ⟨k5, q5⟩ := convertTo_cnv hs hc (ha.keep k2) hq hfl hot t2 ev2 h3
     rw [hq] at q5
     refine ⟨k2.trans k5, fun hW => storeP_of ?_⟩
     cases t with
@@ -81,9 +81,9 @@ theorem elabStore_ok (hs : PSane dm) (hc : ctx.dm = dm) (ihE : ElabBelow dm σ c
       simpa [qstore_qmap, argConv] using hx
     | float k => exact QR.assign_flt (σ := σ) hs hc hot hl (q5.same hW)
     | _ => cases hfl
-  replace hfl : fltConv t cl.vt = false := by simpa using hfl
-  rw [convertTo_src (by rw [t2]; exact hfl)] at h3
-  cases t <;> rcases hvt : cl.vt <;> simp only [hvt] at hok hfl <;> (try cases hok) <;> (try cases hfl)
+  replace hfl : cnv t cl.vt = false := by simpa using hfl
+  rw [convertTo_src (by rw [t2]; exact cnv_flt hfl)] at h3
+  cases t <;> rcases hvt : cl.vt <;> simp only [hvt] at hok hfl <;> (try cases hok) <;> (try cases hfl) <;> (try exact (cnv_no hok hfl).elim)
   · rw [hvt] at t2 ev2 hmap
     rw [ptrConvRun_int _ hmap]
     simp only [convertTo, t2, pure, StateT.pure, Except.pure, Except.ok.injEq,
@@ -237,13 +237,13 @@ theorem elabVal_int (hs : PSane dm) (hc : ctx.dm = dm) (ihE : ElabBelow dm σ ct
   · cases hok
   have ev := ihE e n hn ha hq h1
   obtain ⟨k2, -, -, t2, ev2⟩ := ev.rval hs hc ha hq h2
-  by_cases hfl : fltConv (.int k) cl.vt = true
-  · obtain ⟨k5, q5⟩ := convertTo_fp hs hc (ha.keep k2) hq hfl (show objTy σ.tags (.int k) = true from rfl) t2 ev2 h3
+  by_cases hfl : cnv (.int k) cl.vt = true
+  · obtain ⟨k5, q5⟩ := convertTo_cnv hs hc (ha.keep k2) hq hfl (show objTy σ.tags (.int k) = true from rfl) t2 ev2 h3
     rw [hq] at q5
     exact ⟨k2.trans k5, q5.argConv hs⟩
-  replace hfl : fltConv (.int k) cl.vt = false := by simpa using hfl
-  rw [convertTo_src (by rw [t2]; exact hfl)] at h3
-  rcases hvt : cl.vt <;> simp only [hvt] at hok hfl <;> (try cases hok) <;> (try cases hfl)
+  replace hfl : cnv (.int k) cl.vt = false := by simpa using hfl
+  rw [convertTo_src (by rw [t2]; exact cnv_flt hfl)] at h3
+  rcases hvt : cl.vt <;> simp only [hvt] at hok hfl <;> (try cases hok) <;> (try cases hfl) <;> (try exact (cnv_no hok hfl).elim)
   rw [ptrConvRun_int _ (by rw [Option.map_some, hvt])]
   rw [hvt] at t2 ev2
   simp only [convertTo, t2, pure, StateT.pure, Except.pure, Except.ok.injEq,

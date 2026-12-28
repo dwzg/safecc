@@ -447,11 +447,11 @@ theorem lstmtClaim_succ (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat}
           obtain ⟨rfl, rfl⟩ := he
           have hw := (qty_wf e hq).vt
           rw [ha.ret] at h3
-          by_cases hfl : fltConv σ.ret cl.vt = true
+          by_cases hfl : cnv σ.ret cl.vt = true
           · -- a conversion between arithmetic types, one of them a floating type
             have hot : objTy σ.tags σ.ret = true := fltConv_obj hfl fun k' hk => by
               cases hv : cl.vt <;> rw [hk, hv] at hok hfl <;> first | exact hok | cases hfl
-            obtain ⟨k3, q3⟩ := convertTo_fp hs hc (ha.keep k1) hq hfl hot tv hr h3
+            obtain ⟨k3, q3⟩ := convertTo_cnv hs hc (ha.keep k1) hq hfl hot tv hr h3
             refine ⟨hσ _ rfl ((k1.trans k3).skeeps ha.tyAg), agreeL_retv ?_,
               (k1.trans k3).news.congr fun nm => by simp [statsS]⟩
             intro m hm w m' fp hw'
@@ -464,10 +464,10 @@ theorem lstmtClaim_succ (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat}
                 simp [retConv, SV.toBits, Nat.mod_eq_of_lt hb]
             rw [e1]
             exact hN f hf
-          replace hfl : fltConv σ.ret cl.vt = false := by simpa using hfl
-          rw [convertTo_src (by rw [tv]; exact hfl)] at h3
+          replace hfl : cnv σ.ret cl.vt = false := by simpa using hfl
+          rw [convertTo_src (by rw [tv]; exact cnv_flt hfl)] at h3
           cases hrt : σ.ret <;> cases hvt : cl.vt <;> simp only [hrt, hvt] at hok hfl <;>
-            (try cases hok) <;> (try cases hfl)
+            (try cases hok) <;> (try cases hfl) <;> (try exact (cnv_no hok hfl).elim)
           · -- an integer
             rename_i k k0
             rw [hrt] at h3

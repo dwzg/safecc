@@ -6817,8 +6817,16 @@ def everyday : List String := [
   "int main(void) { const char *s = u8\"ab\"; return s[1] != 98; }",
   "union u { int i; float f; }; static union u mk(void) { union u u; u.i = 0; return u; } int main(void) { union u x = mk(); return x.i; }",
   "#include <stdarg.h>\nstruct p { int x, y; }; static int f(int n, ...) { va_list a; va_start(a, n); struct p q = va_arg(a, struct p); va_end(a); return q.y; } int main(void) { struct p q = {1, 2}; return f(1, q) - 2; }",
-  "int foo(void); int foo(void);\nint main(void) { return 0; }"]
+  "int foo(void); int foo(void);\nint main(void) { return 0; }",
+  "int main(void) { int a; int *p = &a; _Bool b = p; if (!b) return 1; b = p; return b != 1; }",
+  "static _Bool has(const int *p) { return p; } int main(void) { int a = 0; return !has(&a); }"]
 #guard everyday.all fun src => inRun src 0
+-- a pointer is converted to no other integer type without a cast (§6.5.16.1p1), and to a bit-field of type `_Bool` not in the fragment
+#guard lunitOf "int main(void) { int a; int b = &a; return b; }" == none
+#guard lunitOf "static int f(int *p) { return p; } int main(void) { return f(0); }" == none
+#guard lunitOf "static int f(char c) { return c; } int main(void) { int a; return f(&a); }" == none
+#guard lunitOf "struct s { _Bool b : 1; }; int main(void) { struct s s; s.b = &s; return s.b; }" == none
+#guard lunitOf "static int a; static _Bool b = &a; int main(void) { return b; }" == none
 
 /-- The programs outside the fragment, by what is missing: a list that shrinks. -/
 def everydayOut : List (String × List String) := [
@@ -6841,9 +6849,6 @@ def everydayOut : List (String × List String) := [
     "int main(void) { return (int)sizeof(struct s { int a; }) - 4; }"]),
   ("identifier lists", [
     "int f(a, b) int a; char b; { return a + b; } int main(void) { return f(1, 2) - 3; }"]),
-  ("a pointer converted to `_Bool`", [
-    "int main(void) { int a; int *p = &a; _Bool b = p; if (!b) return 1; b = p; return b != 1; }",
-    "static _Bool has(const int *p) { return p; } int main(void) { int a = 0; return !has(&a); }"]),
   ("`long double` and large structures for `...`", [
     "#include <stdarg.h>\nstatic int f(int n, ...) { va_list a; va_start(a, n); int x = va_arg(a, int); va_end(a); return x; } struct p { int x[9]; }; int main(void) { struct p q = {{1, 2}}; return f(1, 0, q); }",
     "#include <stdarg.h>\nstatic int f(int n, ...) { va_list a; va_start(a, n); long double x = va_arg(a, long double); va_end(a); return (int)x; } int main(void) { return f(1, 2.0L) - 2; }"]),

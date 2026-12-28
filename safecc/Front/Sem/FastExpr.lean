@@ -401,6 +401,7 @@ def ptrConvRun (t : CType) (c : Option Cl) (r : FMem → Except Err (SV × FMem 
     if CType.pointer r' b = .pointer q a then r else qmap r fun m v => pconv dm σ.tags a m v
   | .float k, some vt => if fltConv (.float k) vt then fpConv dm fstF (.float k) vt (qnum r) else r
   | .int k, some (.float k') => fpConv dm fstF (.int k) (.float k') (qnum r)
+  | .int k, some (.pointer ..) => qmapM r fun m1 v => pToInt dm k m1 v.toPtr
   | .int k, _ => qnumFor k r
   | _, _ => r
 

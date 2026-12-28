@@ -1611,12 +1611,13 @@ def lcpconv (E : TypeEnv) (tab : String → Option (Nat × Nat)) (t : CType) (v 
 /-- A value of the classification `c` converted as if by assignment to
 the type `t` (`ptrConvRun`, §6.5.16.1p2). A conversion between arithmetic
 types that computes a floating value, or with one, is `CstV.conv`'s, of
-constants alone. -/
+constants alone. A pointer converted to `_Bool` is no constant that the fragment has. -/
 def lcptr (E : TypeEnv) (tab : String → Option (Nat × Nat)) (t : CType) (c : Option Cl)
     (v : Option LCV) : Option LCV :=
   match t, c.map Cl.vt with
   | .pointer q a, some (.pointer r' b) =>
     if CType.pointer r' b = .pointer q a then v else v.bind (lcpconv dm E tab a)
+  | .int _, some (.pointer ..) => none
   | t, some vt => if fltConv t vt && t != vt then none else v
   | _, none => v
 

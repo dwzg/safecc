@@ -292,7 +292,7 @@ theorem leaf_vt (hs : PSane dm) (hc : ctx.dm = dm) (ih : ElabBelow dm σ ctx env
       (∃ q a q' b, t = .pointer q a ∧ v.t = .pointer q' b) ∨
       (∃ q a k', t = .pointer q a ∧ v.t = .int k' ∧ v.lv = false ∧ v.fn = false ∧
         v.nullVoid = false) ∨ (∃ k tag, t = .composite k tag ∧ v.t = t) ∨
-      fltConv t v.t = true) := by
+      cnv t v.t = true) := by
   simp only [lok, Bool.and_eq_true] at hok
   obtain ⟨hsc, hok⟩ := hok
   unfold linitOk at hok
@@ -307,6 +307,7 @@ theorem leaf_vt (hs : PSane dm) (hc : ctx.dm = dm) (ih : ElabBelow dm σ ctx env
   cases t <;> rcases hvt : cl.vt <;> simp only [hvt] at hok <;> (try cases hok)
   · exact .inl ⟨_, _, rfl, rfl⟩
   · exact .inr (.inr (.inr (.inr rfl)))
+  · exact .inr (.inr (.inr (.inr (cnv_bool hok))))
   · exact .inr (.inr (.inr (.inr rfl)))
   · exact .inr (.inr (.inr (.inr rfl)))
   · rw [hvt] at t2
@@ -338,7 +339,7 @@ theorem leaf_keeps (hs : PSane dm) (hc : ctx.dm = dm) (ih : ElabBelow dm σ ctx 
     (h2 : rval v0 s2 = .ok (v, s3)) (h3 : convertTo t { v with src := some e } "initialization" s3 = .ok (val, s4)) :
     PKeeps s1 s4 := by
   obtain ⟨k, ht⟩ := leaf_vt hs hc ih ha hok hn h1 h2
-  by_cases hfl : fltConv t v.t = true
+  by_cases hfl : cnv t v.t = true
   · -- a floating type: the conversion may be a call
     simp only [lok, linitOk, Bool.and_eq_true] at hok
     rcases hq : qty dm σ e with _ | cl
@@ -350,8 +351,8 @@ theorem leaf_keeps (hs : PSane dm) (hc : ctx.dm = dm) (ih : ElabBelow dm σ ctx 
       have h' := hok.2
       simp only [hq] at h'
       cases hv : cl.vt <;> rw [hv] at h' hfl <;> first | exact h' | cases hfl
-    exact k.trans (convertTo_fp hs hc (ha.keep k) hq hfl hot t2 ev2 h3).1
-  · rw [convertTo_src (by simpa using hfl)] at h3
+    exact k.trans (convertTo_cnv hs hc (ha.keep k) hq hfl hot t2 ev2 h3).1
+  · rw [convertTo_src (cnv_flt (by simpa using hfl))] at h3
     rw [convertTo_state h3 (by
       rcases ht with h | h | h | h | h
       · exact .inl h

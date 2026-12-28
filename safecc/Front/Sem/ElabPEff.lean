@@ -1578,6 +1578,33 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
           refine (QR.assign_int (σ := σ) hs.sane hc ev1 (q5.argConv hs)).mono
             fun m _ x m' fp hx => ⟨fp, ?_⟩
           simpa [qrun, qval, qrun_qconvN, qstore_qmap, hpl, argConv, SV.toInt_int] using hx
+        · -- a pointer, to `_Bool` (§6.3.1.2p1)
+          rename_i q1 u1 hvt
+          simp only [Option.ite_none_right_eq_some, Option.some.injEq] at ht
+          obtain ⟨hkb, rfl⟩ := ht
+          have hft : cnv (.int k) cr.vt = true := by rw [hvt]; exact cnv_bool (beq_iff_eq.2 hkb)
+          obtain ⟨k1, f1, b1, -, t1, -, vol1, ev1⟩ := (elab_peff hs hc l n ha hpl h1).lv
+          have ha1 := ha.keep k1
+          obtain ⟨k2, -, -, t2, ev2⟩ := (elab_peff hs hc r n ha1 hpr h3).rval hs hc ha1 hpr h4
+          rw [t1] at h5
+          obtain ⟨k5, q5⟩ := convertTo_cnv hs hc (ha1.keep k2) hpr hft (show objTy σ.tags (.int k) = true from rfl) t2 ev2 h5
+          have hae : assignEV l1 x5 (bfWay (nfVar s5) l r) (placeNm (formWay (nfVar s5) l r) r) s5 = .ok (v, s') := by assumption
+          cases vq with
+          | true =>
+            obtain ⟨rfl, rfl⟩ := assignEV_vol t1 b1 vol1 hae
+            refine ⟨(k1.trans k2).trans k5, rfl, rfl, rfl, rfl, ?_⟩
+            refine (QR.vstore (σ := σ) (k := k) hs.sane hc ha.dev ev1 q5).mono fun m _ x m' fp hx => ⟨fp, ?_⟩
+            simpa [qrun, qval, qrun_qconvN, hpl] using hx
+          | false =>
+          unfold assignEV at hae
+          simp only [b1, vol1, Option.isSome_none, Bool.false_eq_true, ↓reduceIte, Bool.not_false,
+            pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hae
+          obtain ⟨rfl, rfl⟩ := hae
+          refine ⟨(k1.trans k2).trans k5, rfl, rfl, NVOk.ofT rfl t1 rfl, t1, ?_⟩
+          rw [t1]
+          refine (QR.assign_int (σ := σ) hs.sane hc ev1 (q5.argConv hs)).mono
+            fun m _ x m' fp hx => ⟨fp, ?_⟩
+          simpa [qrun, qval, qrun_qconvN, qstore_qmap, hpl, argConv, SV.toInt_int] using hx
         · cases ht
       · rename_i q t' vq cr hpl hpr
         simp only [Option.ite_none_right_eq_some, Option.some.injEq] at ht

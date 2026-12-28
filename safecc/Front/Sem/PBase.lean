@@ -739,9 +739,13 @@ an integer to an
 integer, a pointer to a pointer of its type or a null pointer constant
 (`ptrAsg`), a structure or union to one of its type, whose value is a
 copy (§6.5.2.2p4); an integer or a floating value to an integer or a
-floating type. -/
+floating type; and a pointer to a `_Bool` (§6.5.16.1p1, the last bullet). -/
 def argOk : Option Cl → Bool → Bool → CType → Bool
-  | some c, _, _, .int _ | some c, _, _, .float _ => match c.vt with
+  | some c, _, _, .int k => match c.vt with
+    | .int _ | .float _ => true
+    | .pointer .. => k == .bool
+    | _ => false
+  | some c, _, _, .float _ => match c.vt with
     | .int _ | .float _ => true
     | _ => false
   | some c, nz, nv, t@(.pointer ..) => ptrAsg t c.vt nz nv
@@ -1550,6 +1554,12 @@ def fltConv : CType → CType → Bool
   | .float _, .float _ | .float _, .int _ | .int _, .float _ => true
   | _, _ => false
 
+/-- Whether a value of the type `vt` converted to the type `t` as if by assignment is a pointer converted to `_Bool`
+(§6.5.16.1p1, the last bullet, §6.3.1.2p1). -/
+def toBool : CType → CType → Bool
+  | .int k, .pointer .. => k == .bool
+  | _, _ => false
+
 /-- The floating type of an expression of the classification `c`, if it
 has one. -/
 def fltOf (c : Option Cl) : Option FloatKind :=
@@ -1692,7 +1702,8 @@ another type than the pointer type `t`: as a cast converts it (`pconv`,
 converted to a pointer to an object type for which it is not correctly
 aligned is undefined (§6.3.2.3p7). An operand of an arithmetic type, where
 it or `t` is a floating type, is converted as `fpConv` says (§6.3.1.4,
-§6.3.1.5). An integer converted to a type that is no character type is a
+§6.3.1.5). A pointer converted to `_Bool`, the only integer type that one is converted to so (`toBool`), is 0 if it is a null pointer, else 1
+(`pToInt`, §6.3.1.2p1). An integer converted to a type that is no character type is a
 number (`qnumFor`). -/
 def ptrConvRun (t : CType) (c : Option Cl) (r : Mem → Except Err (SV × Mem × BFoot)) :
     Mem → Except Err (SV × Mem × BFoot) :=
@@ -1701,6 +1712,7 @@ def ptrConvRun (t : CType) (c : Option Cl) (r : Mem → Except Err (SV × Mem ×
     if CType.pointer r' b = .pointer q a then r else qmap r fun m v => pconv dm σ.tags a m v
   | .float k, some vt => if fltConv (.float k) vt then fpConv dm σ.fst (.float k) vt (qnum r) else r
   | .int k, some (.float k') => fpConv dm σ.fst (.int k) (.float k') (qnum r)
+  | .int k, some (.pointer ..) => qmapM r fun m1 v => pToInt dm k m1 v.toPtr
   | .int k, _ => qnumFor k r
   | _, _ => r
 
