@@ -47,6 +47,21 @@ def img32 : Image := { xlen := 32, entry := 0x10010, segs := [seg, bss] }
 -- a file that is not RISC-V
 #guard parse ((write img64).set 18 0x3e) = none
 
+-- the zeros at the end of a segment are not in the file, and memory with a long run of zeros is cut at the
+-- page of the next byte that is not zero (`chop`)
+def zeros : List UInt8 := 5 :: List.replicate 300000 0 ++ [6, 0, 7] ++ List.replicate 5000 0
+open safecc.Compiler.Emit in
+#guard (chop 0x20000 zeros 400000 (cutsOf zeros)).map (fun s => (s.vaddr, s.data.length, s.memsz, s.flags)) =
+  [(0x20000, 1, 299008, 6), (0x20000 + 299008, 996, 400000 - 299008, 6)]
+-- a cut that is at no page, or outside, is none; the memory is the same wherever it is cut
+open safecc.Compiler.Emit in
+#guard (chop 0x20000 zeros 400000 [0, 100, 4096, 500000, 8192]).map (fun s => (s.vaddr, s.data.length, s.memsz)) =
+  [(0x20000, 1, 4096), (0x21000, 0, 8192), (0x23000, 300004 - 12288, 400000 - 12288)]
+open safecc.Compiler.Emit in
+#guard [0, 1, 4096, 299008, 300000, 300001, 300002, 300003, 399999].all fun a =>
+  [[], cutsOf zeros, [4096, 8192]].all fun cs =>
+    (chop 0x20000 zeros 400000 cs).findSome? (·.byte? (0x20000 + a)) == some (zeros.getD a 0)
+
 -- the start-up code starts with `li ra, 0` and ends with `jalr ra, 0(ra)`
 #guard ((safecc.Compiler.Emit.startInstrs 64 0 0 0 0).flatMap Instr.bytes).take 4 =
   [0x93, 0x00, 0x00, 0x00]

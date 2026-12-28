@@ -362,21 +362,13 @@ edit safecc/Rv/Elf.lean
 
 mutant elf-data-exec
 kind backend
-what the segment of the objects is executable
-edit safecc/Compiler/EmitElf.lean
--            { vaddr := lo, data := [], memsz := qp - lo, flags := 6 },
--            { vaddr := qp, data := (List.range (top - qp)).map fun k => Raw.byteAt m (qp + k),
--              memsz := c.CB - qp, flags := 6 },
-+            { vaddr := lo, data := [], memsz := qp - lo, flags := 6 },
-+            { vaddr := qp, data := (List.range (top - qp)).map fun k => Raw.byteAt m (qp + k),
-+              memsz := c.CB - qp, flags := 7 },
-edit safecc/Compiler/EmitElf.lean
--            { vaddr := lo, data := [], memsz := qp - lo, flags := 6 },
--            { vaddr := qp, data := (paintObjs qp (top - qp) m.allocs).toList,
--              memsz := c.CB - qp, flags := 6 },
-+            { vaddr := lo, data := [], memsz := qp - lo, flags := 6 },
-+            { vaddr := qp, data := (paintObjs qp (top - qp) m.allocs).toList,
-+              memsz := c.CB - qp, flags := 7 },
+what the segments of the objects are executable
+edit safecc/Compiler/ZeroSegs.lean
+-  | va, l, n, [] => [{ vaddr := va, data := trimZeros l, memsz := n, flags := 6 }]
++  | va, l, n, [] => [{ vaddr := va, data := trimZeros l, memsz := n, flags := 7 }]
+edit safecc/Compiler/ZeroSegs.lean
+-      { vaddr := va, data := trimZeros (l.take c), memsz := c, flags := 6 } :: chop (va + c) (l.drop c) (n - c) cs
++      { vaddr := va, data := trimZeros (l.take c), memsz := c, flags := 7 } :: chop (va + c) (l.drop c) (n - c) cs
 
 mutant twin-table
 kind backend

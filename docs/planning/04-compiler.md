@@ -920,7 +920,8 @@ output has been built with our toolchain; see `06-sail-bridge.md`.
     (`Elf.parse`, `Image.mem`). Reading a written file gives the image
     back (`Elf.parse_write`).
     - `Emit.elfImage` builds the executable of a linked program. It has
-      four segments: the start-up code with the exit code, the stack,
+      four segments, or more where the objects have long runs of zeros,
+      which are not in the file (`chop`): the start-up code with the exit code, the stack,
       the objects with the buffers and the frames, and the code (the
       trampolines and the text). The first and the last can be executed,
       the others written.

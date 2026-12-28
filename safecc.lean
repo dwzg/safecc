@@ -114,6 +114,7 @@ import safecc.Compiler.EmitCopy
 import safecc.Compiler.EmitCall
 import safecc.Compiler.EmitThm
 import safecc.Compiler.EmitStart
+import safecc.Compiler.ZeroSegs
 import safecc.Compiler.EmitElf
 import safecc.Compiler.EmitElfProof
 import safecc.Compiler.EmitExit

@@ -1,4 +1,5 @@
 -- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+import safecc.Compiler.ZeroSegs
 import safecc.Compiler.Emit
 import safecc.Rv.Elf
 
@@ -6,7 +7,7 @@ import safecc.Rv.Elf
 # The executable of a linked program
 
 The ELF executable (`safecc.Rv.Elf`) of a program that pass 10 linked
-(`Emit.linkProgram`): four loadable segments that hold the start-up code
+(`Emit.linkProgram`): loadable segments, at least four, that hold the start-up code
 and the start state of the machine of `Emit.runProgram`
 (`Emit.initState`).
 
@@ -15,7 +16,8 @@ and the start state of the machine of `Emit.runProgram`
   point, and after it the exit code.
 * **The stack** (read and write), from `lo` up to the page of the stack
   pointer: zeros, where the automatic objects whose address is taken lie.
-* **The objects** (read and write), from that page: the bytes of the
+* **The objects** (read and write), from that page, in one segment or more, so that long
+  runs of zeros are not in the file (`chop`): the bytes of the
   objects up to `top`, then zeros up to the code: the compiler's buffers,
   the frames and the return addresses. Objects defined `const` lie here
   too: that the program does not write them is what the C semantics
@@ -72,12 +74,12 @@ def elfImage (t : safecc.Target) (m : safecc.C.Mem) (c : Linked) (top FB pc lo :
       m.allocs.all (fun x => !(x.live && x.kind == .object) || (qp ≤ x.base && x.base + x.size ≤ top)) &&
       c.tramps.all (fun p => c.CB ≤ p.1 && p.1 + 4 ≤ c.TB) then
     .ok { xlen := t.xlen, entry := c.halt - 4 * is.length,
-          segs := [
+          segs :=
             { vaddr := c.halt - 4 * is.length, data := is.flatMap Instr.bytes ++ exitCode,
-              memsz := 4 * is.length + exitCode.length, flags := 5 },
-            { vaddr := lo, data := [], memsz := qp - lo, flags := 6 },
-            { vaddr := qp, data := (List.range (top - qp)).map fun k => Raw.byteAt m (qp + k),
-              memsz := c.CB - qp, flags := 6 },
+              memsz := 4 * is.length + exitCode.length, flags := 5 } ::
+            { vaddr := lo, data := [], memsz := qp - lo, flags := 6 } ::
+            let bs := (List.range (top - qp)).map fun k => Raw.byteAt m (qp + k)
+            chop qp bs (c.CB - qp) (cutsOf bs) ++ [
             { vaddr := c.CB,
               data := ((List.range (c.TB - c.CB)).map fun k => loadCode c.code (fun _ => 0) (c.CB + k)) ++
                 c.text.flatMap Instr.bytes,
@@ -261,12 +263,12 @@ def elfImageFast (t : safecc.Target) (m : safecc.C.Mem) (c : Linked) (top FB pc 
       m.allocs.all (fun x => !(x.live && x.kind == .object) || (qp ≤ x.base && x.base + x.size ≤ top)) &&
       c.tramps.all (fun p => c.CB ≤ p.1 && p.1 + 4 ≤ c.TB) then
     .ok { xlen := t.xlen, entry := c.halt - 4 * is.length,
-          segs := [
+          segs :=
             { vaddr := c.halt - 4 * is.length, data := is.flatMap Instr.bytes ++ exitCode,
-              memsz := 4 * is.length + exitCode.length, flags := 5 },
-            { vaddr := lo, data := [], memsz := qp - lo, flags := 6 },
-            { vaddr := qp, data := (paintObjs qp (top - qp) m.allocs).toList,
-              memsz := c.CB - qp, flags := 6 },
+              memsz := 4 * is.length + exitCode.length, flags := 5 } ::
+            { vaddr := lo, data := [], memsz := qp - lo, flags := 6 } ::
+            let bs := (paintObjs qp (top - qp) m.allocs).toList
+            chop qp bs (c.CB - qp) (cutsOf bs) ++ [
             { vaddr := c.CB,
               data := (paintTramps c.CB (c.TB - c.CB) c.tramps).toList ++ c.text.flatMap Instr.bytes,
               memsz := (c.TB - c.CB) + 4 * c.text.length, flags := 5 }] }
@@ -326,17 +328,17 @@ theorem elfImage_eq {t : safecc.Target} {m : safecc.C.Mem} {c : Linked} {top FB 
       (∀ x ∈ m.allocs, (x.live && x.kind == .object) = false ∨ (qp ≤ x.base ∧ x.base + x.size ≤ top)) ∧
       (∀ p ∈ c.tramps, c.CB ≤ p.1 ∧ p.1 + 4 ≤ c.TB) ∧
       img = { xlen := t.xlen, entry := c.halt - 4 * (startOf t m top FB pc).length,
-              segs := [
+              segs :=
                 { vaddr := c.halt - 4 * (startOf t m top FB pc).length,
                   data := (startOf t m top FB pc).flatMap Instr.bytes ++ exitCode,
-                  memsz := 4 * (startOf t m top FB pc).length + exitCode.length, flags := 5 },
-                { vaddr := lo, data := [], memsz := qp - lo, flags := 6 },
-                { vaddr := qp, data := (List.range (top - qp)).map fun k => Raw.byteAt m (qp + k),
-                  memsz := c.CB - qp, flags := 6 },
+                  memsz := 4 * (startOf t m top FB pc).length + exitCode.length, flags := 5 } ::
+                { vaddr := lo, data := [], memsz := qp - lo, flags := 6 } ::
+                (chop qp ((List.range (top - qp)).map fun k => Raw.byteAt m (qp + k)) (c.CB - qp)
+                  (cutsOf ((List.range (top - qp)).map fun k => Raw.byteAt m (qp + k))) ++ [
                 { vaddr := c.CB,
                   data := ((List.range (c.TB - c.CB)).map fun k =>
                     loadCode c.code (fun _ => 0) (c.CB + k)) ++ c.text.flatMap Instr.bytes,
-                  memsz := (c.TB - c.CB) + 4 * c.text.length, flags := 5 }] } := by
+                  memsz := (c.TB - c.CB) + 4 * c.text.length, flags := 5 }]) } := by
   unfold elfImage at h
   dsimp only at h
   split at h
@@ -389,16 +391,20 @@ theorem elfImage_mem {t : safecc.Target} {m : safecc.C.Mem} {c : Linked} {top FB
     simp [Elf.Image.mem, Elf.Segment.byte?, List.findSome?, show a < lo + (qp - lo) by omega, h1, hst]
   by_cases hb : a < c.CB
   · rw [hnone _ (by omega)]
-    simp only [Elf.Image.mem, Elf.Segment.byte?, List.findSome?, hst, show ¬ a < lo + (qp - lo) by omega,
-      and_false, ↓reduceIte, show qp ≤ a by omega, show a < qp + (c.CB - qp) by omega, and_self]
+    simp only [Elf.Image.mem, List.findSome?_cons, List.findSome?_append]
+    rw [chop_byte _ _ _ _ _ (by omega) (by omega)]
+    simp only [Elf.Segment.byte?, hst, show ¬ a < lo + (qp - lo) by omega,
+      and_false, ↓reduceIte, Option.some_or]
     rw [List.getD_eq_getElem?_getD, List.getElem?_map]
     by_cases htp : a < top
     · rw [List.getElem?_range (by omega)]
       simp only [Option.map_some, Option.getD_some, show qp + (a - qp) = a by omega]
     · rw [List.getElem?_eq_none (by simp; omega), hzero a (Or.inr (by omega))]
       rfl
-  simp only [Elf.Image.mem, Elf.Segment.byte?, List.findSome?, hst, show ¬ a < lo + (qp - lo) by omega,
-    and_false, ↓reduceIte, show ¬ a < qp + (c.CB - qp) by omega, show c.CB ≤ a by omega,
+  simp only [Elf.Image.mem, List.findSome?_cons, List.findSome?_append]
+  rw [chop_out (Or.inr (by omega))]
+  simp only [Elf.Segment.byte?, List.findSome?, hst, show ¬ a < lo + (qp - lo) by omega,
+    and_false, ↓reduceIte, Option.none_or, show c.CB ≤ a by omega,
     show a < c.CB + (c.TB - c.CB + 4 * c.text.length) by omega, and_self]
   by_cases hc : a < c.TB
   · rw [List.getD_eq_getElem?_getD, List.getElem?_append_left (by simp; omega), List.getElem?_map,
@@ -482,13 +488,23 @@ theorem elfImage_wx {t : safecc.Target} {m : safecc.C.Mem} {c : Linked} {top FB 
   have hq4 : qp % Elf.page = 0 := by rw [hqp]; exact Nat.mul_mod_left _ _
   generalize startOf t m top FB pc = is at *
   intro s hs s' hs' hw hx a b ha hb
-  simp only [List.mem_cons, List.not_mem_nil, or_false] at hs hs'
+  simp only [List.mem_cons, List.mem_append, List.not_mem_nil, or_false] at hs hs'
   unfold Elf.Segment.has at ha hb
   unfold Elf.Segment.writable at hw
   unfold Elf.Segment.executable at hx
+  -- the segments of the objects are writable, and lie between the stack and the code
+  have hch := chop_seg (cutsOf ((List.range (top - qp)).map fun k => Raw.byteAt m (qp + k))) qp
+    ((List.range (top - qp)).map fun k => Raw.byteAt m (qp + k)) (c.CB - qp)
   unfold Elf.page at *
-  rcases hs with rfl | rfl | rfl | rfl <;> rcases hs' with rfl | rfl | rfl | rfl <;>
-    simp only at ha hb hw hx <;> omega
+  rcases hs' with rfl | rfl | hs' | rfl
+  rotate_left 2
+  · have := (hch _ hs').1; omega
+  all_goals
+    rcases hs with rfl | rfl | hs | rfl
+    rotate_left 2
+    · obtain ⟨h1, h2, h3⟩ := hch _ hs
+      simp only at hb hx; omega
+    all_goals simp only at ha hb hw hx <;> omega
 
 /-- The start-up code, the exit code and the linked code lie in executable
 segments of the executable, and the memory from `lo` to the code in
@@ -502,7 +518,7 @@ theorem elfImage_segs {t : safecc.Target} {m : safecc.C.Mem} {c : Linked} {top F
   obtain ⟨qp, -, hsl, hse, -, hlo, hlp, hqt, htop, hcb, hct, -, -, -, rfl⟩ := elfImage_eq h
   have hel : exitCode.length = 4 * exitInstrs.length := length_flatMap_bytes _
   refine ⟨⟨_, List.mem_cons_self, by simp [Elf.Segment.executable], fun a h1 h2 => ⟨h1, ?_⟩⟩,
-    ⟨_, List.mem_cons_of_mem _ (List.mem_cons_of_mem _ (List.mem_cons_of_mem _ List.mem_cons_self)),
+    ⟨_, List.mem_cons_of_mem _ (List.mem_cons_of_mem _ (List.mem_append_right _ List.mem_cons_self)),
       by simp [Elf.Segment.executable], fun a h1 h2 => ⟨h1, ?_⟩⟩, fun a h1 h2 => ?_⟩
   · show a < c.halt - 4 * (startOf t m top FB pc).length +
       (4 * (startOf t m top FB pc).length + exitCode.length)
@@ -511,8 +527,11 @@ theorem elfImage_segs {t : safecc.Target} {m : safecc.C.Mem} {c : Linked} {top F
     omega
   · by_cases ha : a < qp
     · exact ⟨_, List.mem_cons_of_mem _ List.mem_cons_self, by simp [Elf.Segment.writable], h1, by show a < lo + (qp - lo); omega⟩
-    · exact ⟨_, List.mem_cons_of_mem _ (List.mem_cons_of_mem _ List.mem_cons_self), by simp [Elf.Segment.writable],
-        by show qp ≤ a; omega, by show a < qp + (c.CB - qp); omega⟩
+    · obtain ⟨g, hg, hga⟩ := chop_has (cs := cutsOf ((List.range (top - qp)).map fun k => Raw.byteAt m (qp + k)))
+        (l := (List.range (top - qp)).map fun k => Raw.byteAt m (qp + k)) (va := qp) (n := c.CB - qp) (a := a)
+        (by omega) (by omega)
+      exact ⟨g, List.mem_cons_of_mem _ (List.mem_cons_of_mem _ (List.mem_append_left _ hg)),
+        by simp [Elf.Segment.writable, (chop_seg _ _ _ _ g hg).1], hga⟩
 
 /-- A file `elfFile` produced reads as the image `elfImage` gives, which
 holds the start-up code and the start state's memory (`elfImage_entry`,
