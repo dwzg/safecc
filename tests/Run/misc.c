@@ -56,7 +56,7 @@ int main(void) {
   b = 2; b++; mix(b); b--; mix(b); b--; mix(b);    /* 1, 0, then 0 - 1 converts to 1 */
   /* volatile objects: every access is made */
   port = 5; port = port + 1; mix(port); status |= 0x80; mix(status); mix(status >> 1);
-  volatile int *vp = &port; *vp = 9; mix(*vp + port);
+  volatile int *vp = &port; *vp = 9; a[0] = *vp; mix(a[0] + port);   /* in one expression the two reads would be unsequenced (6.5p2) */
   /* typedef names for function and array types */
   triple t = {4, 9, 2};
   mix(fold(max, t)); mix(fold(min, t)); mix(first(&t)); mix(sizeof(triple) / sizeof(int));

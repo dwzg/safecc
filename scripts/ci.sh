@@ -59,6 +59,11 @@ scripts/difftest-static.sh
 echo "== run-time differential test against gcc/clang"
 scripts/difftest-run.sh | grep -v "^native  ok"
 
+echo "== the surface semantics on the test programs"
+# A program that takes longer than five seconds is not compared here; a run by
+# hand has the limit of a minute (about an hour in all).
+SURFACE_LIMIT=5 SURFACE_JOBS="${JOBS:-2}" scripts/difftest-surface.sh | grep -v "^surface slow"
+
 echo "== the accesses of the machine code to volatile objects"
 python3 scripts/volatile-accesses.py
 

@@ -390,7 +390,9 @@ undefined behaviour a meaning. We had not known that it found no meaning for
 which it has now too. In the other direction it found that one of our own tests
 for defined behaviour was undefined: \lean{wide |= wide >> 38} reads a volatile
 object twice, unsequenced (§5.1.2.3p2, §6.5p2), which GCC, Clang and their
-sanitizers do not report. \lean{tests/Surface/DIFFERENCES.tsv} lists every
+sanitizers do not report. A second test had the same mistake, \lean{*vp + port} with \lean{vp} pointing to the volatile \lean{port}. It
+was found on 2026-12-28, when the fragment grew and the program came into it. Until then the script was run by hand only; the gate now
+runs it with a limit of five seconds for a program. \lean{tests/Surface/DIFFERENCES.tsv} lists every
 difference with the clause that decides it; the script fails on any other one,
 and on one that is gone.
 
