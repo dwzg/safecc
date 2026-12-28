@@ -220,9 +220,8 @@ theorem go_fresh (hc : CtxR chk used gs ctx ctx') {l : Expr} {f : AllocId → Al
     have h0 : p.addr ≠ 0 := by have := hr.mr.fit0 h1 h2; omega
     unfold Mem.intToPtr
     rw [ite_eq_right h0]
-    refine recover_eq hr2.mr.sep hc1 (hc3.2 (.inr (by rw [hqp]; exact List.mem_singleton.2 rfl))) ?_ ?_ ?_ ?_
+    refine recover_eq hr2.mr.sep hc1 (hc3.2 (.inr (by rw [hqp]; exact List.mem_singleton.2 rfl))) ?_ ?_ ?_
     · rw [hc2]; exact hab.live.trans h2
-    · rw [hc2]; exact hab.kind.trans h3
     · rw [hc2]; show b.base ≤ _; rw [hab.base]; exact h4
     · rw [hc2]; show _ ≤ b.base + b.size; rw [hab.base, hab.size]; exact h5
   · -- a device is where no object is
@@ -233,7 +232,7 @@ theorem go_fresh (hc : CtxR chk used gs ctx ctx') {l : Expr} {f : AllocId → Al
       unfold Mem.intToPtr at hp'
       split at hp'
       · cases hp'
-      · obtain ⟨a, h1, -, h2, -, h4, h5⟩ := recover_some hp'
+      · obtain ⟨a, h1, -, h2, h4, h5⟩ := recover_some hp'
         have hfit := hr2.mr.fit j a h1 h2
         have h6 := hr2.limit; have h7 := hr2.floor'
         rcases hc.devices _ _ hs hdv with h8 | h8 <;> omega

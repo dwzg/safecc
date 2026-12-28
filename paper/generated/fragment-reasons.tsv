@@ -60,6 +60,7 @@ tests/Run/forever/count.c	inside	inside	0
 tests/Run/forever/turns.c	inside	inside	0	
 tests/Run/fp_consts.c	inside	inside	0	
 tests/Run/func_name.c	inside	inside	0	
+tests/Run/function_address.c	inside	inside	0	
 tests/Run/function_compare.c	inside	inside	0	
 tests/Run/fwd_tags.c	inside	inside	0	
 tests/Run/generic_const.c	inside	inside	0	
@@ -774,6 +775,7 @@ tests/Run/ub/dangling_compare.c	inside	inside	0
 tests/Run/ub/dangling.c	inside	inside	0	
 tests/Run/ub/divmin.c	inside	inside	0	
 tests/Run/ub/divzero.c	inside	inside	0	
+tests/Run/ub/function_address.c	inside	inside	0	
 tests/Run/ub/funtype_many.c	lunit	fun:more-than-8-params	3	
 tests/Run/ub/funtype_variadic.c	lunit	decl:object-type	4	p : <type>*
 tests/Run/ub/funtype.c	inside	inside	0	

@@ -152,7 +152,7 @@ theorem recoverProvenance_exposed {m : Mem} {v : Nat} {id : AllocId}
     obtain ⟨hi, hb⟩ := List.mem_zipIdx' (List.mem_of_find?_eq_some hf)
     refine ⟨a, hb ▸ List.getElem?_eq_getElem hi, ?_⟩
     simp only [Bool.and_eq_true] at hp
-    exact hp.1.1.1.1
+    exact hp.1.1.1
   · cases h
 
 theorem intToPtr_addr (m : Mem) (v : Nat) : (m.intToPtr v).addr = v := by

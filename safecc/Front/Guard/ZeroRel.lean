@@ -335,8 +335,8 @@ theorem MR.ptrEq (h : MR X m m') (p q : Pointer) : m'.ptrEq p q = m.ptrEq p q :=
   exact e (this p) (this q)
 
 theorem recover_eq {as bs : List Allocation} (h : Rs (AR X) as bs) (v : Nat) : ∀ n,
-    ((bs.zipIdx n).find? fun (a, _) => a.exposed && a.live && a.kind == .object && a.base ≤ v && v ≤ a.base + a.size).map (·.2) =
-      ((as.zipIdx n).find? fun (a, _) => a.exposed && a.live && a.kind == .object && a.base ≤ v && v ≤ a.base + a.size).map (·.2) := by
+    ((bs.zipIdx n).find? fun (a, _) => a.exposed && a.live && a.base ≤ v && v ≤ a.base + a.size).map (·.2) =
+      ((as.zipIdx n).find? fun (a, _) => a.exposed && a.live && a.base ≤ v && v ≤ a.base + a.size).map (·.2) := by
   induction h with
   | nil => intro n; rfl
   | cons h1 _ ih =>

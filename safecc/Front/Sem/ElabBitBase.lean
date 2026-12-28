@@ -1267,7 +1267,7 @@ theorem storeBytes_decodePtr {m m' : Mem} {p : Pointer} {bs : List MemByte} {al 
       = m.recoverProvenance v := by
     intro v
     have e := find_zipIdx_set (fun a : Allocation =>
-        a.exposed && a.live && a.kind == .object && a.base ≤ v && v ≤ a.base + a.size)
+        a.exposed && a.live && a.base ≤ v && v ≤ a.base + a.size)
       { a with bytes := Mem.writeAt a.bytes off bs } m.allocs id 0 (fun y hy => by
         rw [ha] at hy; cases hy; rfl)
     unfold Mem.recoverProvenance
@@ -1632,9 +1632,9 @@ theorem Reads.get {m M : Mem} {rd : List Span} (h : Reads m M rd) (id : Nat) :
 the bytes of the allocations. -/
 theorem Reads.intToPtr {m M : Mem} {rd : List Span} (h : Reads m M rd) : M.intToPtr = m.intToPtr := by
   have key : ∀ (v : Nat) (as bs : List Allocation) (n : Nat), as.map Sem.shape = bs.map Sem.shape →
-      ((as.zipIdx n).find? fun (a, _) => a.exposed && a.live && a.kind == .object && a.base ≤ v &&
+      ((as.zipIdx n).find? fun (a, _) => a.exposed && a.live && a.base ≤ v &&
           v ≤ a.base + a.size).map (·.2) =
-        ((bs.zipIdx n).find? fun (a, _) => a.exposed && a.live && a.kind == .object && a.base ≤ v &&
+        ((bs.zipIdx n).find? fun (a, _) => a.exposed && a.live && a.base ≤ v &&
           v ≤ a.base + a.size).map (·.2) := by
     intro v as
     induction as with
@@ -1649,7 +1649,7 @@ theorem Reads.intToPtr {m M : Mem} {rd : List Span} (h : Reads m M rd) : M.intTo
         simp only [List.map_cons, List.cons.injEq] at h
         obtain ⟨e1, e2, e3, e4, e5⟩ := shape_eq h.1
         simp only [List.zipIdx_cons, List.find?_cons, e1, e2, e3, e4, e5]
-        generalize (b.exposed && b.live && b.kind == AllocKind.object && decide (b.base ≤ v) &&
+        generalize (b.exposed && b.live && decide (b.base ≤ v) &&
           decide (v ≤ b.base + b.size)) = c
         cases c
         · exact ih bs (n + 1) h.2

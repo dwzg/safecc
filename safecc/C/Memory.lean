@@ -328,11 +328,15 @@ def tagByte (x : Int) : ByteTag → MemByte
   | .indet => .indet
 
 /-- Recover provenance for an integer-to-pointer conversion (PNVI-ae): the
-exposed, live object allocation whose footprint, including one past the
-end, contains the address. -/
+exposed, live allocation whose footprint, including one past the
+end, contains the address. TS 6010 speaks of objects. A function is treated the
+same way, which is implementation-defined (§6.3.2.3p5, p6): an integer that is the
+address of a function whose address was converted to an integer designates that function
+again. A call asks that the pointer is that very address (`lookupFun`), and nothing is read, written
+or computed through it (`objectOf`). -/
 def recoverProvenance (m : Mem) (addr : Nat) : Provenance :=
   match (m.allocs.zipIdx.find? fun (a, _) =>
-      a.exposed && a.live && a.kind == .object && a.base ≤ addr && addr ≤ a.base + a.size) with
+      a.exposed && a.live && a.base ≤ addr && addr ≤ a.base + a.size) with
   | some (_, i) => .alloc i
   | none => .empty
 

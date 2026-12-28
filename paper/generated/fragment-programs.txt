@@ -48,6 +48,7 @@ tests/Run/forever/count.c
 tests/Run/forever/turns.c
 tests/Run/fp_consts.c
 tests/Run/func_name.c
+tests/Run/function_address.c
 tests/Run/function_compare.c
 tests/Run/fwd_tags.c
 tests/Run/generic_const.c
@@ -419,6 +420,7 @@ tests/Run/ub/dangling_compare.c
 tests/Run/ub/dangling.c
 tests/Run/ub/divmin.c
 tests/Run/ub/divzero.c
+tests/Run/ub/function_address.c
 tests/Run/ub/funtype.c
 tests/Run/ub/half_pointer.c
 tests/Run/ub/literal.c

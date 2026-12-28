@@ -449,7 +449,7 @@ theorem recoverProvenance_good {m : Mem} (ho : Ok R m) (addr : Nat) :
     obtain ⟨-, hi, ha⟩ := List.mem_zipIdx hmem
     simp only [Nat.zero_add, Nat.sub_zero] at hi ha
     simp only [Bool.and_eq_true] at hp
-    refine ⟨hi, ho.exposed i a ?_ hp.1.1.1.1⟩
+    refine ⟨hi, ho.exposed i a ?_ hp.1.1.1⟩
     rw [ha]; exact List.getElem?_eq_getElem hi
   · trivial
 

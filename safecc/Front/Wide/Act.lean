@@ -303,7 +303,7 @@ theorem PostM.int {f : AllocId → AllocId} {m m1 m1' : Mem} {v : Value}
 /-- The object that an address belongs to when a pointer is made of it
 (`Mem.recoverProvenance`). -/
 theorem recover_some {m : Mem} {v : Nat} {i : AllocId} (h : m.recoverProvenance v = .alloc i) :
-    ∃ a, m.allocs[i]? = some a ∧ a.exposed = true ∧ a.live = true ∧ a.kind = .object ∧ a.base ≤ v ∧
+    ∃ a, m.allocs[i]? = some a ∧ a.exposed = true ∧ a.live = true ∧ a.base ≤ v ∧
       v ≤ a.base + a.size := by
   unfold Mem.recoverProvenance at h
   split at h
@@ -312,12 +312,12 @@ theorem recover_some {m : Mem} {v : Nat} {i : AllocId} (h : m.recoverProvenance 
     have h1 := List.mem_of_find?_eq_some hf
     have h2 := List.find?_some hf
     rw [List.mem_zipIdx_iff_getElem?] at h1
-    simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at h2
-    exact ⟨a, h1, h2.1.1.1.1, h2.1.1.1.2, h2.1.1.2, h2.1.2, h2.2⟩
+    simp only [Bool.and_eq_true, decide_eq_true_eq] at h2
+    exact ⟨a, h1, h2.1.1.1, h2.1.1.2, h2.1.2, h2.2⟩
   · cases h
 
 theorem recover_eq {m : Mem} (hs : m.Sep) {v : Nat} {i : AllocId} {a : Allocation} (ha : m.allocs[i]? = some a)
-    (h1 : a.exposed = true) (h2 : a.live = true) (h3 : a.kind = .object) (h4 : a.base ≤ v)
+    (h1 : a.exposed = true) (h2 : a.live = true) (h4 : a.base ≤ v)
     (h5 : v ≤ a.base + a.size) : m.recoverProvenance v = .alloc i := by
   cases hr : m.recoverProvenance v with
   | empty =>
@@ -326,9 +326,9 @@ theorem recover_eq {m : Mem} (hs : m.Sep) {v : Nat} {i : AllocId} {a : Allocatio
     · cases hr
     · rename_i hf
       have := List.find?_eq_none.1 hf (a, i) (List.mem_zipIdx_iff_getElem?.2 ha)
-      simp [h1, h2, h3, h4, h5] at this
+      simp [h1, h2, h4, h5] at this
   | alloc j =>
-    obtain ⟨b, hb, -, k2, -, k4, k5⟩ := recover_some hr
+    obtain ⟨b, hb, -, k2, k4, k5⟩ := recover_some hr
     by_cases hij : j = i
     · rw [hij]
     · rcases hs j i b a hij hb ha k2 h2 with h | h <;> omega
@@ -347,9 +347,9 @@ theorem intToPtr_rel {f : AllocId → AllocId} {m m' : Mem} (h : MR X f m m') {v
   · cases hi
   · rename_i h0
     rw [ite_eq_right h0]
-    obtain ⟨a, ha, h1, h2, h3, h4, h5⟩ := recover_some hi
+    obtain ⟨a, ha, h1, h2, h4, h5⟩ := recover_some hi
     obtain ⟨b, hb, hab⟩ := h.get i a ha
-    exact ⟨(List.getElem?_eq_some_iff.1 ha).1, recover_eq h.sep hb (hab.exp h1) (hab.live.trans h2) (hab.kind.trans h3)
+    exact ⟨(List.getElem?_eq_some_iff.1 ha).1, recover_eq h.sep hb (hab.exp h1) (hab.live.trans h2)
       (by rw [hab.base]; exact h4) (by rw [hab.base, hab.size]; exact h5)⟩
 
 theorem decodePtr_addr (m : Mem) {bs : List MemByte} {vs : List UInt8} (h : Mem.byteValues bs = .ok vs) :

@@ -6838,9 +6838,14 @@ def everyday : List String := [
   "static int f(int a, const char *b) { return a + !b; } int main(void) { void (*p)(void) = (void (*)(void))f; return ((int (*)(int a, const char *b))p)(0, \"\"); }",
   "int main(void) { int a[2][3] = {{0}}; int *p = a[0]; return (*(int (*)[3])p)[1] + (int)sizeof(int[3]) - 12; }"]
 #guard everyday.all fun src => inRun src 0
--- the semantics gives an integer that is converted to a pointer to a function (§6.3.2.3p5, implementation-defined) no function, also where
--- the integer is the address of one: a call through it has no meaning there
-#guard coreRun "static int f(void) { return 0; } int main(void) { unsigned long p = (unsigned long)f; return ((int (*)(void))p)(); }" == none
+-- an integer that is the address of a function whose address was converted to an integer designates that function again
+-- (§6.3.2.3p5, implementation-defined); another integer designates none, and the type of the call has to be that of the function (§6.5.2.2p9)
+#guard inRun "static int f(void) { return 7; } int main(void) { unsigned long p = (unsigned long)f; return ((int (*)(void))p)(); }" 7
+#guard inRun "static int f(void) { return 7; } static int g(void) { return 1; } int main(void) { unsigned long p[2] = {(unsigned long)f, (unsigned long)g}; p[0] ^= p[1]; p[1] ^= p[0]; return ((int (*)(void))p[1])() + (p[1] == (unsigned long)&f); }" 8
+#guard coreRun "static int f(void) { return 7; } int main(void) { unsigned long p = (unsigned long)f + 1; return ((int (*)(void))p)(); }" == none
+#guard coreRun "static int f(void) { return 7; } int main(void) { unsigned long p = (unsigned long)f; return ((int (*)(int))p)(1); }" == none
+#guard coreRun "static int f(void) { return 7; } int main(void) { unsigned long p = (unsigned long)f; return *(int *)p; }" == none
+#guard coreRun "static int f(void) { return 7; } int main(void) { return ((int (*)(void))4096ul)(); }" == none
 -- a tentative definition with internal linkage and an incomplete type is undefined (§6.9.2p3): the compiler takes it, the semantics does not
 #guard outRun "static int t[]; static int f(void) { return t[1]; } static int t[] = {1, 2}; int main(void) { return f() - 2; }" 0
 -- an array whose size or address is taken before it is complete, or whose size a name gives, keeps its declaration (`Ast.dimUnit`)

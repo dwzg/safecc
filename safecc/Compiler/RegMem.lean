@@ -168,10 +168,10 @@ theorem recoverProvenance_erase (R m) (addr : Nat) :
     (erase R m).recoverProvenance addr = m.recoverProvenance addr := by
   unfold Mem.recoverProvenance
   rw [zipIdx_erase, List.find?_map]
-  have : ((fun (x : Allocation × Nat) => x.1.exposed && x.1.live && x.1.kind == .object &&
+  have : ((fun (x : Allocation × Nat) => x.1.exposed && x.1.live &&
       decide (x.1.base ≤ addr) && decide (addr ≤ x.1.base + x.1.size)) ∘
       fun (x : Allocation × Nat) => (eraseA R x.2 x.1, x.2)) =
-      fun (x : Allocation × Nat) => x.1.exposed && x.1.live && x.1.kind == .object &&
+      fun (x : Allocation × Nat) => x.1.exposed && x.1.live &&
         decide (x.1.base ≤ addr) && decide (addr ≤ x.1.base + x.1.size) := by
     funext x; simp
   rw [this]
