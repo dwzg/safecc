@@ -639,12 +639,26 @@ def convertTo (dst : CType) (v : EV) (what : String) : E Expr := do
 /-- The argument `v` of a call without a prototype for a parameter of the type `p`, with
 the type that the call gives the parameter, where it is not passed as by assignment. An
 argument of another type makes the call undefined if it is executed (`oldFits`, §6.5.2.2p6):
-it is passed as it is, and the call has another type than the function (§6.5.2.2p9). A
+it is passed as it is, and the call has another type than the function (§6.5.2.2p9). But where
+one type is signed and the other the corresponding unsigned one, the call is defined for a
+value that both have (§6.5.2.2p6), which is not negative in the signed type. A
 pointer to a qualified character type may be passed for one to an unqualified type
 (§6.5.2.2p6), which an assignment does not allow (§6.5.16.1p1). -/
 def oldArg (p : CType) (v : EV) : Option (CType × Expr) :=
   if v.t == .void then none
-  else if !oldFits p v.t then some (v.t, v.e)
+  else if !oldFits p v.t then
+    match p, v.t with
+    | .int a, .int b =>
+      -- the types are the signed and the unsigned type of one rank: `v` in the
+      -- signed one, shifted by 0, which is undefined for a negative value (§6.5.7p4)
+      let k : IntKind → IntKind := fun k => if selfPromoting (.int k) then k else .int
+      match [IntKind.int, .long, .llong].find? fun s => s.toUnsigned == (k a).toUnsigned with
+      | some s =>
+        if (k a).toUnsigned == (k b).toUnsigned then
+          some (p, toKind a { e := .binop .shl s (toKind s v) (.intConst s 0), t := .int s })
+        else some (v.t, v.e)
+      | none => some (v.t, v.e)
+    | _, _ => some (v.t, v.e)
   else match p, v.t with
     | .pointer q _, .pointer r _ =>
       if (r.const && !q.const) || (r.volatile && !q.volatile) then some (p, .cast v.t p v.e) else none
