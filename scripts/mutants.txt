@@ -795,6 +795,29 @@ edit safecc/Front/Sem/LStmt.lean
 +    | .float k, .int _ | .float k, .float _ => fragFlt k
 +    | .pointer .., .pointer .. => ptrAsg t cl.vt false (voidNull dm σ e == some true)
 
+mutant spec-size-early
+kind spec
+what the size of an array may be taken before a later declaration completes it (§6.5.3.4p1)
+follow the elaborator and the semantics read the same rewritten unit: a program that violates the constraint is accepted
+edit safecc/Front/Rewrite.lean
+-          if e.openArray == some x && ds.all (fun (e, _) => e.openArray != some x || !e.isStatic) && !links.contains x && !((tu.drop i).take (j + 1 - i)).any (·.measures x) then some (x, n) else none
++          if e.openArray == some x && ds.all (fun (e, _) => e.openArray != some x || !e.isStatic) && !links.contains x then some (x, n) else none
+
+mutant spec-type-shadowed
+kind spec
+what a typedef name in a type name means what it means at file scope, though the function declares it again (§6.2.1p4)
+follow the elaborator and the semantics read the same rewritten unit: the program gets the size of the other type
+edit safecc/Front/Rewrite.lean
+-      xs.all fun x => xs.count x == tags.count x || (if tds.contains x then !redeclares false x treeFuel e.tree
++      xs.all fun x => xs.count x == tags.count x || (if tds.contains x then true
+
+mutant spec-function-inside
+kind spec
+what a pointer near the address of a function designates the function (§6.5.2.2p9)
+edit safecc/C/Interp.lean
+-      if a.base == p.addr then do pushFrame ctx f; return f else throw (.ub .notAFunction)
++      if a.base ≤ p.addr then do pushFrame ctx f; return f else throw (.ub .notAFunction)
+
 mutant spec-old-argument
 kind spec
 what a function defined with an identifier list may be called with any argument that an assignment converts (§6.5.2.2p6)
