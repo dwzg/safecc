@@ -40,6 +40,8 @@ tests/Run/core_names.c	inside	inside	0
 tests/Run/decl_scopes.c	lunit	decl:block-extern	7	extern int a
 tests/Run/declarator_forms.c	lunit	expr:cast-type-name	28	statement: (const int)&m [const int]
 tests/Run/declarators.c	lunit	fundef:declarator	16	static int row
+tests/Run/dim_address.c	lunit	fundef:declarator	5	static int whole
+tests/Run/dim_later.c	inside	inside	0	
 tests/Run/discarded_no_value.c	inside	inside	0	
 tests/Run/else_nearest.c	inside	inside	0	
 tests/Run/empty_lists.c	inside	inside	0	
@@ -63,7 +65,7 @@ tests/Run/fwd_tags.c	inside	inside	0
 tests/Run/generic_const.c	inside	inside	0	
 tests/Run/generic_select.c	inside	inside	0	
 tests/Run/generic.c	lunit	expr:generic	20	statement: _Generic(…) [int]
-tests/Run/globals.c	lunit	expr:object-type	14	initializer: shapes [shapes : struct shape[0]]
+tests/Run/globals.c	inside	inside	0	
 tests/Run/headers.c	lunit	file:static-assert	21	(size_t)&(…)->i
 tests/Run/idle_functions.c	inside	inside	0	
 tests/Run/idle_two_ways.c	lunit	file:prototype-not-defined	4	rows
@@ -167,6 +169,12 @@ tests/Run/reject/conflicting.c	elab	elab	0	line 3: 'x' is declared with the type
 tests/Run/reject/continue_outside.c	elab	elab	0	line 2: in function 'main': a continue statement outside a loop (C17 6.8.6.2p1) | lunit0: unit:body-constraint line 0
 tests/Run/reject/default_twice.c	elab	elab	0	line 2: in function 'main': a switch statement with two default labels (C17 6.8.4.2p3) | lunit0: stmt:switch-default-twice line 2
 tests/Run/reject/deref_int.c	elab	elab	0	line 2: in function 'main': the operand of * has type int, not a pointer type | lunit0: expr:unary-* line 2
+tests/Run/reject/dim_end.c	elab	elab	0	line 2: in function 'main': the type int[] is incomplete or not an object type | lunit0: expr:object-type line 2
+tests/Run/reject/dim_own.c	elab	elab	0	line 2: the type int[] is incomplete or not an object type | lunit0: file:redeclaration line 2
+tests/Run/reject/dim_sizeof.c	elab	elab	0	line 2: in function 'f': the type int[] is incomplete or not an object type | lunit0: expr:object-type line 2
+tests/Run/reject/dim_step.c	elab	elab	0	line 2: in function 'f': arithmetic on a pointer to the incomplete type int[] | lunit0: expr:object-type line 2
+tests/Run/reject/dim_two.c	elab	elab	0	line 2: 't' is declared with the types int[2] and int[3] (C17 6.7p4) | lunit0: file:redeclaration line 2
+tests/Run/reject/dim_type.c	elab	elab	0	line 2: 't' is declared with the types int[2] and unsigned int[2] (C17 6.7p4) | lunit0: file:redeclaration line 2
 tests/Run/reject/discard_const.c	elab	elab	0	line 2: in function 'main': initialization: the conversion from int const * to int * discards qualifiers (C17 6.5.16.1p1) | lunit0: ctx:initializer line 2
 tests/Run/reject/empty_decl.c	elab	elab	0	line 2: a declaration that declares nothing (C17 6.7p2) | lunit0: file:object line 2
 tests/Run/reject/enum_range.c	elab	elab	0	line 2: the value of the enumerator 'BIG' is not representable as an int (C17 6.7.2.2p2) | lunit0: file:enum-definition line 2
@@ -703,7 +711,7 @@ tests/Run/strings.c	inside	inside	0
 tests/Run/struct_copies.c	inside	inside	0	
 tests/Run/struct_no_value.c	inside	inside	0	
 tests/Run/structs.c	inside	inside	0	
-tests/Run/tentative.c	lunit	expr:object-type	11	statement: one [one : safecc.C.IntKind.int[0]]
+tests/Run/tentative.c	inside	inside	0	
 tests/Run/thread_local.c	inside	inside	0	
 tests/Run/trap/add.c	inside	inside	0	
 tests/Run/trap/div_min.c	inside	inside	0	

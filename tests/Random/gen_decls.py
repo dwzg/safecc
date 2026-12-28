@@ -7,8 +7,9 @@ not; objects and functions declared with extern in blocks; register and auto;
 compound literals outside functions; types that a typedef in a block defines;
 static assertions in blocks; bit-fields of the values of calls, of objects
 without an initializer, and in the initializers of static objects; functions that
-are only declared, whose names the program gives to other things as well; and
-pointers at file scope to a structure that is completed later. All behaviour is defined: arithmetic is unsigned, and
+are only declared, whose names the program gives to other things as well;
+pointers at file scope to a structure that is completed later; and arrays at file
+scope that are used before a declaration gives them a size. All behaviour is defined: arithmetic is unsigned, and
 converted by assignment.
 
 usage: gen_decls.py FROM TO DIR   writes DIR/rSSSS.c for the seeds FROM to TO-1
@@ -25,6 +26,7 @@ class Gen:
         self.n = 0
         # its own numbers, so that the rest of a program is that of its seed
         self.more = random.Random(f"more{seed}")
+        self.sizes = random.Random(f"sizes{seed}")
 
     def pick(self, xs):
         return self.r.choice(xs)
@@ -126,6 +128,29 @@ class Gen:
                      f"  _Bool full = tab[{m.randrange(3)}]; n1.last = head;",
                      f"  h = h * 7u + (unsigned)(tab[{k}]->v + 3 * head->v) + n1.last * 2u + n2.last + full * 5u;"]
 
+    def open(self):
+        """Arrays without a size: their declarations with a function that uses them, and the declarations that complete them."""
+        m = self.sizes
+        n = m.randrange(2, 6)
+        ints = ", ".join(str(m.randrange(90)) for _ in range(n))
+        ks = {
+            "oi": ("int", "[]", m.choice([f"[{n}] = {{ {ints} }}", f"[] = {{ {ints} }}", f"[{n}u] = {{ [1] = 7 }}", f"[{n}]"]), "(unsigned)oi[{i}]"),
+            "os": ("struct s", "[]", m.choice([f"[{n}]", "[] = { " + ", ".join(f"{{ {m.randrange(90)}, 1, {m.randrange(32)} }}" for _ in range(n)) + " }"]), "os[{i}].a + os[{i}].b"),
+            "oc": ("const char *const", "[]", "[] = { " + ", ".join(f'"{m.choice("abcxyz")}{k}"' for k in range(n)) + " }", "(unsigned)oc[{i}][1]"),
+            "om": ("unsigned", "[][2]", m.choice([f"[{n}][2]", f"[{n} + 1][2] = {{ {ints} }}", "[][2] = { " + ", ".join(f"{{ {k}, {m.randrange(90)} }}" for k in range(n)) + " }"]), "*(*(om + {i}) + 1)"),
+        }
+        first, last, use = [], [], []
+        for x in m.sample(sorted(ks), m.randrange(1, 5)):
+            t, d, full, e = ks[x]
+            first += [f"{m.choice(['', 'extern '])}{t} {x}{d};"] * m.choice([1, 1, 2])
+            last += [f"{t} {x}{full};"] + ([f"extern {t} {x}{d};"] if m.random() < 0.3 else [])
+            use.append(e.format(i=m.randrange(n)))
+            if t in ("int", "unsigned") and m.random() < 0.6:
+                use.append(f"(unsigned)++{x}{'[0]' if t == 'int' else '[1][0]'}")
+        first.append("int lone[];")
+        body = " ".join(f"h = h * 31u + ({u});" for u in use)
+        return first + [f"static unsigned opened(unsigned h) {{ {body} return h + (unsigned)lone[0]++; }}"], last
+
     def program(self):
         r = self.r
         self.args = {}
@@ -160,7 +185,8 @@ class Gen:
         k = next(i for i, l in enumerate(out) if l.startswith("struct link "))
         for d in self.unused():
             out.insert(self.more.randrange(k + 1, len(out) + 1), d)
-        out += protos + funs
+        first, last = self.open()
+        out += first + protos + funs
         m = ["int main(void)", "{", "  extern int later;", "  unsigned h = 17u;",
              f"  h += gs.b + gu.f; gs.a = {self.num()}u; gs.c = -3; gu.b.e = {r.randrange(16)};"]
         for i in range(len(funs)):
@@ -168,9 +194,16 @@ class Gen:
             if r.random() < 0.5:
                 m.append(f"  h ^= mk(h).b + (h % 3u ? mk(h + 1u) : mk(2)).b;")
         m += use
+        m += ["  h = opened(opened(h));"]
         m += ["  h += (unsigned)(ga[0] + gl[0] + later) + gs.a + (unsigned)chain.v[1] + (unsigned)*chain.next->v;",
               "  return (int)((h ^ h >> 8 ^ h >> 16) & 127u);", "}",
               f"int later = {r.randrange(50)};", "unsigned beyond(unsigned x) { return x >> 3; }"]
+        k = self.sizes.randrange(2)
+        if k:  # before main, or at the end
+            i = m.index("int main(void)")
+            m[i:i] = last
+        else:
+            m += last
         return "\n".join(out + m) + "\n"
 
 

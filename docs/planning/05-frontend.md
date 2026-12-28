@@ -447,6 +447,12 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
        structure, if nothing in between names it. `struct node;` stays in its place. An
        object of the structure type itself does not move: with internal linkage
        its type has to be complete where it is declared (§6.9.2p3).
+     - `dimUnit`: an array at file scope that is declared without a size, used, and completed
+       later, `extern int t[]; ... t[1] ... int t[2];`, gets the size in its first
+       declaration (§6.2.5p22), and a tentative definition `int t[];` that nothing
+       completes gets one element (§6.9.2p5). Not where an operand of `sizeof` or `&` names the array before it
+       is complete, for only there does the size matter (§6.3.2.1p3), nor
+       where the size names something or an initializer list does not show it.
      - `oldUnit`: a definition with an identifier list gets a prototype, and
        its calls a mark (`Ast.oldCallee`), if the unit has no other use of the
        function (§6.9.1p6). With the mark the types of the arguments have to

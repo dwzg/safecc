@@ -132,6 +132,8 @@ semantics already know (\lean{safecc/Front/Rewrite.lean} and
   typedef with the same declarator. The declaration then means nothing (§6.7p5, §6.9p5), but the elaborator still checks its type;
 \item \lean{laterUnit} moves the declaration of a pointer to a structure that is completed later behind the structure, if nothing
   in between names the pointer (§6.7.2.3p4);
+\item \lean{dimUnit} writes the size of an array at file scope in its first declaration, where \lean{extern int t[];} leaves it to a later
+  one (§6.2.5p22), if nothing before that takes the size or the address of the array, the only uses that depend on it (§6.3.2.1p3);
 \item \lean{oldUnit} writes a definition with an identifier list, \lean{int f(a) int a; \{...\}} (§6.9.1p6), with a
   prototype, if the unit uses \lean{f} only in calls with the right number of arguments, and marks these calls. A
   call without a prototype is undefined unless the promoted types of its arguments are those of the parameters

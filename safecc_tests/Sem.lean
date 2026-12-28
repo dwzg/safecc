@@ -3100,9 +3100,11 @@ def ltysOf (src : String) : Option (List CType) :=
 -- §6.9.2p5)
 #guard ltysOf "int a[]; int main(void) { return 0; }" == some [.array (.int .int) 1]
 #guard coreRun "int a[]; int main(void) { a[0] = 5; return a[0]; }" == some 5
--- before the end of the unit its type is incomplete (§6.2.5p22), which
--- expressions of the fragment do not use
-#guard ltysOf "int a[]; int main(void) { return a[0]; }" == none
+-- before the end of the unit its type is incomplete (§6.2.5p22): an expression may use it where the size does not matter, for then
+-- `Ast.dimUnit` writes the size in the first declaration
+#guard ltysOf "int a[]; int main(void) { return a[0]; }" == some [.array (.int .int) 1]
+#guard ltysOf "int a[]; int main(void) { return (&a)[0][0]; }" == none
+#guard ltysOf "int a[]; int main(void) { return sizeof a; }" == none
 -- an object declared with `extern` only is not defined by the unit (§6.9p5): the
 -- semantics leaves it out, and the unit may not use it
 #guard lobjsOf "extern int z; int main(void) { return 0; }" == some []
@@ -6824,8 +6826,16 @@ def everyday : List String := [
   "int foo(void); int foo(void);\nint main(void) { return 0; }",
   "struct list; static struct list *head; struct list { int v; struct list *next; }; int main(void) { return head != 0; }",
   "int main(void) { int a; int *p = &a; _Bool b = p; if (!b) return 1; b = p; return b != 1; }",
-  "static _Bool has(const int *p) { return p; } int main(void) { int a = 0; return !has(&a); }"]
+  "static _Bool has(const int *p) { return p; } int main(void) { int a = 0; return !has(&a); }",
+  "extern int t[]; static int f(void) { return t[1]; } int t[2] = {1, 2}; int main(void) { return f() - 2; }",
+  "extern const char *names[]; static char f(int i) { return names[i][0]; } const char *names[] = {\"ab\", \"c\"}; int main(void) { return f(1) - 'c' + (int)(sizeof names / sizeof names[0]) - 2; }",
+  "int one[]; int main(void) { return one[0]; }"]
 #guard everyday.all fun src => inRun src 0
+-- a tentative definition with internal linkage and an incomplete type is undefined (§6.9.2p3): the compiler takes it, the semantics does not
+#guard outRun "static int t[]; static int f(void) { return t[1]; } static int t[] = {1, 2}; int main(void) { return f() - 2; }" 0
+-- an array whose size or address is taken before it is complete, or whose size a name gives, keeps its declaration (`Ast.dimUnit`)
+#guard outRun "extern int t[]; static int f(void) { return (*&t)[1]; } int t[2] = {1, 2}; int main(void) { return f() - 2; }" 0
+#guard outRun "extern int t[]; static int f(void) { return t[1]; } enum { N = 2 }; int t[N] = {1, 2}; int main(void) { return f() - 2; }" 0
 -- a pointer is converted to no other integer type without a cast (§6.5.16.1p1), and to a bit-field of type `_Bool` not in the fragment
 #guard lunitOf "int main(void) { int a; int b = &a; return b; }" == none
 #guard lunitOf "static int f(int *p) { return p; } int main(void) { return f(0); }" == none
@@ -6837,10 +6847,6 @@ def everyday : List String := [
 def everydayOut : List (String × List String) := [
   ("declarators of parameters, and declarators in parentheses", [
     "static int inc(int x) { return x + 1; } static int app(int (*g)(int), int x) { return g(x); } static int call(int (*f)(int (*)(int), int), int x) { return f(inc, x); } int main(void) { return call(app, 2) - 3; }"]),
-  ("arrays of unknown size and incomplete structures at file scope", [
-    "extern int t[]; static int f(void) { return t[1]; } int t[2] = {1, 2}; int main(void) { return f() - 2; }",
-    "static int t[]; static int f(void) { return t[1]; } static int t[] = {1, 2}; int main(void) { return f() - 2; }",
-    "int one[]; int main(void) { return one[0]; }"]),
   ("type names with array and function declarators", [
     "static int f(int x) { return x; } int main(void) { return _Generic(&f, int (*)(int): 0, default: 1); }",
     "static void g(void) { ((void (*)(void))0)(); } int main(void) { return 0; }",

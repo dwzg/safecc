@@ -26,6 +26,7 @@ has none of the constructs is its own rewriting (`hoistUnit_same`,
 * `hoistUnit`: declarations with linkage in a block (§6.2.2p4, p5).
 * `idleUnit`: functions that are declared and neither defined nor used (§6.9p5).
 * `laterUnit`: pointers to a structure that is completed after them (§6.7.2.3p4).
+* `dimUnit`: arrays at file scope that are completed after a declaration without a size (§6.2.5p22).
 * `oldUnit`: functions that are defined with an identifier list (§6.9.1p6).
 * `storeUnit`: storage-class specifiers that say nothing (§6.7.1), and types
   that a typedef (§6.7.8) or the declaration of a qualified object (§6.7.3) in a block defines.
@@ -887,6 +888,133 @@ def Known.add (k : Known) (e : ExtDecl) : Known :=
 /-- What the declarations `tu` say of types. -/
 def Known.of (tu : TransUnit) : Known := tu.foldl Known.add {}
 
+/-! ## Arrays that are completed later
+
+`extern int t[]; ... t[1] ... int t[2] = {1, 2};` declares an array of unknown size, uses it, and completes its type with a later declaration
+(§6.2.5p22, §6.2.7p4). `int t[];` alone, a tentative definition, has the composite type at the end of the unit, and with that one element (§6.9.2p2, p5).
+Where an expression names the array, it is converted to a pointer to its first element (§6.3.2.1p3), which does not depend on the size. So the first
+declaration may give the size as well: that is `dimUnit`. The later declarations have to be compatible with it as before (§6.7p4, §6.7.6.2p6).
+* The array is not converted as the operand of `sizeof` and `&` (§6.3.2.1p3). `sizeof` of the incomplete type violates a constraint (§6.5.3.4p1), and so
+  does arithmetic on a pointer to it (§6.5.6p2). So no such operand names the array up to the declaration that completes it, with its initializer
+  (`ExtDecl.measures`).
+* The size that a later declaration writes names nothing, so it means the same earlier. If an initializer determines it (§6.7.9p22), the size is
+  the number of the items in the list, where each is certainly for one element (`Init.count?`).
+* No block declares the array with linkage: the type there may be another one (§6.2.7p4).
+* No declaration without a size has `static`: the type of a tentative definition with internal linkage has to be complete (§6.9.2p3), or the
+  behaviour is undefined. The compiler takes such a declaration, but the semantics gives it no meaning. -/
+
+/-- The identifier of an array next to it in a declarator, and the size in that array declarator (§6.7.6.2). -/
+def DirectDecl.firstDim : DirectDecl → Option (String × Option Expr)
+  | .array (.ident x) _ n => some (x, n)
+  | .array d _ _ => d.firstDim
+  | _ => Option.none
+
+/-- The declarator with the size `n` there. -/
+def DirectDecl.withDim (n : Expr) : DirectDecl → DirectDecl
+  | .array (.ident x) q _ => .array (.ident x) q (some n)
+  | .array d q m => .array (d.withDim n) q m
+  | d => d
+
+/-- The array that an external declaration declares, its first size and its initializer. -/
+def ExtDecl.array : ExtDecl → Option (String × Option Expr × Option Init)
+  | .decl _ (.decl ss [⟨.mk _ d, i⟩]) =>
+    if ss.any (fun
+      | .storage k => k != "extern" && k != "static"
+      | _ => false) then none else d.firstDim.map fun (x, n) => (x, n, i)
+  | _ => none
+
+/-- An expression without parentheses around it (§6.5.1p5). -/
+def Expr.bare : Expr → Expr
+  | .paren e => e.bare
+  | e => e
+
+/-- Whether an operand of `sizeof` or `&` in the external declaration is `x`, in parentheses or not (§6.3.2.1p3). -/
+def ExtDecl.measures (x : String) : ExtDecl → Bool :=
+  someX (fun
+    | .sizeofE e | .unary "&" e => match e.bare with
+      | .ident y => y == x
+      | _ => false
+    | _ => false) fun _ => false
+
+/-- The number of elements that an initializer gives an array of unknown size (§6.7.9p22), if the items of the list are certainly for one element each:
+none has a designator, and each has braces of its own (§6.7.9p20), or the elements, with the declaration specifiers `ss` and the pointers `q`, are
+scalars and the item is no string literal, which could be for the whole array (§6.7.9p14), unless they are pointers. -/
+def Init.count? (k : Known) (ss : List Spec) (q : List (List String)) (one : Bool) : Init → Option Nat
+  | .list items _ =>
+    if !items.isEmpty && items.all (fun
+        | .mk [] (.list ..) => true
+        | .mk [] (.expr e) => one && k.scalar false ss (.mk q (.ident "")) && (!q.isEmpty || match e.bare with
+          | .string _ => false
+          | _ => true)
+        | _ => false) then some items.length else none
+  | .expr _ => none
+
+/-- The size that an external declaration gives the array it declares, if `dimUnit` may write it in another declaration. -/
+def ExtDecl.dim? (k : Known) : ExtDecl → Option Expr
+  | .decl l (.decl ss [⟨.mk q d, i⟩]) =>
+    match (ExtDecl.decl l (.decl ss [⟨.mk q d, i⟩])).array with
+    | some (_, some n, _) => if (identsTree treeFuel n.raw).isEmpty then some n else none
+    | some (_, none, some i) =>
+      (i.count? k ss q (match d with
+        | .array (.ident _) _ _ => true
+        | _ => false)).map fun n => .const (.int n .int)
+    | _ => none
+  | _ => none
+
+/-- Whether an external declaration declares an array without a size and an initializer. -/
+def ExtDecl.openArray (e : ExtDecl) : Option String :=
+  match e.array with
+  | some (x, none, none) => some x
+  | _ => none
+
+/-- Whether the declaration specifiers of an external declaration have `static`. -/
+def ExtDecl.isStatic (e : ExtDecl) : Bool := e.specs.any fun
+  | .storage k => k == "static"
+  | _ => false
+
+/-- The arrays that the unit declares first without a size, and the size that they get. -/
+def openArrays (tu : TransUnit) : List (String × Expr) :=
+  match (tu.filterMap ExtDecl.openArray).eraseDups with
+  | [] => []
+  | xs =>
+    let k := Known.of tu
+    let links := (unitLinks tu).map (·.2.2.2)
+    xs.filterMap fun x =>
+      let ds := tu.zipIdx.filter fun (e, _) => e.name? == some x
+      match ds with
+      | [] => none
+      | (e, i) :: _ =>
+        let size := match ds.findSome? fun (e, j) => (e.dim? k).map (·, j) with
+          | some r => some r
+          | none =>
+            -- a tentative definition that nothing completes
+            if ds.all (fun (e, _) => e.openArray == some x) && ds.any fun (e, _) => e.specs.all fun
+                | .storage _ => false
+                | _ => true then some (.const (.int 1 .int), tu.length) else none
+        match size with
+        | some (n, j) =>
+          if e.openArray == some x && ds.all (fun (e, _) => e.openArray != some x || !e.isStatic) && !links.contains x && !((tu.drop i).take (j + 1 - i)).any (·.measures x) then some (x, n) else none
+        | none => none
+
+/-- The external declaration with the sizes `xs` for the arrays that it declares without one. -/
+def ExtDecl.withDim (xs : List (String × Expr)) (e : ExtDecl) : ExtDecl :=
+  match e.openArray.bind (xs.lookup ·), e with
+  | some n, .decl l (.decl ss [⟨.mk q d, i⟩]) => .decl l (.decl ss [⟨.mk q (d.withDim n), i⟩])
+  | _, _ => e
+
+/-- The translation unit with sizes for its `openArrays`, if it has one declarator in each declaration (`extSingle`) and is not too deep (`fitsUnit`). -/
+def dimUnit (tu : TransUnit) : TransUnit :=
+  match openArrays tu with
+  | [] => tu
+  | xs => if tu.all extSingle && fitsUnit tu then tu.map (·.withDim xs) else tu
+
+/-- A unit without such an array is its own `dimUnit`. -/
+theorem dimUnit_same {tu : TransUnit} (h : openArrays tu = []) : dimUnit tu = tu := by
+  rw [dimUnit, h]
+
+theorem dimUnit_multi {tu : TransUnit} (h : tu.all extSingle = false) : dimUnit tu = tu := by
+  unfold dimUnit; split <;> simp [h]
+
 /-! ## Functions defined with an identifier list
 
 `int f(a, b) int a; char *b; {...}` defines a function whose type has no prototype (§6.7.6.3p14, §6.9.1p6). `oldUnit`
@@ -950,11 +1078,6 @@ def ExtDecl.noDeclr : ExtDecl → ExtDecl
   | .fn l ss _ kr body => .fn l ss (.mk [] .none) kr body
   | .decl l (.decl ss _) => .decl l (.decl ss [])
   | e => e
-
-/-- Whether the declaration specifiers of an external declaration have `static`. -/
-def ExtDecl.isStatic (e : ExtDecl) : Bool := e.specs.any fun
-  | .storage k => k == "static"
-  | _ => false
 
 /-- Whether the type of a parameter is certainly its own default argument promotion (§6.5.2.2p6): that of a pointer, an
 array or a function, a structure or union type, or an arithmetic type of the rank of `int` or a higher one or `double`. -/
