@@ -81,6 +81,7 @@ tests/Run/ordinary/sorting.c
 tests/Run/ordinary/strings_by_hand.c
 tests/Run/ordinary/words.c
 tests/Run/param_or_type.c
+tests/Run/paren_name.c
 tests/Run/place_left.c
 tests/Run/pointers.c
 tests/Run/reject/reserved_enum.c
@@ -93,6 +94,7 @@ tests/Run/rewrite_h_inline.c
 tests/Run/rewrite_h_param_name.c
 tests/Run/rewrite_h_static.c
 tests/Run/rewrite_l_ok.c
+tests/Run/rewrite_o_old_style.c
 tests/Run/rewrite_p_label_member.c
 tests/Run/rewrite_p_proto_const.c
 tests/Run/rewrite_p_proto_names.c
