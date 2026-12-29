@@ -358,6 +358,7 @@ tests/Run/safe/zero/out_param_read.c
 tests/Run/safe/zero/pointer_partial.c
 tests/Run/safe/zero/recursive/calls.c
 tests/Run/safe/zero/types.c
+tests/Run/simplify_shapes.c
 tests/Run/sizeof_member.c
 tests/Run/static_bits_wide.c
 tests/Run/static_bits.c

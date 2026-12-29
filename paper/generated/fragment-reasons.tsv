@@ -710,6 +710,7 @@ tests/Run/scope_parameters.c	lunit	fundef:return-or-param-type	7	static int tag
 tests/Run/scope_statements.c	lunit	expr:sizeof-type	6	condition: sizeof(enum  {..}) [enum  {..}]
 tests/Run/scope_typedef.c	lunit	fundef:return-or-param-type	6	static int f
 tests/Run/scopes.c	lunit	file:object	10	static int table
+tests/Run/simplify_shapes.c	inside	inside	0	
 tests/Run/sizeof_member.c	inside	inside	0	
 tests/Run/static_bits_wide.c	inside	inside	0	
 tests/Run/static_bits.c	inside	inside	0	
