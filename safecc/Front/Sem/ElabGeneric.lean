@@ -150,7 +150,7 @@ theorem elab_generic {n : Nat} (ih : ElabAt dm σ ctx env n) {c0 : Ast.Expr}
   have ha2 := ha.keep k
   obtain ⟨rfl, rfl⟩ := genTypes_ok ha2.stag ha2.tdef hok h3
   dsimp only at he
-  rw [List.nil_append, genSel_eq hot hok, hi] at he
+  rw [List.nil_append, genSel_eq hok, hi] at he
   obtain ⟨hm, s4, s5, k4, hr4, k5⟩ := genValue_ok ih ha2 hall hsel he
   refine hr4.generic hval (k.trans k4) k5 fun m => ?_
   simp only [qrun, hcc, Option.bind_some, hi]

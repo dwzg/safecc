@@ -6075,6 +6075,31 @@ def tdParam : List (String × Int) := [
 #guard bothReject "typedef int A[]; int main(void) { A a; return 0; }"
 #guard bothReject "typedef int A[]; A a[2]; int main(void) { return 0; }"
 #guard bothReject "typedef int A[]; int main(void) { return sizeof(A); }"
+
+/-! ## Pointers to arrays of unknown size (§6.7.6.2p4) -/
+
+-- they point to an array of any size: the types are compatible (§6.7.6.2p6), so one is initialized with
+-- the address of the array, assigned (§6.5.16.1p1), passed (§6.5.2.2p7) and returned (§6.8.6.4p3)
+#guard inRun "int g[3] = { 1, 2, 3 }; int (*q)[] = &g; int main(void) { int (*p)[] = &g; int m[2] = { 4, 5 }; int s = (*p)[2] + **p + (*q)[1]; p = &m; return s + (*p)[1]; }" 11
+#guard inRun "int f(int (*a)[], int i) { return (*a)[i]; } int g(int (*a)[2]) { return (*a)[0]; } int main(void) { int m[2] = { 4, 5 }; int (*p)[] = &m; return f(&m, 1) * 10 + g(p); }" 54
+#guard inRun "typedef int (*row)[]; int m[2] = { 4, 5 }; row f(void) { return &m; } struct s { char (*t)[]; }; int main(void) { char c[] = \"ab\"; struct s v; v.t = &c; return (*f())[1] + ((*v.t)[1] == 'b'); }" 6
+-- the elements of the array may be arrays, but of a known size (§6.7.6.2p1)
+#guard inRun "int main(void) { int m[2][3] = { { 1, 2, 3 }, { 4, 5, 6 } }; int (*p)[][3] = &m; return (*p)[1][2]; }" 6
+#guard bothReject "int main(void) { int m[2][3]; int (*p)[2][] = &m; return 0; }"
+-- a compatible type is chosen by a generic selection (§6.5.1.1p3), and no two may be compatible (p2)
+#guard inRun "int main(void) { int m[2]; int (*p)[] = &m; return _Generic(p, int (*)[3]: 1, default: 2) * 10 + _Generic(&m, int (*)[3]: 1, int (*)[2]: 3, default: 2); }" 13
+#guard bothReject "int main(void) { return _Generic(1, int (*)[]: 1, int (*)[3]: 2, default: 3); }"
+-- a function may be called through a type compatible with its own, and not through another (§6.5.2.2p9)
+#guard inRun "typedef int (*row)[]; typedef int fn(row); int f(int (*a)[2]) { return (*a)[1]; } int main(void) { int m[2] = { 4, 5 }; fn *q = (fn *)f; return q(&m); }" 5
+#guard (lunitOf "typedef int (*row)[4]; typedef int fn(row); int f(int (*a)[2]) { return (*a)[1]; } int main(void) { int m[4] = { 4, 5 }; fn *q = (fn *)f; return q(&m); }").isSome
+#guard coreRunF "typedef int (*row)[4]; typedef int fn(row); int f(int (*a)[2]) { return (*a)[1]; } int main(void) { int m[4] = { 4, 5 }; fn *q = (fn *)f; return q(&m); }" == none
+-- the array has no size (§6.5.3.4p1), the pointer does not move (§6.5.6p2), and the elements have
+-- compatible types (§6.7.6.2p6)
+#guard bothReject "int main(void) { int m[2]; int (*p)[] = &m; return sizeof *p; }"
+#guard bothReject "int main(void) { int m[2]; int (*p)[] = &m; return p + 1 == 0; }"
+#guard bothReject "int main(void) { int m[2]; int (*p)[] = &m; p++; return 0; }"
+#guard bothReject "int main(void) { int m[2]; int (*p)[] = &m; return p[0][0]; }"
+#guard bothReject "int main(void) { long m[2]; int (*p)[] = &m; return 0; }"
 #guard bothReject "typedef int v[3]; int f(v a[2]); int f(int **a) { return 0; } int main(void) { return 0; }"
 
 /-! ### Scopes of parameters and of statements (§6.2.1p4, p7, §6.8.4p3, §6.8.5p5) -/

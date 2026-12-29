@@ -522,10 +522,10 @@ theorem stripDirectQuals_arrPtr : ∀ {dd : Ast.DirectDecl}, arrPtr dd = true �
     have := (stripDirectQuals_arrPtr (dd := d) (by simpa [arrPtr] using h)).1
     refine ⟨?_, by simp [bareDecl]⟩
     rw [stripDirectQuals, this]
-  | .array d [] (some _), h => by
+  | .array d [] _, h => by
     obtain ⟨h1, h2⟩ := stripDirectQuals_arrPtr (dd := d) (by simpa [arrPtr] using h)
     simp [stripDirectQuals, h1, h2, bareDecl]
-  | .ident _, h | .none, h | .paren (.mk [] _), h | .array _ (_ :: _) _, h | .array _ [] none, h
+  | .ident _, h | .none, h | .paren (.mk [] _), h | .array _ (_ :: _) _, h
   | .paren (.mk (_ :: _) .none), h => by simp [arrPtr] at h
 
 /-- The elaborator takes from a parameter's declarator of the fragment

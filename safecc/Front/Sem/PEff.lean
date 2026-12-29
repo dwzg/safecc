@@ -646,23 +646,31 @@ def genNames (σ : PEnv) (as : List Ast.GenericAssoc) : Bool := as.all fun
     | none => false
   | .mk none _ => true
 
+/-- Whether no two of the types are compatible (§6.2.7p1, §6.7.3p10), and one at most is
+missing. -/
+def genApart : List (Option (CType × Qual)) → Bool
+  | [] => true
+  | t :: ts => ts.all (fun u => match t, u with
+      | some (a, q), some (b, r) => !(q == r && compatible a b)
+      | none, none => false
+      | _, _ => true) && genApart ts
+
 /-- The generic associations `as` (§6.5.1.1) are of the fragment (`genNames`), no two
 of them specify compatible types, and one at most is the `default` one
-(§6.5.1.1p2). Two types of the fragment are compatible only if they are the same
-type (§6.2.7p1), as they have no array of unknown size, no function without a
-prototype and no enumerated type apart from `int`. -/
+(§6.5.1.1p2): types with other qualifiers are not compatible (§6.7.3p10). -/
 def genOk (σ : PEnv) (as : List Ast.GenericAssoc) : Bool :=
-  genNames σ as && decide ((as.map fun
+  genNames σ as && genApart (as.map fun
     | .mk (some tn) _ => ltyNameQ σ.stags σ.tds tn
-    | .mk none _ => none).Nodup)
+    | .mk none _ => none)
 
 /-- Which of the generic associations `as` a generic selection takes (§6.5.1.1p3),
 `ct` being the type of the controlling expression, converted as a value is
-(§6.5.1.1p2, §6.3.2.1p2–p4): the one whose type name names that type, without
-qualifiers, or else the one with `default`. -/
+(§6.5.1.1p2, §6.3.2.1p2–p4): the one whose type name names a type compatible with
+that type (§6.2.7p1), so without qualifiers (§6.7.3p10), or else the one with
+`default`. -/
 def genIx (σ : PEnv) (ct : CType) (as : List Ast.GenericAssoc) : Option Nat :=
   (as.findIdx? fun
-    | .mk (some tn) _ => ltyNameQ σ.stags σ.tds tn == some (ct, {})
+    | .mk (some tn) _ => (ltyNameQ σ.stags σ.tds tn).any fun t => t.2 == {} && compatible t.1 ct
     | .mk none _ => false).or
   (as.findIdx? fun
     | .mk (some _) _ => false
@@ -796,7 +804,7 @@ def qty : Ast.Expr → Option Cl
     | some c =>
       if op = "&" then
         match c with
-        -- (a pointer to an array of unknown size is not of the fragment)
+        -- (the address of an array of unknown size is not of the fragment)
         | .lv t q => if flexTy σ.tags t then none else some (.rv (.pointer q.quals t))
         -- `&` of a function designator: a pointer to the function
         -- (§6.5.3.2p1, p3)
@@ -804,7 +812,7 @@ def qty : Ast.Expr → Option Cl
       else if op = "*" then
         match c.vt with
         | .pointer q t =>
-          if objTy σ.tags t && volTy t (.of q) then some (.lv t (.of q))
+          if opTy σ.tags t && volTy t (.of q) then some (.lv t (.of q))
           -- a function designator (§6.5.3.2p4), converted to a pointer to
           -- the function (§6.3.2.1p4)
           else if fnTy σ.tags t then some (.rv (.pointer {} t))

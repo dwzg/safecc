@@ -59,7 +59,7 @@ theorem QL.slot (hs : PSane dm) (hc : ctx.dm = dm) (hx : TExt σ.tags ctx.tenv) 
   have hsz : sizeAlign ctx.dm ctx.tenv (.int .ullong) =
       some (szOf dm σ.tags (.int .ullong), dm.sizeOf .ullong) := by
     simp [sizeAlign, szOf, hc]
-  refine (QL.deref (QR.ptrCast (E := σ.tags) hc (sizeAlign_objTy_ext hx (.inr ht))
+  refine (QL.deref (QR.ptrCast (E := σ.tags) hc (sizeAlign_objTy_ext hx (.inr (opTy_of ht)))
     (QR.ptrAdd (σ := σ) hc hsz (QR.decay (q := {}) (QL.var hl)) (QR.const hc hr)) slotPtr)).mono
     fun m _ w m' fp hw => ?_
   unfold slotRun at hw

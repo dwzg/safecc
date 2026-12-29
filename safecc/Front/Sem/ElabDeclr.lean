@@ -1210,21 +1210,42 @@ theorem ldclD_elab {sz : Ast.Expr → Option Int} {st : String → Option (Compo
     rw [elabDirect.eq_def] at h
     exact ldcl_elab hsh hsz ht htd d tc n di s' x t c hd h
   | .array d q so, tc, n + 1, di, s', x, t, c, hd, h => by
-    obtain ⟨e, v, rfl, rfl, hsv, hv, hd⟩ : ∃ e v, so = some e ∧ q = [] ∧ sz e = some v ∧ 0 < v ∧
-        ldclD sz st td (.array tc.1 v.toNat, tc.2) d = some (x, t, c) := by
+    obtain ⟨e, v, rfl, rfl, hsv, hv, hd⟩ | ⟨rfl, rfl, hd0⟩ : (∃ e v, so = some e ∧ q = [] ∧ sz e = some v ∧ 0 < v ∧
+        ldclD sz st td (.array tc.1 v.toNat, tc.2) d = some (x, t, c)) ∨
+        so = none ∧ q = [] ∧ ldclD sz st td (.array tc.1 0, tc.2) d = some (x, t, c) := by
       cases q with
-      | cons _ _ => simp [ldclD] at hd
+      | cons _ _ => cases so <;> simp [ldclD] at hd
       | nil =>
         cases so with
-        | none => simp [ldclD] at hd
+        | none =>
+          simp only [ldclD] at hd
+          split at hd
+          · exact .inr ⟨rfl, rfl, hd⟩
+          · cases hd
         | some e =>
           simp only [ldclD] at hd
           split at hd
           · split at hd
             · rename_i v hsv hv
-              exact ⟨e, _, rfl, rfl, hsv, by simpa using (Bool.and_eq_true_iff.1 hv).1, hd⟩
+              exact .inl ⟨e, _, rfl, rfl, hsv, by simpa using (Bool.and_eq_true_iff.1 hv).1, hd⟩
             · cases hd
           · cases hd
+    rotate_left
+    · -- no size: an array of unknown size
+      rw [elabDirect.eq_def] at h
+      dsimp only at h
+      simp only [List.isEmpty_nil, Bool.not_true, Bool.false_eq_true, ↓reduceIte, bind,
+        StateT.bind, Except.bind] at h
+      rw [show isComplete tc.1 s = .ok ((sizeAlign s.dm s.tenv tc.1).isSome, s) from rfl] at h
+      dsimp only at h
+      split at h
+      · exact absurd h err_bind_ok
+      simp only [StateT.bind, get, getThe, MonadStateOf.get, StateT.get, pure, Except.pure,
+        bind, Except.bind] at h
+      split at h
+      · exact absurd h err_bind_ok
+      simp only [StateT.bind, StateT.pure, pure, Except.pure, bind, Except.bind] at h
+      exact ldclD_elab hsh hsz ht htd d (.array tc.1 0, tc.2) n di s' x t c hd0 h
     rw [elabDirect.eq_def] at h
     dsimp only at h
     simp only [List.isEmpty_nil, Bool.not_true, Bool.false_eq_true, ↓reduceIte, bind,

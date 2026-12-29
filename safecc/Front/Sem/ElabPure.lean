@@ -509,7 +509,7 @@ theorem elab_vol (hs : PSane dm) (hc : ctx.dm = dm) {N : Nat} (ih : ElabBelow dm
             obtain ⟨rfl, rfl⟩ := hb
             have hw := (qty_wf e hpe).vt
             rw [hvt] at hw
-            replace hw := objTy_ptr_old hw rfl
+            replace hw := objTy_ptr_comp hw
             rw [elabExpr] at he
             el_simp at he
             obtain ⟨⟨v0, s0⟩, h1, he⟩ := bind_ok.1 he
@@ -571,7 +571,7 @@ theorem elab_vol (hs : PSane dm) (hc : ctx.dm = dm) {N : Nat} (ih : ElabBelow dm
               obtain ⟨rfl, rfl⟩ := hb
               have hw := (qty_wf e hpe).vt
               rw [hvt] at hw
-              replace hw := objTy_ptr_old hw rfl
+              replace hw := objTy_ptr_comp hw
               rw [elabExpr] at he
               el_simp at he
               obtain ⟨⟨v0, s0⟩, h1, he⟩ := bind_ok.1 he
@@ -685,7 +685,7 @@ theorem elab_vol (hs : PSane dm) (hc : ctx.dm = dm) {N : Nat} (ih : ElabBelow dm
       · rename_i hot
         cases ht
         simp only [Bool.and_eq_true] at hot
-        have hnf : isFunc t = false := by cases t <;> first | rfl | simp [objTy] at hot
+        have hnf : isFunc t = false := by cases t <;> first | rfl | simp [opTy, objTy, flexTy] at hot
         have := derefEV_vol (b := b) t1 (by simpa using hf0) (ha.keep k1).guard (fun _ => hot.2) he
         simpa [hnf] using this
       · split at ht

@@ -348,10 +348,10 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
           Option.some.injEq] at ht
         obtain ⟨hot, rfl⟩ := ht
         replace hot := (Bool.and_eq_true_iff.1 hot).1
-        have hnd : fnPtrCl (some ce) = false := by simp [fnPtrCl, hvt, objTy_funTy hot]
+        have hnd : fnPtrCl (some ce) = false := by simp [fnPtrCl, hvt, opTy_funTy hot]
         rw [hvt] at t1 ev1 hw
-        have hnf : isFunc t = false := by cases t <;> first | rfl | simp [objTy] at hot
-        have hnv : (t == .void) = false := by cases t <;> first | rfl | simp [objTy] at hot
+        have hnf : isFunc t = false := by cases t <;> first | rfl | simp [opTy, objTy, flexTy] at hot
+        have hnv : (t == .void) = false := by cases t <;> first | rfl | simp [opTy, objTy, flexTy] at hot
         unfold derefEV at he
         simp only [t1, hnf, hnv, Bool.false_eq_true, ite_false, bind, StateT.bind, get, getThe,
           MonadStateOf.get, StateT.get, pure, StateT.pure, Except.pure, Except.bind, hg, Bool.false_and] at he
@@ -650,7 +650,7 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
             intro q t h hf
             rcases objTy_ptr.1 h with (rfl | h) | ⟨h, -⟩
             · cases hf
-            · rw [objTy_funTy h] at hf; cases hf
+            · rw [opTy_funTy h] at hf; cases hf
             · exact h
           simp only [tA, tB, isFloat, isArith, Bool.or_false, Bool.false_and, Bool.false_eq_true,
             ↓reduceIte] at he
@@ -709,7 +709,7 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
             intro q h
             rcases objTy_ptr.1 h with (rfl | h) | ⟨h, -⟩
             · cases hfa
-            · rw [objTy_funTy h] at hfa; cases hfa
+            · rw [opTy_funTy h] at hfa; cases hfa
             · exact h
           obtain rfl := hpq wa
           obtain rfl := hpq wb
@@ -913,7 +913,7 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
               obtain ⟨rfl, rfl⟩ := hb
               have hw := (qty_wf e hpe).vt
               rw [hvt] at hw
-              replace hw := objTy_ptr_old hw rfl
+              replace hw := objTy_ptr_comp hw
               rw [elabExpr] at he
               el_simp at he
               obtain ⟨⟨v0, s0⟩, h1, he⟩ := bind_ok.1 he
@@ -998,7 +998,7 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
                   obtain ⟨rfl, rfl⟩ := hb
                   have hw := (qty_wf e hpe).vt
                   rw [hvt'] at hw
-                  replace hw := objTy_ptr_old hw rfl
+                  replace hw := objTy_ptr_comp hw
                   rw [elabExpr] at he
                   el_simp at he
                   obtain ⟨⟨v0, s0⟩, h1, he⟩ := bind_ok.1 he
@@ -1142,7 +1142,7 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
           simp only [Bool.and_eq_true] at hb
           obtain ⟨⟨⟨hobj, -⟩, -⟩, hqa⟩ := hb
           obtain ⟨fe, ces, k, rfl, hF, hQ⟩ := elab_callP hs hc ih ha hq hvt hobj hqa he
-          refine ⟨k, rfl, rfl, NVOk.of rfl (by cases r <;> rfl), rfl, (QR.callP (σ := σ) hF hQ fun g hg => ?_).mono
+          refine ⟨k, rfl, rfl, NVOk.of rfl (by cases r <;> rfl), rfl, (QR.callP (σ := σ) hF hQ (objTy_fnPtr hobj).1 fun g r ps hg => ?_).mono
             fun m _ x m' fp hx => ⟨fp, ?_⟩⟩
           · have := ha.sigs g r ps hg; rwa [ha.dm] at this
           · simpa only [qrun_callId, callRun, hf, hq, hvt, Option.map_some, Bool.false_eq_true,

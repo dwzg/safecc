@@ -134,7 +134,7 @@ theorem linkedUnit_loops {t : Target} {pf : Platform} {frame : String → Nat}
           have := hok g f' hg
           rw [show corePtr ctx g = q by simp [corePtr, hq]] at this
           exact ⟨q, hq, this⟩) st hsto _ hdev qs hql
-        exact ⟨fd, _, ids, mb, by unfold act; rw [show List.map (·.2) f.params = f.tys from rfl, hent], hag.loop ih _ _ _ hmb hturn⟩
+        exact ⟨fd, _, ids, mb, by unfold act; rw [show List.map (·.2) f.params = f.tys from rfl, hent (coreFunType f.ret f.tys false) (callable_refl ..)], hag.loop ih _ _ _ hmb hturn⟩
     have hok := hcalls d call hJ
     -- the core function `main`
     obtain ⟨fd, hfd, hfdn⟩ : ∃ fd ∈ funs, fd.name = "main" := by

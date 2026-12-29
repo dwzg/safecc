@@ -222,16 +222,23 @@ theorem objTy_isSome {E : TypeEnv} : ∀ t, objTy E t = true → (sizeAlign dm E
 /-- What a pointer type of the fragment points to: `void` or an object
 type of the fragment (§6.2.5p20). -/
 theorem objTy_ptee {E : TypeEnv} {q : Quals} {u : CType} (h : objTy E (.pointer q u) = true)
-    (hf : funTy u = false) : u = .void ∨ objTy E u = true :=
+    (hf : funTy u = false) : u = .void ∨ opTy E u = true :=
   objTy_ptr_nfun h hf
 
 /-- `void` and the object types of the fragment of the structure and
 union types `E` have the size and alignment they have in `E` in any
 extension of `E` (§6.2.1p4). -/
 theorem sizeAlign_objTy_ext {E E' : TypeEnv} (hx : TExt E E') {t : CType}
-    (h : t = .void ∨ objTy E t = true) : sizeAlign dm E' t = sizeAlign dm E t := by
+    (h : t = .void ∨ opTy E t = true) : sizeAlign dm E' t = sizeAlign dm E t := by
   rcases h with rfl | h
   · rfl
+  simp only [opTy, Bool.or_eq_true] at h
+  rcases h with h | h
+  rotate_left
+  · unfold flexTy at h
+    split at h
+    · simp [sizeAlign]
+    · cases h
   · obtain ⟨r, hr⟩ := Option.isSome_iff_exists.1 (objTy_isSome (dm := dm) t h)
     rw [hr, sizeAlign_ext hx t hr]
 
@@ -239,7 +246,7 @@ theorem sizeAlign_objTy_ext {E E' : TypeEnv} (hx : TExt E E') {t : CType}
 type of the fragment, or a function type of the fragment with no
 qualifiers (§6.2.5p20, §6.7.3p9). -/
 theorem objTy_ptee' {E : TypeEnv} {q : Quals} {u : CType} (h : objTy E (.pointer q u) = true) :
-    (u = .void ∨ objTy E u = true) ∨ (q = {} ∧ fnTy E u = true) := by
+    (u = .void ∨ opTy E u = true) ∨ (q = {} ∧ fnTy E u = true) := by
   rcases objTy_ptr.1 h with (rfl | h) | h
   · exact .inl (.inl rfl)
   · exact .inl (.inr h)
@@ -1578,7 +1585,8 @@ def FitsAll (dm : DataModel) : List CType → List SV → Prop
   | t :: ts, v :: vs => Fits dm t v ∧ FitsAll dm ts vs
   | _, _ => False
 
-/-- The core function at `p`, called with the type `fty`, does what
+/-- The core function at `p`, of the type `fty`, called through any type
+compatible with that (`callable`, §6.5.2.2p9), does what
 `call` says: on values of the types `ps` of its parameters, in a small
 memory, where `call` gives a memory and a value, if any, the core call,
 with enough fuel for that run, gives the same memory and a value; where
@@ -1589,8 +1597,8 @@ core's value is not used. -/
 def CallOk (dm : DataModel) (ctx : Ctx Stmt) (fty : CType) (p : Pointer) (r : CType)
     (ps : List CType) (call : List SV → Mem → Except Err (Option SV × Mem)) : Prop :=
   ∀ m, Small dm ctx m → ∀ vs, FitsAll dm ps vs → ∀ ov m', call vs m = .ok (ov, m') →
-    Small dm ctx m' ∧ ∃ w N, (∀ f, N ≤ f →
-      callFun ctx f fty (.ptr p) (List.zipWith toVal ps vs) m = .ok (w, m')) ∧
+    Small dm ctx m' ∧ ∃ w N, (∀ T, callable fty T = true → ∀ f, N ≤ f →
+      callFun ctx f T (.ptr p) (List.zipWith toVal ps vs) m = .ok (w, m')) ∧
       ∀ v, ov = some v → Fits dm r v ∧ w = toVal r v
 
 /-- The flexible array members of the structure types of `σ`
@@ -1776,7 +1784,9 @@ theorem objTy_ext {E E' : TypeEnv} (hx : TExt E E') : ∀ t, objTy E t = true �
   | .pointer q t, h => by
     rw [objTy_ptr] at h ⊢
     rcases h with h2 | ⟨h1, h2⟩
-    · exact .inl (h2.imp id (objTy_ext hx t))
+    · refine .inl (h2.imp id fun h2 => ?_)
+      simp only [opTy, Bool.or_eq_true] at h2 ⊢
+      exact h2.imp (objTy_ext hx t) (flexTy_ext hx t)
     · exact .inr ⟨h1, fnTy_ext hx t h2⟩
   | .array t n, h => by
     simp only [objTy, Bool.and_eq_true] at h ⊢
@@ -1786,6 +1796,13 @@ theorem objTy_ext {E E' : TypeEnv} (hx : TExt E E') : ∀ t, objTy E t = true �
     obtain ⟨ci, hci⟩ := h
     exact ⟨ci, hx k tag ci hci⟩
   | .void, h | .float _, h | .function .., h => h
+
+theorem flexTy_ext {E E' : TypeEnv} (hx : TExt E E') : ∀ t, flexTy E t = true → flexTy E' t = true
+  | .array t 0, h => by
+    simp only [flexTy] at h ⊢
+    exact objTy_ext hx t h
+  | .array _ (_ + 1), h | .int _, h | .pointer .., h | .composite .., h | .void, h | .float _, h | .function .., h => by
+    simp [flexTy] at h
 
 theorem fnTy_ext {E E' : TypeEnv} (hx : TExt E E') : ∀ t, fnTy E t = true → fnTy E' t = true
   | .function r ps v, h => by
@@ -1801,16 +1818,10 @@ theorem parTys_ext {E E' : TypeEnv} (hx : TExt E E') : ∀ ts, parTys E ts = tru
     exact ⟨⟨h.1.1, objTy_ext hx t h.1.2⟩, parTys_ext hx ts h.2⟩
 end
 
-theorem flexTy_ext {E E' : TypeEnv} (hx : TExt E E') {t : CType} (h : flexTy E t = true) : flexTy E' t = true := by
-  unfold flexTy at h ⊢
-  split at h
-  · exact objTy_ext hx _ h
-  · cases h
-
 theorem tdTy_ext {E E' : TypeEnv} (hx : TExt E E') {t : CType} {c : Qual} (h : tdTy E t c = true) :
     tdTy E' t c = true := by
   simp only [tdTy, Bool.or_eq_true, Bool.and_eq_true] at h ⊢
-  exact h.imp (fun h => h.imp_left fun h => h.imp (objTy_ext hx t) fun h => ⟨fnTy_ext hx t h.1, h.2⟩) (flexTy_ext hx)
+  exact h.imp (fun h => h.imp_left fun h => h.imp (objTy_ext hx t) fun h => ⟨fnTy_ext hx t h.1, h.2⟩) (flexTy_ext hx t)
 
 /-- What the elaborator has of the program but for its structure and
 union types, and for its objects only which names they may have
@@ -2110,21 +2121,27 @@ theorem addEV_ip {a b : EV} {q : Quals} {t : CType} {k : IntKind} (ha : a.t = .i
   unfold addEV; rw [ha, hb]
 
 /-- `*p` without the checks of the safe profile. -/
-theorem derefEV_eq {p : EV} {q : Quals} {t : CType} (hp : p.t = .pointer q t)
-    (hot : objTy σ.tags t = true) (s : Elab.St) (hg : s.guard = false) :
+theorem derefEV_op {p : EV} {q : Quals} {t : CType} (hp : p.t = .pointer q t)
+    (hot : opTy σ.tags t = true) (s : Elab.St) (hg : s.guard = false) :
     derefEV p s = .ok (
       { e := .deref p.e, t := t, lv := true, const := q.const, volatile := q.volatile }, s) := by
-  have hnf : isFunc t = false := by cases t <;> first | rfl | simp [objTy] at hot
-  have hnv : (t == .void) = false := by cases t <;> first | rfl | simp [objTy] at hot
+  have hnf : isFunc t = false := by cases t <;> first | rfl | simp [opTy, objTy, flexTy] at hot
+  have hnv : (t == .void) = false := by cases t <;> first | rfl | simp [opTy, objTy, flexTy] at hot
   unfold derefEV
   simp only [hp, hnf, hnv, Bool.false_eq_true, ite_false, bind, StateT.bind, get, getThe,
     MonadStateOf.get, StateT.get, pure, StateT.pure, Except.pure, Except.bind, hg, Bool.false_and]
+
+theorem derefEV_eq {p : EV} {q : Quals} {t : CType} (hp : p.t = .pointer q t)
+    (hot : objTy σ.tags t = true) (s : Elab.St) (hg : s.guard = false) :
+    derefEV p s = .ok (
+      { e := .deref p.e, t := t, lv := true, const := q.const, volatile := q.volatile }, s) :=
+  derefEV_op hp (opTy_of hot) s hg
 
 theorem pdKind_eq : ptrdiffKind dm = pdKind dm := rfl
 
 /-- The type a pointer of the fragment points to, an object type or
 `void` (§6.2.5p19, p20), is compatible with itself (§6.2.7p1). -/
-theorem compatible_ptee {t : CType} (_ : (t == .void || objTy σ.tags t) = true) :
+theorem compatible_ptee {t : CType} (_ : (t == .void || opTy σ.tags t) = true) :
     compatible t t = true :=
   compatible_refl t
 
@@ -2135,11 +2152,11 @@ theorem compatible_ptr {q : Quals} {t : CType} (_ : objTy σ.tags (.pointer q t)
   compatible_refl t
 
 /-- The type a pointer of the fragment points to is not a function type. -/
-theorem ptee_isFunc {t : CType} (h : (t == .void || objTy σ.tags t) = true) : isFunc t = false := by
-  cases t <;> simp_all [objTy, isFunc]
+theorem ptee_isFunc {t : CType} (h : (t == .void || opTy σ.tags t) = true) : isFunc t = false := by
+  cases t <;> simp_all [opTy, objTy, flexTy, isFunc]
 
 theorem cmpEV_ptr {op : DataModel.CmpOp} {a b : EV} {qa qb : Quals} {t : CType}
-    (ha : a.t = .pointer qa t) (hb : b.t = .pointer qb t) (hot : (t == .void || objTy σ.tags t) = true)
+    (ha : a.t = .pointer qa t) (hb : b.t = .pointer qb t) (hot : (t == .void || opTy σ.tags t) = true)
     (s : Elab.St) :
     cmpEV op a b s = .ok ({ e := .ptrCmp op a.e b.e, t := tInt }, s) := by
   have hnf : isFunc t = false := ptee_isFunc hot
@@ -3015,7 +3032,7 @@ theorem elab_ptr (hs : PSane dm) (hc : ctx.dm = dm) :
               obtain ⟨rfl, rfl⟩ := hb
               have hw := (pty_wf e hpe).vt
               rw [hvt] at hw
-              replace hw := objTy_ptr_old hw rfl
+              replace hw := objTy_ptr_comp hw
               rw [elabExpr] at he
               el_simp at he
               obtain ⟨⟨v0, s0⟩, h1, he⟩ := bind_ok.1 he

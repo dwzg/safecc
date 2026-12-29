@@ -158,7 +158,7 @@ theorem prog_main (hs : PSane dm) (hc : ctx.dm = dm) {frame : String → Nat} {�
   obtain ⟨hv, rfl⟩ := hw v rfl
   rw [hret] at hv
   refine ⟨hv, N, fun n hn => ?_⟩
-  have := hN n hn
+  have := hN _ (callable_refl ..) n hn
   rwa [htys, hret] at this
 
 end safecc.Front.Sem

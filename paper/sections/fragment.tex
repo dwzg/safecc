@@ -97,7 +97,8 @@ Declarations & Block-scope objects of integer, pointer, structure or
   anonymous members, bit-fields laid out as the psABI says, alignment
   specifiers of members and of objects of static storage duration, flexible
   array members at file scope; enumerations; typedef names, also of array
-  types of unknown size;
+  types of unknown size; pointers to arrays of unknown size, which take
+  pointers to arrays of any size;
   several declarators per declaration, through \lean{Ast.splitUnit}.\\
 Program & \lean{int main(void)} and \lean{int main(int argc, char
   **argv)}, called with \lean{argc} 0 and \lean{argv} pointing to a null
@@ -120,6 +121,8 @@ Front-end corners & Alignment specifiers of automatic objects;
   functions with more than eight parameters, compound
   literals at file scope and block-scope \lean{extern} where the conditions of
   \cref{sec:elaborator} do not hold; pointers to flexible array members;
+  comparisons, differences and \lean{?:} of pointers to types that are compatible and not the same, and
+  functions declared again with such types;
   generic selections that give a structure value, those whose type names have
   function or array declarators, and those in other constant expressions than
   the row above names; functions called without a prototype, but for those defined with an identifier list that

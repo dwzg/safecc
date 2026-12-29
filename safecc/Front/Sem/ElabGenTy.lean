@@ -22,59 +22,6 @@ theorem genOk_names {as : List Ast.GenericAssoc} (h : genOk σ as = true) : genN
   simp only [genOk, Bool.and_eq_true] at h
   exact h.1
 
-mutual
-/-- Two types of which each is `void`, an object type or a function type of the
-fragment are compatible only if they are the same (§6.2.7p1). -/
-theorem compatible_eq {E : TypeEnv} : ∀ {t u : CType}, (t = .void ∨ objTy E t = true ∨ fnTy E t = true) →
-    (u = .void ∨ objTy E u = true ∨ fnTy E u = true) → (compatible t u = true ↔ t = u)
-  | .array a n, u, ht, hu => by
-    have ha : n ≠ 0 ∧ objTy E a = true := by simpa [objTy, fnTy] using ht
-    cases u with
-    | array b m =>
-      have hb : m ≠ 0 ∧ objTy E b = true := by simpa [objTy, fnTy] using hu
-      have := compatible_eq (.inr (.inl ha.2)) (.inr (.inl hb.2))
-      simp [compatible, this, ha.1, hb.1, and_comm]
-    | _ => simp [compatible]
-  | .pointer q a, u, ht, hu => by
-    have key : ∀ {q : Quals} {a : CType}, (.pointer q a = CType.void ∨ objTy E (.pointer q a) = true ∨
-        fnTy E (.pointer q a) = true) → (a = .void ∨ objTy E a = true ∨ fnTy E a = true) := by
-      intro q a h
-      simp only [reduceCtorEq, objTy, fnTy, false_or, Bool.false_eq_true, or_false, Bool.or_eq_true, beq_iff_eq,
-        Bool.and_eq_true] at h
-      rcases h with (h | h) | ⟨-, h⟩
-      · exact .inl h
-      · exact .inr (.inl h)
-      · exact .inr (.inr h)
-    cases u with
-    | pointer r b => simp [compatible, compatible_eq (key ht) (key hu)]
-    | _ => simp [compatible]
-  | .function r ps v, u, ht, hu => by
-    have key : ∀ {r : CType} {ps : List CType} {v : Bool}, (.function r ps v = CType.void ∨
-        objTy E (.function r ps v) = true ∨ fnTy E (.function r ps v) = true) →
-        v = false ∧ (r = .void ∨ objTy E r = true ∨ fnTy E r = true) ∧ parTys E ps = true := by
-      intro r ps v h
-      simp only [reduceCtorEq, objTy, Bool.false_eq_true, false_or] at h
-      obtain ⟨r', ps', e, -, hr, hp⟩ := fnTy_fun h
-      cases e
-      exact ⟨rfl, hr.imp id fun h => .inl h.2, hp⟩
-    obtain ⟨rfl, hr, hp⟩ := key ht
-    cases u with
-    | function r' ps' v' =>
-      obtain ⟨rfl, hr', hp'⟩ := key hu
-      simp [compatible, compatible_eq hr hr', compatibles_eq hp hp']
-    | _ => simp [compatible]
-  | .void, u, _, _ | .int _, u, _, _ | .float _, u, _, _ | .composite .., u, _, _ => by
-    cases u <;> simp [compatible]
-
-theorem compatibles_eq {E : TypeEnv} : ∀ {ts us : List CType}, parTys E ts = true → parTys E us = true →
-    (compatibles ts us = true ↔ ts = us)
-  | [], [], _, _ => by simp [compatibles]
-  | t :: ts, u :: us, ht, hu => by
-    simp only [parTys, Bool.and_eq_true] at ht hu
-    simp [compatibles, compatible_eq (.inr (.inl ht.1.2)) (.inr (.inl hu.1.2)), compatibles_eq ht.2 hu.2]
-  | [], _ :: _, _, _ | _ :: _, [], _, _ => by simp [compatibles]
-end
-
 /-- The type that the elaborator has for a generic association, one of those that
 `genNames` takes. -/
 def genTy (σ : PEnv) : Ast.GenericAssoc → Option QType
@@ -116,12 +63,12 @@ theorem genTypes_ok {n : Nat} {s s' : Elab.St}
 
 /-- The elaborator takes the association that the surface semantics takes
 (§6.5.1.1p3). -/
-theorem genSel_eq {ct : CType} (hc : objTy σ.tags ct = true) {as : List Ast.GenericAssoc} (ho : genNames σ as = true) :
+theorem genSel_eq {ct : CType} {as : List Ast.GenericAssoc} (ho : genNames σ as = true) :
     genSel ct (as.map (genTy σ)) = genIx σ ct as := by
   have h1 : ∀ a ∈ as, (match genTy σ a with
       | some t => !t.const && !t.volatile && compatible t.ty ct
       | none => false) = (match a with
-      | .mk (some tn) _ => ltyNameQ σ.stags σ.tds tn == some (ct, ({} : Qual))
+      | .mk (some tn) _ => (ltyNameQ σ.stags σ.tds tn).any fun t => t.2 == {} && compatible t.1 ct
       | .mk none _ => false) := by
     intro a ha
     have hk := List.all_eq_true.1 ho a ha
@@ -131,10 +78,8 @@ theorem genSel_eq {ct : CType} (hc : objTy σ.tags ct = true) {as : List Ast.Gen
     | some tn =>
       simp only at hk ⊢
       rcases hq : ltyNameQ σ.stags σ.tds tn with _ | ⟨t, qc, qv⟩ <;> simp only [hq, Bool.false_eq_true] at hk
-      have := compatible_eq (.inr (.inl hk)) (.inr (.inl hc))
-      simp only [genTy, hq]
-      rw [Bool.eq_iff_iff]
-      cases qc <;> cases qv <;> simp [this]
+      simp only [genTy, hq, Option.any_some]
+      cases qc <;> cases qv <;> first | rfl | simp
   have h2 : ∀ a ∈ as, (genTy σ a).isNone = (match a with
       | .mk (some _) _ => false
       | .mk none _ => true) := by

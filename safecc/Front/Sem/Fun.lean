@@ -229,7 +229,7 @@ declarators around it (§6.7.6.2p1, §6.7.6.3): `(*x)[n]`, `(*x)(params)`. -/
 def arrPtr : Ast.DirectDecl → Bool
   | .paren (.mk (_ :: _) (.ident _)) => true
   | .paren (.mk (_ :: _) d) => arrPtr d
-  | .array d [] (some _) => arrPtr d
+  | .array d [] _ => arrPtr d
   | .func d _ _ => arrPtr d
   | _ => false
 
@@ -237,7 +237,7 @@ def arrPtr : Ast.DirectDecl → Bool
 * a function, `T x(params)`, whose return and parameter types are those of a function declaration of the
   fragment (`lprotoDecl`): the parameter is adjusted to a pointer to the function (§6.7.6.3p8); or
 * a pointer to an array or to a function, `T (*x)[n]` (`arrPtr`), as in a declaration of the fragment (`ldeclr`), whose sizes are
-  integer constant expressions greater than zero.
+  integer constant expressions greater than zero, or missing (§6.7.6.2p4).
 Its identifier, its type, and whether it is `const`-qualified. -/
 def lparam (dm : DataModel) (ec : String → Option Int) (st : String → Option (CompositeKind × String))
     (td : String → Option (CType × Qual)) (p : Ast.Param) : Option (String × CType × Bool) :=

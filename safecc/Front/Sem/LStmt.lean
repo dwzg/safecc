@@ -276,8 +276,9 @@ in a function that returns one; a pointer in a function that returns a `_Bool` (
 to an object of the pointer return type, of that type or, where one of
 the two points to `void`, of another (`ptrAsg`); or a null pointer
 constant in a function that returns a pointer (§6.8.6.4p1, p3,
-§6.5.16.1p1, §6.3.2.3p3). A pointer return type points to `void` or to
-an object type of the types in scope (§6.2.5p1, §6.7.2.3p4), or to a
+§6.5.16.1p1, §6.3.2.3p3). A pointer return type points to `void`, to
+an object type of the types in scope (§6.2.5p1, §6.7.2.3p4) or an array of
+unknown size (`opTy`), or to a
 function type of the fragment (`fnTy`), which the
 declarations of the fragment always give. -/
 def retOk (e : Ast.Expr) : Bool :=
@@ -288,7 +289,7 @@ def retOk (e : Ast.Expr) : Bool :=
     | .int k, .pointer .. => k == .bool
     | .float k, .int _ | .float k, .float _ => fragFlt k
     | .pointer q u, .pointer .. =>
-      ptrAsg σ.ret cl.vt false (voidNull dm σ e == some true) && (u == .void || objTy σ.tags u || q == {} && fnTy σ.tags u)
+      ptrAsg σ.ret cl.vt false (voidNull dm σ e == some true) && (u == .void || opTy σ.tags u || q == {} && fnTy σ.tags u)
     | .composite .., .composite .. => σ.ret == cl.vt
     | .pointer .., .int _ => nullConst dm σ e
     | _, _ => false
@@ -652,8 +653,8 @@ def ldcl (sz : Ast.Expr → Option Int) (st : String → Option (CompositeKind �
     (td : String → Option (CType × Qual)) : CType × Qual → Ast.Declarator → Option (String × CType × Qual)
   | tc, .mk ptrs d => if ptrs.all pquOk && !restrictFn tc.1 ptrs then ldclD sz st td (ptrDecl tc ptrs) d else none
 
-/-- `ldcl` for a direct declarator, from the outside in: an array of `sz` elements, more than none, of a type that an array may
-have (`lelTy`, §6.7.6.2p1), whose qualifiers are those of the elements (§6.7.3p9); a function that returns neither an array nor a
+/-- `ldcl` for a direct declarator, from the outside in: an array of `sz` elements, more than none, or of an unknown number of
+them, which is the incomplete type `.array t 0` (§6.7.6.2p4), of a type that an array may have (`lelTy`, §6.7.6.2p1), whose qualifiers are those of the elements (§6.7.3p9); a function that returns neither an array nor a
 function (`retTy`, §6.7.6.3p1), with a parameter type list of the fragment and no ellipsis (`lprotoParams`), whose
 return type is unqualified (§6.7.6.3p5); a declarator in parentheses (§6.7.6p6); the identifier. -/
 def ldclD (sz : Ast.Expr → Option Int) (st : String → Option (CompositeKind × String))
@@ -664,6 +665,7 @@ def ldclD (sz : Ast.Expr → Option Int) (st : String → Option (CompositeKind 
     match sz e with
     | some v => if 0 < v && lelTy tc.1 then ldclD sz st td (.array tc.1 v.toNat, tc.2) d else none
     | none => none
+  | tc, .array d [] none => if lelTy tc.1 then ldclD sz st td (.array tc.1 0, tc.2) d else none
   | tc, .func d pps false =>
     match lprotoParams st td pps with
     | some ts => if retTy tc.1 && decide (pps.filterMap paramIdent).Nodup then ldclD sz st td (.function tc.1 ts false, {}) d else none

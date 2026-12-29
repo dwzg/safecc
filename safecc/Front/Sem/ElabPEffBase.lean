@@ -173,7 +173,7 @@ arguments, then the call (§6.5.2.2p10). -/
 theorem QR.call {core : Ident} {p : Pointer} {fty r : CType} {ps : List CType} {ces : List Expr}
     {R : Mem → Except Err (List SV × Mem × BFoot)} {call : List SV → Mem → Except Err (Option SV × Mem)}
     (hp : ctx.funPtrs.lookup core = some p) (hR : QArgs dm ctx env ces ps R)
-    (hc : CallOk dm ctx fty p r ps call) :
+    (hc : CallOk dm ctx fty p r ps call) (hfn : callable fty fty = true := by exact callable_refl ..) :
     QR dm ctx env (.call fty (.funcAddr core) ces) r (qcall R call) := by
   intro m hm v m' fp h
   unfold qcall at h
@@ -190,7 +190,7 @@ theorem QR.call {core : Ident} {p : Pointer} {fty r : CType} {ps : List CType} {
   obtain ⟨g, rfl⟩ : ∃ g, f = g + 2 := ⟨f - 2, by omega⟩
   rw [evalRv]
   simp only [evalRv, funcVal, hp, act, bind, StateT.bind, Except.bind, pure, StateT.pure,
-    Except.pure, hN1 (g + 1) (by omega), hN2 (g + 1) (by omega)]
+    Except.pure, hN1 (g + 1) (by omega), hN2 fty hfn (g + 1) (by omega)]
 
 /-- A call of the core function at `p`, the address of `core`, as a void
 expression (§6.3.2.2p1): the arguments, then the call (§6.5.2.2p10),
@@ -198,7 +198,7 @@ whose value, if any, is discarded (§6.5.2.2p5, §6.9.1p12). -/
 theorem QD.call {core : Ident} {p : Pointer} {fty r : CType} {ps : List CType} {ces : List Expr}
     {R : Mem → Except Err (List SV × Mem × BFoot)} {call : List SV → Mem → Except Err (Option SV × Mem)}
     (hp : ctx.funPtrs.lookup core = some p) (hR : QArgs dm ctx env ces ps R)
-    (hc : CallOk dm ctx fty p r ps call) :
+    (hc : CallOk dm ctx fty p r ps call) (hfn : callable fty fty = true := by exact callable_refl ..) :
     QD dm ctx env (.call fty (.funcAddr core) ces) (qcallD R call) := by
   intro m hm v m' fp h
   unfold qcallD at h
@@ -212,7 +212,7 @@ theorem QD.call {core : Ident} {p : Pointer} {fty r : CType} {ps : List CType} {
   obtain ⟨g, rfl⟩ : ∃ g, f = g + 2 := ⟨f - 2, by omega⟩
   rw [evalRv]
   simp only [evalRv, funcVal, hp, act, bind, StateT.bind, Except.bind, pure, StateT.pure,
-    Except.pure, hN1 (g + 1) (by omega), hN2 (g + 1) (by omega)]
+    Except.pure, hN1 (g + 1) (by omega), hN2 fty hfn (g + 1) (by omega)]
 
 /-- The function a pointer points to, in a memory where the functions are
 where the core program has them (`FunsAt`): the core program's pointer
@@ -258,7 +258,7 @@ theorem objTy_fnPtr {E : TypeEnv} {pq : Quals} {r : CType} {ps : List CType}
     ps.length ≤ 8 ∧ ∀ t ∈ ps, valTy t = true ∧ objTy E t = true := by
   rcases objTy_ptr.1 h with (h | h) | ⟨-, h⟩
   · cases h
-  · simp [objTy] at h
+  · simp [opTy, objTy, flexTy] at h
   obtain ⟨r', ps', e, h8, -, hp⟩ := fnTy_fun h
   simp only [CType.function.injEq] at e
   obtain ⟨rfl, rfl, -⟩ := e
@@ -271,7 +271,7 @@ theorem callVia_run {F : Mem → Except Err (SV × Mem × BFoot)}
     {vs : List SV} {m1 : Mem} {fp : BFoot} {ov : Option SV} {m2 : Mem}
     (e1 : qargsCons F R m = .ok (vs, m1, fp)) (e2 : callVia σ r ps vs m1 = .ok (ov, m2)) :
     ∃ fv m0 f0 vs' f1 g, F m = .ok (fv, m0, f0) ∧ R m0 = .ok (vs', m1, f1) ∧
-      fnOfPtr m1 fv.toPtr = some g ∧ σ.sigs g = some (r, ps) ∧ σ.call g vs' m1 = .ok (ov, m2) := by
+      fnOfPtr m1 fv.toPtr = some g ∧ sigFits σ g r ps = true ∧ σ.call g vs' m1 = .ok (ov, m2) := by
   unfold qargsCons at e1
   obtain ⟨⟨fv, m0, f0⟩, eF, e1⟩ := qbind_ok.1 e1
   obtain ⟨⟨vs', m1', f1⟩, eR, e1⟩ := qbind_ok.1 e1
@@ -291,15 +291,73 @@ theorem callVia_run {F : Mem → Except Err (SV × Mem × BFoot)}
     exact ⟨fv, m0, f0, vs', f1, g, eF, eR, hg, hs, e2⟩
   · simp [throw, throwThe, MonadExceptOf.throw] at e2
 
+/-- The type of the definition of a function that may be called through a type
+(`sigFits`). -/
+theorem sigFits_some {g : String} {r : CType} {ps : List CType} (h : sigFits σ g r ps = true) :
+    ∃ s, σ.sigs g = some s ∧ callable (.function s.1 s.2 false) (.function r ps false) = true := by
+  unfold sigFits at h
+  cases hs : σ.sigs g with
+  | none => simp [hs] at h
+  | some s => exact ⟨s, rfl, by simpa [hs] using h⟩
+
+/-- A value of a type is one of a type that may stand for it (§6.5.2.2p9), and the
+core has the same value for it. -/
+theorem sameSlot_fits {t u : CType} (h : sameSlot t u = true) (v : SV) :
+    (Fits dm u v ↔ Fits dm t v) ∧ toVal u v = toVal t v := by
+  by_cases hp : ∃ q a, u = .pointer q a
+  · obtain ⟨q, a, rfl⟩ := hp
+    obtain ⟨q', a', rfl⟩ := sameSlot_ptr h
+    cases v <;> simp [Fits, toVal]
+  · rw [sameSlot_eq h fun q a e => hp ⟨q, a, e⟩]
+    exact ⟨Iff.rfl, rfl⟩
+
+theorem sameSlots_fits : ∀ {ts us : List CType}, sameSlots ts us = true → ∀ {vs : List SV}, FitsAll dm us vs →
+    FitsAll dm ts vs ∧ List.zipWith toVal us vs = List.zipWith toVal ts vs
+  | [], [], _, _, h => ⟨h, rfl⟩
+  | t :: ts, u :: us, h, vs, hf => by
+    simp only [sameSlots, Bool.and_eq_true] at h
+    cases vs with
+    | nil => exact hf.elim
+    | cons v vs =>
+      obtain ⟨h1, h2⟩ := sameSlots_fits h.2 hf.2
+      have h3 := sameSlot_fits (dm := dm) h.1 v
+      exact ⟨⟨h3.1.1 hf.1, h1⟩, by simp only [List.zipWith_cons_cons, h2, h3.2]⟩
+  | [], _ :: _, h, _, _ | _ :: _, [], h, _, _ => by simp [sameSlots] at h
+
+/-- A function called through a type compatible with its own (§6.5.2.2p9): values of the
+parameter types of that type are values of its parameter types, and what it returns is a
+value of the type that the call has. -/
+theorem CallOk.through {p : Pointer} {r r' : CType} {ps ps' : List CType}
+    {call : List SV → Mem → Except Err (Option SV × Mem)}
+    (hc : CallOk dm ctx (Elab.coreFunType r' ps' false) p r' ps' call)
+    (hcl : callable (.function r' ps' false) (.function r ps false) = true) (h8 : ps.length ≤ 8) :
+    ∀ m, Small dm ctx m → ∀ vs, FitsAll dm ps vs → ∀ ov m', call vs m = .ok (ov, m') →
+      Small dm ctx m' ∧ ∃ w N, (∀ f, N ≤ f →
+        callFun ctx f (Elab.coreFunType r ps false) (.ptr p) (List.zipWith toVal ps vs) m = .ok (w, m')) ∧
+        ∀ v, ov = some v → Fits dm r v ∧ w = toVal r v := by
+  intro m hm vs hvs ov m' h
+  have hcl' := hcl
+  simp only [callable, Bool.and_eq_true, beq_self_eq_true, and_true] at hcl'
+  obtain ⟨hr, hps⟩ := hcl'
+  have h8' : ps'.length ≤ 8 := by rw [sameSlots_length hps]; exact h8
+  obtain ⟨hvs', hz⟩ := sameSlots_fits hps hvs
+  obtain ⟨hm', w, N, hN, hw⟩ := hc m hm vs hvs' ov m' h
+  refine ⟨hm', w, N, fun f hf => ?_, fun v hv => ?_⟩
+  · rw [hz]
+    exact hN _ (by simpa [Elab.coreFunType, Elab.regParams, Elab.hasBlock, h8, h8', Nat.not_lt.2 h8, Nat.not_lt.2 h8'] using hcl) f hf
+  · have h3 := sameSlot_fits (dm := dm) hr v
+    exact ⟨h3.1.2 (hw v hv).1, by rw [(hw v hv).2, h3.2]⟩
+
 /-- A call through the value of the core expression `fe` of a pointer
 type, to a function of the return type `r` and the parameter types `ps`:
 the pointer, then the arguments, then the call (§6.5.2.2p1, p10) of the
-function the pointer points to, whose type is that of the call
+function the pointer points to, whose type is compatible with that of the call
 (`callVia`, §6.5.2.2p9), which is the core function of its name. -/
 theorem QR.callP {fe : Expr} {q : Quals} {t r : CType} {ps : List CType} {ces : List Expr}
     {F : Mem → Except Err (SV × Mem × BFoot)} {R : Mem → Except Err (List SV × Mem × BFoot)}
     (hF : QR dm ctx env fe (.pointer q t) F) (hR : QArgs dm ctx env ces ps R)
-    (hsig : ∀ g, σ.sigs g = some (r, ps) → ∀ vs m ov m', σ.call g vs m = .ok (ov, m') →
+    (h8 : ps.length ≤ 8)
+    (hsig : ∀ g r ps, σ.sigs g = some (r, ps) → ∀ vs m ov m', σ.call g vs m = .ok (ov, m') →
       ∃ p, ctx.funPtrs.lookup g = some p ∧
         CallOk dm ctx (Elab.coreFunType r ps false) p r ps (σ.call g)) :
     QR dm ctx env (.call (Elab.coreFunType r ps false) fe ces) r
@@ -315,10 +373,11 @@ theorem QR.callP {fe : Expr} {q : Quals} {t r : CType} {ps : List CType} {ces : 
   obtain ⟨fv, m0, f0, vs', f1, g, eF, eR, hg, hs, ec⟩ := callVia_run e1 e2
   obtain ⟨-, hm0, N0, hN0⟩ := hF m hm fv m0 f0 eF
   obtain ⟨fvs, hm1, N1, hN1⟩ := hR m0 hm0 vs' m1 f1 eR
-  obtain ⟨p, hp, hc⟩ := hsig g hs _ _ _ _ ec
+  obtain ⟨⟨r0, ps0⟩, hg0, hcl⟩ := sigFits_some hs
+  obtain ⟨p, hp, hc⟩ := hsig g r0 ps0 hg0 _ _ _ _ ec
   rw [hm1.2.1.fnOfPtr hg] at hp
   cases hp
-  obtain ⟨hm2, w, N2, hN2, hw⟩ := hc m1 hm1 vs' fvs _ m2 ec
+  obtain ⟨hm2, w, N2, hN2, hw⟩ := hc.through hcl h8 m1 hm1 vs' fvs _ m2 ec
   obtain ⟨fv', rfl⟩ := hw _ rfl
   refine ⟨fv', hm2, max (max N0 N1) N2 + 2, fun f hf => ?_⟩
   obtain ⟨g, rfl⟩ : ∃ g, f = g + 2 := ⟨f - 2, by omega⟩
@@ -332,7 +391,8 @@ expression (§6.3.2.2p1): its value, if any, is discarded (§6.5.2.2p5,
 theorem QD.callP {fe : Expr} {q : Quals} {t r : CType} {ps : List CType} {ces : List Expr}
     {F : Mem → Except Err (SV × Mem × BFoot)} {R : Mem → Except Err (List SV × Mem × BFoot)}
     (hF : QR dm ctx env fe (.pointer q t) F) (hR : QArgs dm ctx env ces ps R)
-    (hsig : ∀ g, σ.sigs g = some (r, ps) → ∀ vs m ov m', σ.call g vs m = .ok (ov, m') →
+    (h8 : ps.length ≤ 8)
+    (hsig : ∀ g r ps, σ.sigs g = some (r, ps) → ∀ vs m ov m', σ.call g vs m = .ok (ov, m') →
       ∃ p, ctx.funPtrs.lookup g = some p ∧
         CallOk dm ctx (Elab.coreFunType r ps false) p r ps (σ.call g)) :
     QD dm ctx env (.call (Elab.coreFunType r ps false) fe ces)
@@ -346,10 +406,11 @@ theorem QD.callP {fe : Expr} {q : Quals} {t r : CType} {ps : List CType} {ces : 
   obtain ⟨fv, m0, f0, vs', f1, g, eF, eR, hg, hs, ec⟩ := callVia_run e1 e2
   obtain ⟨-, hm0, N0, hN0⟩ := hF m hm fv m0 f0 eF
   obtain ⟨fvs, hm1, N1, hN1⟩ := hR m0 hm0 vs' m1 f1 eR
-  obtain ⟨p, hp, hc⟩ := hsig g hs _ _ _ _ ec
+  obtain ⟨⟨r0, ps0⟩, hg0, hcl⟩ := sigFits_some hs
+  obtain ⟨p, hp, hc⟩ := hsig g r0 ps0 hg0 _ _ _ _ ec
   rw [hm1.2.1.fnOfPtr hg] at hp
   cases hp
-  obtain ⟨hm2, w, N2, hN2, -⟩ := hc m1 hm1 vs' fvs _ m2 ec
+  obtain ⟨hm2, w, N2, hN2, -⟩ := hc.through hcl h8 m1 hm1 vs' fvs _ m2 ec
   refine ⟨hm2, max (max N0 N1) N2 + 2, fun f hf => ⟨w, ?_⟩⟩
   obtain ⟨g, rfl⟩ : ∃ g, f = g + 2 := ⟨f - 2, by omega⟩
   rw [evalRv]
@@ -3262,8 +3323,8 @@ theorem cmpEV_nullp {op : DataModel.CmpOp} {a b : EV} {q : Quals} {t : CType} {k
 p6). -/
 theorem cmpEV_void {op : DataModel.CmpOp} {a b : EV} {qa qb : Quals} {ta tb : CType}
     (ha : a.t = .pointer qa ta) (hb : b.t = .pointer qb tb) (hop : op = .eq ∨ op = .ne)
-    (hv : ta = .void ∨ tb = .void) (hwa : (ta == .void || objTy σ.tags ta) = true)
-    (hwb : (tb == .void || objTy σ.tags tb) = true) (s : Elab.St) :
+    (hv : ta = .void ∨ tb = .void) (hwa : (ta == .void || opTy σ.tags ta) = true)
+    (hwb : (tb == .void || opTy σ.tags tb) = true) (s : Elab.St) :
     cmpEV op a b s = .ok ({ e := .ptrCmp op a.e b.e, t := tInt }, s) := by
   have hfa := ptee_isFunc hwa
   have hfb := ptee_isFunc hwb
@@ -3972,7 +4033,10 @@ theorem qty_wf : ∀ (e : Ast.Expr) {c : Cl}, qty dm σ e = some c → c.WFx σ.
       · split at h
         · split at h
           · split at h
-            · rename_i ho; cases h; exact Cl.WF.x (c := .lv _ _) (Bool.and_eq_true_iff.1 ho)
+            · rename_i ho
+              cases h
+              rw [Bool.and_eq_true, opTy, Bool.or_comm] at ho
+              exact ho
             · split at h
               · rename_i ho
                 cases h
@@ -4079,12 +4143,14 @@ theorem qty_wf : ∀ (e : Ast.Expr) {c : Cl}, qty dm σ e = some c → c.WFx σ.
           rotate_left
           · simp only [condPtr, ↓reduceIte, Option.map_some, Option.some.injEq] at h
             subst h
-            have nf : ∀ {t : CType}, (t = .void ∨ objTy σ.tags t = true) → fnTy σ.tags t = true →
+            have nf : ∀ {t : CType}, (t = .void ∨ opTy σ.tags t = true) → fnTy σ.tags t = true →
                 False := by
               intro t h1 h2
               rcases h1 with rfl | h1
               · simp [fnTy] at h2
-              · rw [fnTy_objTy h2] at h1; cases h1
+              · have h1 := opTy_funTy h1
+                obtain ⟨_, _, rfl, -⟩ := fnTy_fun h2
+                cases h1
             rcases objTy_ptr.1 wa with h1 | ⟨rfl, h1⟩ <;>
               rcases objTy_ptr.1 wb with h2 | ⟨rfl, h2⟩
             · exact objTy_ptr.2 (.inl h1)
@@ -4096,9 +4162,11 @@ theorem qty_wf : ∀ (e : Ast.Expr) {c : Cl}, qty dm σ e = some c → c.WFx σ.
           simp only [condPtr] at h
           split at h
           · cases h
-            simp [Cl.WFx, objTy, wa]
-          · split at h <;> (try split at h) <;> cases h <;>
-              simp [Cl.WFx, objTy, wa, wb]
+            exact objTy_ptr.2 (.inl (by simpa using wa))
+          · split at h <;> (try split at h) <;> cases h <;> first
+              | exact objTy_ptr.2 (.inl (by simpa using wa))
+              | exact objTy_ptr.2 (.inl (by simpa using wb))
+              | exact objTy_ptr.2 (.inl (.inl rfl))
         · split at h
           · cases h; exact wb
           · split at h
@@ -4588,8 +4656,7 @@ p2, p7), or gives the null pointer of the type for a null pointer
 constant of type `void *` (§6.3.2.3p3). -/
 theorem convertTo_vptr {v : EV} {q r : Quals} {a b : CType}
     (ht : v.t = .pointer r b) (hne : CType.pointer r b ≠ .pointer q a)
-    (hv : (a == b || (a == .void && !funTy b) || (b == .void && !funTy a)) = true)
-    (ha : (a == .void || objTy σ.tags a) = true)
+    (hv : (compatible a b || (a == .void && !funTy b) || (b == .void && !funTy a)) = true)
     (hq : ((q.const || !r.const) && (q.volatile || !r.volatile)) = true) {w : String} {s : Elab.St} :
     convertTo (.pointer q a) v w s =
       .ok (if v.nullVoid then .nullPtr (.pointer q a) else .cast v.t (.pointer q a) v.e, s) := by
@@ -4598,12 +4665,7 @@ theorem convertTo_vptr {v : EV} {q r : Quals} {a b : CType}
   · simp only [Bool.not_eq_true] at hn
     have hc : (compatible a b || (a == .void && !isFunc b) || (b == .void && !isFunc a)) = true := by
       have e : ∀ t : CType, funTy t = isFunc t := fun t => by cases t <;> rfl
-      by_cases hab : a = b
-      · subst hab
-        simp [compatible_ptee ha]
-      · have hab' : (a == b) = false := by simpa using hab
-        rw [hab', Bool.false_or] at hv
-        rw [← e, ← e, Bool.or_assoc, hv, Bool.or_true]
+      rwa [← e, ← e]
     have hq' : ((r.const && !q.const) || (r.volatile && !q.volatile)) = false := by
       revert hq
       cases q.const <;> cases r.const <;> cases q.volatile <;> cases r.volatile <;> decide
@@ -6089,7 +6151,7 @@ theorem elab_bfStruct (hs : PSane dm) (hc : ctx.dm = dm) {e : Ast.Expr} {arrow :
     obtain ⟨rfl, rfl⟩ := hbase
     have hw := (qty_wf e hq).vt
     rw [hvt] at hw
-    replace hw := objTy_ptr_old hw rfl
+    replace hw := objTy_ptr_comp hw
     rw [elabExpr] at he
     el_simp at he
     obtain ⟨⟨v0, s0⟩, h1, he⟩ := bind_ok.1 he
@@ -6160,7 +6222,7 @@ theorem QR.ptrConvert (hc : ctx.dm = dm) {a : Ast.Expr} {c : Cl} {s : Elab.St} {
     (hvt : c.vt = .pointer r' b) (t2 : v.t = .pointer r' b)
     (ev2 : QR dm ctx env v.e (.pointer r' b) fun m => qval dm σ m a)
     (hok : ptrAsg (.pointer q u) (.pointer r' b) nz nv0 = true) (hnv : nv0 = true → v.nullVoid = true) {w : String} {e : Expr} {s3 : Elab.St}
-    (hu : (u = .void ∨ objTy σ.tags u = true) ∨ (q = {} ∧ fnTy σ.tags u = true))
+    (hu : (u = .void ∨ opTy σ.tags u = true) ∨ (q = {} ∧ fnTy σ.tags u = true))
     (h3 : convertTo (.pointer q u) v w s = .ok (e, s3)) :
     s3 = s ∧ QR dm ctx env e (.pointer q u) (ptrConvRun dm (σ.fpAt dm a) (.pointer q u) (qty dm σ a)
       fun m => qval dm σ m a) := by
@@ -6187,7 +6249,7 @@ theorem QR.ptrConvert (hc : ctx.dm = dm) {a : Ast.Expr} {c : Cl} {s : Elab.St} {
       obtain ⟨rfl, rfl⟩ := h3
       rw [ptrConvRun_ne _ hmap hne]
       exact ⟨rfl, QR.nullVoidConv ev2⟩
-    have hok' : ((u == b || (u == .void && !funTy b) || (b == .void && !funTy u)) &&
+    have hok' : ((compatible u b || (u == .void && !funTy b) || (b == .void && !funTy u)) &&
         ((q.const || !r'.const) && (q.volatile || !r'.volatile))) = true := by
       have : nv0 = false := by
         cases e : nv0
@@ -6195,37 +6257,7 @@ theorem QR.ptrConvert (hc : ctx.dm = dm) {a : Ast.Expr} {c : Cl} {s : Elab.St} {
         · exact absurd (hnv e) hn
       simpa [ptrAsg, hne, this, and_assoc] using hok
     rw [Bool.and_eq_true] at hok'
-    -- a pointer to a function is converted only to its own type
-    have hfu : funTy u = false := by
-      cases hfu : funTy u
-      · rfl
-      exfalso
-      have hfq : fnTy σ.tags u = true ∧ q = {} := by
-        rcases hu with (rfl | h) | ⟨h1, h2⟩
-        · simp [funTy] at hfu
-        · rw [objTy_funTy h] at hfu; cases hfu
-        · exact ⟨h2, h1⟩
-      obtain ⟨hfn, rfl⟩ := hfq
-      have hb : b = u := by
-        have := hok'.1
-        simp only [Bool.or_eq_true, beq_iff_eq, Bool.and_eq_true, Bool.not_eq_true'] at this
-        rcases this with (h | ⟨rfl, -⟩) | ⟨rfl, h⟩
-        · exact h.symm
-        · simp [funTy] at hfu
-        · rw [hfu] at h; cases h
-      subst hb
-      rcases objTy_ptr.1 hw with (h | h) | ⟨rfl, -⟩
-      · subst h; simp [funTy] at hfu
-      · rw [fnTy_objTy hfn] at h; cases h
-      · exact hne rfl
-    replace hu : u = .void ∨ objTy σ.tags u = true := by
-      rcases hu with h | ⟨-, h⟩
-      · exact h
-      · obtain ⟨r, ps, rfl, -⟩ := fnTy_fun h
-        cases hfu
-    have hu' : (u == .void || objTy σ.tags u) = true := by
-      rcases hu with rfl | h <;> simp [*]
-    rw [convertTo_vptr t2 hne hok'.1 hu' hok'.2] at h3
+    rw [convertTo_vptr t2 hne hok'.1 hok'.2] at h3
     simp only [Except.ok.injEq, Prod.mk.injEq] at h3
     obtain ⟨rfl, rfl⟩ := h3
     rw [ptrConvRun_ne _ hmap hne]
@@ -6237,7 +6269,7 @@ theorem QR.ptrConvert (hc : ctx.dm = dm) {a : Ast.Expr} {c : Cl} {s : Elab.St} {
       cases h1
       rw [h2] at ev2
       exact QR.nullVoidConv ev2
-    · exact QR.ptrCast hc (sizeAlign_objTy_ext ha.ctenv hu) ev2 _
+    · exact QR.ptrCast hc (sizeAlign_ptee_ext (q := q) ha.ctenv (objTy_ptr.2 hu)) ev2 _
 
 /-- A pointer operand of a conditional operator converted to the pointer
 type `T` of the result (§6.5.15p6): a null pointer constant `(void *)0`
@@ -6247,7 +6279,7 @@ theorem QR.condPtrArm (hc : ctx.dm = dm) {x : Ast.Expr} {cx : Cl} {s : Elab.St}
     (hp : qty dm σ x = some cx) (ha : PAgrees dm σ s ctx env) {v : EV} (nv : NVOk x v = true)
     {q r' : Quals} {u b : CType} (hvt : cx.vt = .pointer r' b) (t2 : v.t = .pointer r' b)
     (ev : QR dm ctx env v.e (.pointer r' b) fun m => qval dm σ m x)
-    (hu : v.nullVoid = true ∨ CType.pointer r' b = .pointer q u ∨ u = .void ∨ objTy σ.tags u = true) :
+    (hu : v.nullVoid = true ∨ CType.pointer r' b = .pointer q u ∨ u = .void ∨ opTy σ.tags u = true) :
     QR dm ctx env (if v.nullVoid then .nullPtr (.pointer q u)
         else if CType.pointer r' b == .pointer q u then v.e
         else .cast (.pointer r' b) (.pointer q u) v.e) (.pointer q u)
@@ -6308,8 +6340,8 @@ semantics' (`voidNull`, `nv_voidNull`). -/
 theorem condPtr_sel {a1 b1 : EV} {x y : Ast.Expr} {qa qb : Quals} {ta tb T : CType}
     (nvA : ∀ b, voidNull dm σ x = some b → a1.nullVoid = b)
     (nvB : ∀ b, voidNull dm σ y = some b → b1.nullVoid = b)
-    (wa : (ta == .void || objTy σ.tags ta) = true)
-    (wb : (tb == .void || objTy σ.tags tb) = true)
+    (wa : (ta == .void || opTy σ.tags ta) = true)
+    (wb : (tb == .void || opTy σ.tags tb) = true)
     (hT : condPtr qa ta qb tb (voidNull dm σ x) (voidNull dm σ y) = some T) :
     ∃ q u, T = .pointer q u ∧
       (if a1.nullVoid = true then StateT.pure (CType.pointer
@@ -7852,7 +7884,7 @@ theorem elab_callT (hs : PSane dm) (hc : ctx.dm = dm) {N : Nat} (ih : ElabBelow 
     rw [rval_plain rfl rfl, Except.ok.injEq, Prod.mk.injEq] at h2
     obtain ⟨rfl, rfl⟩ := h2
     refine ⟨k, ?_, fun hv => vcallOk_retP hv hf (by rw [hq]; exact congrArg some hvt)⟩
-    have := QD.callP (σ := σ) hF hQ fun g hg => by
+    have := QD.callP (σ := σ) (r := r) hF hQ (objTy_fnPtr hobj).1 fun g r ps hg => by
       have := ha.sigs g r ps hg; rwa [ha.dm] at this
     simpa only [qdisc, callRun, hf, hq, hvt, Option.map_some, ↓reduceIte, qval] using this
 
@@ -7882,7 +7914,7 @@ theorem elab_derefFn (hs : PSane dm) (hc : ctx.dm = dm) {e : Ast.Expr} {ce c : C
   split at hf'
   · rename_i q t hvt
     simp only [Option.some.injEq] at hvt
-    have hno : objTy σ.tags t = false := by cases t <;> simp_all [funTy, objTy]
+    have hno : opTy σ.tags t = false := by cases t <;> simp_all [funTy, opTy, flexTy, objTy]
     simp only [qty, hq, show ("*" : String) ≠ "&" by decide, ite_false, ite_true, hvt, hno,
       Bool.false_and, Bool.false_eq_true, Option.ite_none_right_eq_some, Option.some.injEq] at ht
     obtain ⟨-, rfl⟩ := ht
@@ -7891,7 +7923,7 @@ theorem elab_derefFn (hs : PSane dm) (hc : ctx.dm = dm) {e : Ast.Expr} {ce c : C
     obtain rfl : q = {} := by
       rcases objTy_ptr.1 hw with (rfl | h) | ⟨h, -⟩
       · cases hf'
-      · rw [hno] at h; cases h
+      · rw [opTy_funTy h] at hf'; cases hf'
       · exact h
     have hfn : isFunc t = true := by cases t <;> first | rfl | simp [funTy] at hf'
     unfold derefEV at he

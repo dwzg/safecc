@@ -193,7 +193,8 @@ the provenance, since the lowering of 64-bit integers on RV32 can give a pointer
 no object lies in a region (\lean{Mem.Paged.off}). Bounds are checked per allocation, not per
 subobject (§6.5.6p8). An automatic \lean{const} object can be written
 through a cast (§6.7.3p6). A dangling pointer value can still be read
-and copied (§6.2.4p2). There is no effective-type rule (§6.5p7). A bit-field
+and copied (§6.2.4p2). There is no effective-type rule (§6.5p7). A pointer that is not aligned may be converted
+to a pointer to an incomplete structure or to an array of unknown size (§6.3.2.3p7); an access through it is checked. A bit-field
 that was never set reads as 0, because no byte can have only some bits
 indeterminate (§6.3.2.1p2). A floating value assigned to a bit-field is converted
 to the declared type and then cut to the width; if the type of the bit-field is

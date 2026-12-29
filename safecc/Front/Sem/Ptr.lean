@@ -266,7 +266,7 @@ def funTy : CType → Bool
 mutual
 /-- The object types of the fragment, for the structure and union types
 `E`: integer types, the floating types `fragFlt`, pointers to them or to `void`, qualified or
-not, and unqualified pointers to a function type of the fragment
+not, or to an array of unknown size of them (`flexTy`), and unqualified pointers to a function type of the fragment
 (`fnTy`; a function type has no qualifiers, §6.7.3p9) (§6.2.5p19, p20,
 p28),
 arrays of a known positive length of them, and complete structure and
@@ -278,10 +278,20 @@ a pointer to a function is not dereferenced to an lvalue (§6.5.3.2p4)
 nor moved (§6.5.6p2). -/
 def objTy (E : TypeEnv) : CType → Bool
   | .int _ => true
-  | .pointer q t => t == .void || objTy E t || q == {} && fnTy E t
+  | .pointer q t => t == .void || objTy E t || flexTy E t || q == {} && fnTy E t
   | .array t n => n != 0 && objTy E t
   | .composite k tag => (E.find? k tag).isSome
   | .float k => fragFlt k
+  | _ => false
+
+/-- Whether `t` is an array type of unknown size (§6.2.5p22, §6.7.6.2p4), as that of a
+flexible array member (§6.7.2.1p18), with elements of an object type of the fragment
+(`objTy`). An lvalue of such a type is converted to a pointer to the first element
+(§6.3.2.1p3); its size is not known (§6.5.3.4p1). A parameter declared with such a type,
+which a typedef name may name, is a pointer to the elements (§6.7.6.3p7), and an initializer
+completes the type of an object (§6.7.9p22). -/
+def flexTy (E : TypeEnv) : CType → Bool
+  | .array t 0 => objTy E t
   | _ => false
 
 /-- The function types of the fragment, for the structure and union
@@ -329,15 +339,11 @@ def incTd : CType → Qual → Bool
   | .function _ _ false, c => c == {}
   | _, _ => false
 
-/-- Whether `t` is an array type of unknown size (§6.2.5p22, §6.7.6.2p4), as that of a
-flexible array member (§6.7.2.1p18), with elements of an object type of the fragment
-(`objTy`). An lvalue of such a type is converted to a pointer to the first element
-(§6.3.2.1p3); its size is not known (§6.5.3.4p1). A parameter declared with such a type,
-which a typedef name may name, is a pointer to the elements (§6.7.6.3p7), and an initializer
-completes the type of an object (§6.7.9p22). -/
-def flexTy (E : TypeEnv) : CType → Bool
-  | .array t 0 => objTy E t
-  | _ => false
+/-- Whether `t` is an object type of the fragment (`objTy`) or an array type of
+unknown size (`flexTy`), to which a pointer may point (§6.2.5p20). A pointer to an array of
+unknown size may be dereferenced (§6.5.3.2p4), but not moved, as its elements have no size
+(§6.5.6p2). -/
+def opTy (E : TypeEnv) (t : CType) : Bool := objTy E t || flexTy E t
 
 /-- The types a typedef name of the fragment may name (§6.7.8p3), for the
 structure and union types `E`: object types of the fragment, and function
@@ -353,38 +359,47 @@ theorem fnTy_objTy {E : TypeEnv} {t : CType} (h : fnTy E t = true) : objTy E t =
   rfl
 
 /-- The pointer types of the fragment (`objTy`): a pointer
-to `void` or an object type of the fragment, or an
+to `void`, an object type of the fragment or an array of unknown size (`opTy`), or an
 unqualified pointer to a function type of the fragment (§6.2.5p20). -/
 theorem objTy_ptr {E : TypeEnv} {q : Quals} {t : CType} :
     objTy E (.pointer q t) = true ↔
-      (t = .void ∨ objTy E t = true) ∨ (q = {} ∧ fnTy E t = true) := by
-  simp only [objTy, Bool.or_eq_true, Bool.and_eq_true, beq_iff_eq]
+      (t = .void ∨ opTy E t = true) ∨ (q = {} ∧ fnTy E t = true) := by
+  simp only [objTy, opTy, Bool.or_eq_true, Bool.and_eq_true, beq_iff_eq, or_assoc]
 
-/-- A pointer type of the fragment that does not point to a function
-points to `void` or to an object type of the fragment. -/
-theorem objTy_ptr_nf {E : TypeEnv} {q : Quals} {t : CType} (h : objTy E (.pointer q t) = true)
-    (hf : fnTy E t = false) : t = .void ∨ objTy E t = true := by
-  rcases objTy_ptr.1 h with h | ⟨-, h⟩
-  · exact h
-  · rw [hf] at h; cases h
+theorem opTy_of {E : TypeEnv} {t : CType} (h : objTy E t = true) : opTy E t = true := by
+  simp [opTy, h]
+
+/-- An array type of unknown size is no function type (§6.2.5p1, p20). -/
+theorem flexTy_funTy {E : TypeEnv} {t : CType} (h : flexTy E t = true) : funTy t = false := by
+  cases t <;> simp_all [flexTy, funTy]
 
 /-- An object type is not a function type (§6.2.5p1). -/
 theorem objTy_funTy {E : TypeEnv} {t : CType} (h : objTy E t = true) : funTy t = false := by
   cases t <;> simp_all [objTy, funTy]
 
-/-- A pointer type of the fragment to a type that is not a function
-type, as `objTy` has it for such a type. -/
-theorem objTy_ptr_old {E : TypeEnv} {q : Quals} {t : CType} (h : objTy E (.pointer q t) = true)
-    (hf : funTy t = false) : (t == .void || objTy E t) = true := by
-  have h' := objTy_ptr_nf h (by cases t <;> simp_all [fnTy, funTy])
-  rcases h' with rfl | h2 <;> simp [*]
+theorem opTy_funTy {E : TypeEnv} {t : CType} (h : opTy E t = true) : funTy t = false := by
+  simp only [opTy, Bool.or_eq_true] at h
+  exact h.elim objTy_funTy flexTy_funTy
 
-/-- A pointer type of the fragment to a type that is not a function type
-points to `void` or to an object type of the fragment. -/
+/-- A pointer type of the fragment to a type that is not a function
+type points to `void`, an object type of the fragment or an array of unknown size. -/
 theorem objTy_ptr_nfun {E : TypeEnv} {q : Quals} {t : CType} (h : objTy E (.pointer q t) = true)
-    (hf : funTy t = false) : t = .void ∨ objTy E t = true := by
-  refine objTy_ptr_nf h ?_
-  cases t <;> simp_all [fnTy, funTy]
+    (hf : funTy t = false) : t = .void ∨ opTy E t = true := by
+  rcases objTy_ptr.1 h with h | ⟨-, h⟩
+  · exact h
+  · cases t <;> simp_all [fnTy, funTy]
+
+/-- `objTy_ptr_nfun` as a test. -/
+theorem objTy_ptr_old {E : TypeEnv} {q : Quals} {t : CType} (h : objTy E (.pointer q t) = true)
+    (hf : funTy t = false) : (t == .void || opTy E t) = true := by
+  rcases objTy_ptr_nfun h hf with rfl | h2 <;> simp [*]
+
+/-- A structure or union type that a pointer of the fragment points to is complete, an
+object type of the fragment. -/
+theorem objTy_ptr_comp {E : TypeEnv} {q : Quals} {k : CompositeKind} {tag : String}
+    (h : objTy E (.pointer q (.composite k tag)) = true) :
+    (CType.composite k tag == .void || objTy E (.composite k tag)) = true := by
+  simpa [opTy, flexTy] using objTy_ptr_old h rfl
 
 /-- How an expression of the fragment is classified: an lvalue that
 designates an object of type `t` with the qualifiers `c` (§6.3.2.1p1,

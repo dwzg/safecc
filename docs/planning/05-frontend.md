@@ -515,8 +515,9 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
        `_Generic((x), int: f, double: g)(x)` is a call through it. Every
        expression has to be of the fragment, as the elaborator elaborates
        all of them and drops the others (`genValue`; `elab_generic`). The
-       type names are those of casts; two such types are compatible only
-       if they are the same (`compatible_eq`). Outside: a bit-field as the
+       type names are those of casts, and the types are compared with
+       `compatible`, which the core language and the elaborator use too:
+       `int (*)[]` fits a pointer to an array of any size. Outside: a bit-field as the
        controlling expression or as the one that is taken, `(void *)0`
        and structure values as the latter (`genVal`), type names with
        array or function declarators.
@@ -762,6 +763,20 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
      `&` do not take. Its first element is found from the address of the
      structure, as in an array of characters (`flexAddr`), so that the
      object that is accessed bounds the elements, as p18 has it.
+     A pointer to an array of unknown size, `int (*p)[]` (§6.7.6.2p4,
+     `opTy`), may point to an array of any size, as the types are
+     compatible (§6.7.6.2p6): so it takes such a pointer by assignment,
+     as an argument and by `return` (`ptrAsg`), and `*p` is an lvalue of
+     the array. A function is called through any type compatible with
+     its own (`sigFits`, §6.5.2.2p9). That relation is not transitive,
+     so `CallOk` speaks of the type of the definition and not of the type
+     of one call. Outside of the fragment, though the compiler has them:
+     comparisons and differences of pointers to types that are compatible
+     and not the same, `?:` on them, and declarations of one function
+     with such types. The conversion of a misaligned pointer to such a
+     type is not found undefined (§6.3.2.3p7), as for a pointer to an
+     incomplete structure: the type has no size and so no alignment
+     here (`sizeAlign`). An access through it is checked.
      Bit-fields have a surface semantics of their own
      (`safecc.Front.Sem.BitField`): where a
      bit-field of any integer type lies (`BitF`:

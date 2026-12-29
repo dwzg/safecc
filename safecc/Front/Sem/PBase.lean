@@ -711,7 +711,8 @@ theorem nullConst_congr {σ' : PEnv} (hid : ∀ x, enumOf (σ'.ids x) = enumOf (
 
 /-- Whether a value of type `vt` may be assigned to an object of the
 pointer type `t` (§6.5.16.1p1), `nz` saying whether the expression is a
-null pointer constant: a pointer of type `t`; a pointer to a type and
+null pointer constant: a pointer of type `t`, or to a type compatible with the one `t` points to
+(§6.2.7p1, as `int (*)[3]` and `int (*)[]`); a pointer to a type and
 `t` a pointer to a qualified version of it (§6.5.16.1p1, second bullet,
 as `int *` to `const int *`); a pointer to an object type and `t` a
 pointer to `void`, or a pointer to `void` and `t` a pointer to an object
@@ -727,7 +728,7 @@ def ptrAsg (t vt : CType) (nz nv : Bool) : Bool :=
     | .pointer r b =>
       match t with
       | .pointer q a =>
-        nv || (a == b || (a == .void && !funTy b) || (b == .void && !funTy a)) &&
+        nv || (compatible a b || (a == .void && !funTy b) || (b == .void && !funTy a)) &&
           (q.const || !r.const) && (q.volatile || !r.volatile)
       | _ => false
     | _ => false
@@ -1646,17 +1647,24 @@ def fnOfPtr (m : Mem) (p : Pointer) : Option String :=
     | none => none
   | .empty => none
 
+/-- Whether the function `g` may be called through an expression of the type
+of a function that returns `r` and has parameters of the types `ps`: the type
+of its definition (`PEnv.sigs`, §6.9.1p2) is compatible with that type
+(§6.5.2.2p9, `callable`). -/
+def sigFits (σ : PEnv) (g : String) (r : CType) (ps : List CType) : Bool :=
+  (σ.sigs g).any fun s => callable (.function s.1 s.2 false) (.function r ps false)
+
 /-- A call through a pointer to a function of the return type `r` and
 the parameter types `ps`: the first value is the pointer, the others the
 arguments. The function it points to (`fnOfPtr`) is called as `call`
 says (§6.5.2.2p1, p5) where its type, that of its definition (`sigs`,
-§6.9.1p2), is the type the pointer points to; where it is another type,
-the behaviour is undefined (§6.5.2.2p9), and so where the pointer points
-to no function (§6.5.2.2p1, §6.3.2.3p8). -/
+§6.9.1p2), is compatible with the type the pointer points to (`callable`);
+where it is not, the behaviour is undefined (§6.5.2.2p9), and so where the
+pointer points to no function (§6.5.2.2p1, §6.3.2.3p8). -/
 def callVia (r : CType) (ps : List CType) : List SV → Mem → Except Err (Option SV × Mem)
   | fv :: vs, m =>
     match fnOfPtr m fv.toPtr with
-    | some g => if σ.sigs g = some (r, ps) then σ.call g vs m else throw (.ub .callMismatch)
+    | some g => if sigFits σ g r ps then σ.call g vs m else throw (.ub .callMismatch)
     | none => throw (.ub .notAFunction)
   | [], _ => throw (.ub .notAFunction)
 

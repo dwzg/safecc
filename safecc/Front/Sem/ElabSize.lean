@@ -412,9 +412,7 @@ theorem elab_shape (hsn : Sane dm) :
               obtain ⟨rfl, h5⟩ := h2.rval (pty_wf e hpe) h4
               have hwf := hv ▸ (pty_wf e hpe).vt
               have hoc : objTy σ.tags (.composite k tag) = true := by
-                rcases objTy_ptr_nfun hwf rfl with h | h
-                · cases h
-                · exact h
+                simpa using objTy_ptr_comp hwf
               dsimp only at h1
               rw [derefEV_eq (h5.trans hv) hoc _ (ha.refs hR).guard] at h1
               cases h1
@@ -990,7 +988,7 @@ theorem SzScope.genScope (hs : Sane dm) {s : Elab.St} (h : SzScope dm σ s) : �
       replace h3 : genTypes (elabTypeName n) as [] s = .ok (ts, s3) := by rw [← hsc]; exact h3
       obtain ⟨rfl, rfl⟩ := genTypes_ok h.ice.stag h.tdef (genOk_names hok) h3
       dsimp only at he
-      rw [hgc, List.nil_append, genSel_eq hot (genOk_names hok), hi] at he
+      rw [hgc, List.nil_append, genSel_eq (genOk_names hok), hi] at he
       have H : ∀ tn e, Ast.GenericAssoc.mk tn e ∈ as → ∀ v s1, elabExpr n e s3 = .ok (v, s1) → s1 = s3 := by
         intro tn e hm v s1 h2
         obtain ⟨⟨k2, x2⟩, hv⟩ := Option.isSome_iff_exists.1 (hall _ hm)

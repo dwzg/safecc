@@ -372,7 +372,7 @@ def qcallD (R : FMem → Except Err (List SV × FMem × BFoot))
 def callVia (r : CType) (ps : List CType) : List SV → FMem → Except Err (Option SV × FMem)
   | fv :: vs, m =>
     match m.fnOfPtr fv.toPtr with
-    | some g => if σ.sigs g = some (r, ps) then callF g vs m else throw (.ub .callMismatch)
+    | some g => if sigFits σ g r ps then callF g vs m else throw (.ub .callMismatch)
     | none => throw (.ub .notAFunction)
   | [], _ => throw (.ub .notAFunction)
 

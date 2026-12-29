@@ -50,7 +50,7 @@ def BodiesOk (dm : DataModel) (ctx : Ctx Stmt) (P : LProg) (ptr : String → Poi
     (call' : String → List SV → Mem → Except Err (Option SV × Mem)) : Prop :=
   ∀ g f, P.funs g = some f → ∀ m, Small dm ctx m → ∀ vs, FitsAll dm f.tys vs →
     ∀ ov m', LCall dm P call' g f vs m ov m' →
-      Small dm ctx m' ∧ ∃ w N, (∀ n, N ≤ n → callFun ctx n (Elab.coreFunType f.ret f.tys false)
+      Small dm ctx m' ∧ ∃ w N, (∀ T, callable (Elab.coreFunType f.ret f.tys false) T = true → ∀ n, N ≤ n → callFun ctx n T
           (.ptr (ptr g)) (List.zipWith toVal f.tys vs) m = .ok (w, m')) ∧
         ∀ v, ov = some v → Fits dm f.ret v ∧ w = toVal f.ret v
 
@@ -324,7 +324,7 @@ theorem lenter_core (hs : PSane dm) (hc : ctx.dm = dm) {f : LFun} {fd : FunDef} 
     (hal : lalloc dm f.σ.tags { m with frames := m.frames + f.frame } f.tys = some (m1, ps))
     (hst : lstores dm f.σ f.tys ps vs m1 = .ok m2) :
     Small dm ctx m2 ∧ ps.length = f.params.length ∧ ∃ ids, (∀ m, ids.foldl Mem.kill m = lkillM ps m) ∧
-      enterFun ctx (Elab.coreFunType f.ret f.tys false) (.ptr p) (List.zipWith toVal f.tys vs) m =
+      ∀ T, callable (Elab.coreFunType f.ret f.tys false) T = true → enterFun ctx T (.ptr p) (List.zipWith toVal f.tys vs) m =
         .ok ((fd, benv fd.params ps [], ids), m2) := by
   -- the parameters: allocated as `lalloc` does, then the arguments stored
   have hsz' : ∀ t ∈ f.tys, ∀ sz a, sizeAlign dm f.σ.tags t = some (sz, a) →
@@ -340,7 +340,7 @@ theorem lenter_core (hs : PSane dm) (hc : ctx.dm = dm) {f : LFun} {fd : FunDef} 
   obtain ⟨ids, h1, hk, hl⟩ := allocFold_some hc hct fd.params [] [] _ m1 ps hal'
   have hlf : fd.params.length = f.params.length := by
     rw [← List.length_map (f := (·.2)), hpt]; simp [LFun.tys]
-  refine ⟨hm2, hl.trans hlf, ids, hk, ?_⟩
+  refine ⟨hm2, hl.trans hlf, ids, hk, fun T hcl => ?_⟩
   have hlook := lookupFun_ok hm.2.1 hfp hpid hf (by rw [hframe]; exact hroomL)
   rw [hframe] at hlook
   have hvl := hvs.length
@@ -357,7 +357,6 @@ theorem lenter_core (hs : PSane dm) (hc : ctx.dm = dm) {f : LFun} {fd : FunDef} 
   rw [hpt] at hstores
   have hlen : fd.params.length = (List.zipWith toVal f.tys vs).length := by
     simp [hlf, hvl, LFun.tys]
-  have hcl : callable (Elab.coreFunType f.ret f.tys false) (Elab.coreFunType f.ret f.tys false) = true := callable_refl ..
   ev_simp [enterFun, bindParams, asPtr, hlook, hty', hcl, hlen, allocObjects_eq, h1]
   erw [hstores]
 
@@ -386,7 +385,7 @@ theorem lcall_coreR (hs : PSane dm) (hc : ctx.dm = dm) {P : LProg}
     (hnorm : g ≠ "main" → ∀ ps : List Pointer, ps.length = f.params.length →
       AgreeNorm dm (f.env P.sigs call' ps P.fst P.pf) ctx (benv fd.params ps []) fd.body (.compound f.body)) :
     ∀ m, Small dm ctx m → ∀ vs, FitsAll dm f.tys vs → ∀ ov m', LCall dm P call' g f vs m ov m' →
-      Small dm ctx m' ∧ ∃ w N, (∀ n, N ≤ n → callFun ctx n (Elab.coreFunType f.ret f.tys false)
+      Small dm ctx m' ∧ ∃ w N, (∀ T, callable (Elab.coreFunType f.ret f.tys false) T = true → ∀ n, N ≤ n → callFun ctx n T
           (.ptr p) (List.zipWith toVal f.tys vs) m = .ok (w, m')) ∧
         ∀ v, ov = some v → Fits dm f.ret v ∧ w = toVal f.ret v := by
   intro m hm vs hvs ov m' ⟨hroomL, m1, ps, m2, m3, hal, hst, hrun, hm'⟩
@@ -442,13 +441,13 @@ theorem lcall_coreR (hs : PSane dm) (hc : ctx.dm = dm) {P : LProg}
         split
         · rfl
         · split <;> rfl
-  refine ⟨(Small.frames hr _).killAll ps, w, fu + 1, fun n hn => ?_, hv⟩
+  refine ⟨(Small.frames hr _).killAll ps, w, fu + 1, fun T hT n hn => ?_, hv⟩
   obtain ⟨n, rfl⟩ : ∃ n', n = n' + 1 := ⟨n - 1, by omega⟩
   -- the body
   have hexec : execStmt ctx (benv fd.params ps []) n fd.body none m2 = .ok (o, m3) := by
     rw [execStmt_mono _ _ _ (by omega : fu ≤ n) m2 (by rw [hg]; simp), hg]
   rw [callFun]
-  ev_simp [hent, hexec, hleave]
+  ev_simp [hent T hT, hexec, hleave]
 
 /-- A core function whose body agrees with the body of the function `f`
 computes each call of `f` that returns (`LCall`), for parameters of
@@ -476,7 +475,7 @@ theorem lcall_core (hs : PSane dm) (hc : ctx.dm = dm) {P : LProg}
     (hbody : ∀ ps : List Pointer, ps.length = f.params.length →
       AgreeL dm (f.env P.sigs call' ps P.fst P.pf) k ctx (benv fd.params ps []) fd.body (.compound f.body)) :
     ∀ m, Small dm ctx m → ∀ vs, FitsAll dm f.tys vs → ∀ ov m', LCall dm P call' g f vs m ov m' →
-      Small dm ctx m' ∧ ∃ w N, (∀ n, N ≤ n → callFun ctx n (Elab.coreFunType f.ret f.tys false)
+      Small dm ctx m' ∧ ∃ w N, (∀ T, callable (Elab.coreFunType f.ret f.tys false) T = true → ∀ n, N ≤ n → callFun ctx n T
           (.ptr p) (List.zipWith toVal f.tys vs) m = .ok (w, m')) ∧
         ∀ v, ov = some v → Fits dm f.ret v ∧ w = toVal f.ret v :=
   lcall_coreR hs hc hct hpos hfp hpid hf hframe hroom hret hrt hpt hnd hty hsz h8

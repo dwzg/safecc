@@ -630,7 +630,7 @@ theorem start_call (hs : PSane dm) {ctx : Ctx Stmt} (hc : ctx.dm = dm) {frame : 
   refine ⟨hv, N + 8, fun n hn => ?_⟩
   obtain ⟨k, rfl⟩ : ∃ k, n = k + 8 := ⟨n - 8, by omega⟩
   obtain ⟨p, -, -, hp, -⟩ := hcf "main" f hf
-  have hmc := hN (k + 5) (by omega)
+  have hmc := hN (Elab.coreFunType f.ret f.tys false) (callable_refl ..) (k + 5) (by omega)
   rw [htys, hret, show corePtr ctx "main" = p by simp [corePtr, hp]] at hmc
   have hty : Elab.coreFunType (.int .int) [.int .int, argvParamTy] false = mainArgsTy := by
     simp [Elab.coreFunType, Elab.regParams, Elab.hasBlock, mainArgsTy]

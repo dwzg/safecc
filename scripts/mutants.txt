@@ -1496,3 +1496,17 @@ what the composite type of two function types has the parameters of the first (�
 edit safecc/Front/Elab/Conv.lean
 -  | a :: as, b :: bs => compositeTy a b :: compositeTys as bs
 +  | a :: as, _ :: bs => a :: compositeTys as bs
+
+mutant spec-call-compat
+kind spec
+what a function may be called through any function type (§6.5.2.2p9)
+edit safecc/Front/Sem/PBase.lean
+-  (σ.sigs g).any fun s => callable (.function s.1 s.2 false) (.function r ps false)
++  (σ.sigs g).any fun s => callable (.function s.1 s.2 false) (.function r ps false) || true
+
+mutant spec-generic-qualified
+kind spec
+what a generic selection takes an association of a qualified type (§6.5.1.1p3, §6.7.3p10)
+edit safecc/Front/Sem/PEff.lean
+-    | .mk (some tn) _ => (ltyNameQ σ.stags σ.tds tn).any fun t => t.2 == {} && compatible t.1 ct
++    | .mk (some tn) _ => (ltyNameQ σ.stags σ.tds tn).any fun t => compatible t.1 ct
