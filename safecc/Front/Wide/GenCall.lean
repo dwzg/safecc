@@ -538,6 +538,32 @@ theorem load_half {m : Mem} {q : Pointer} {bs : List MemByte} (h : m.loadBytes q
           simp only [List.drop_take, List.drop_drop, List.take_take]
           rw [show q.addr + o - a.base = q.addr - a.base + o by omega, show min 4 (8 - o) = 4 by omega]
 
+omit hc in
+/-- The address of an object that has a value ends in the address space (§6.2.6.1p4). -/
+theorem load_end (hr : RX X f m m') {q : Pointer} {bs : List MemByte}
+    (hbs : m'.loadBytes q 8 8 = .ok bs) : q.addr + 8 < 4294967296 + 1 := by
+  unfold Mem.loadBytes Mem.check at hbs
+  cases hp : q.prov with
+  | empty => simp only [hp, bind, Except.bind] at hbs; cases hbs
+  | alloc i =>
+    simp only [hp, bind, Except.bind] at hbs
+    cases ha : m'.allocs[i]? with
+    | none => simp only [ha] at hbs; cases hbs
+    | some b =>
+      simp only [ha] at hbs
+      cases hl : b.live with
+      | false => simp [hl] at hbs
+      | true =>
+        have h1 := (hr.mr.fit _ _ ha hl).2
+        have h2 := hr.mr.lim32
+        cases hk : b.kind != .object with
+        | true => simp [hl, hk] at hbs
+        | false =>
+          simp only [hl, hk, Bool.not_true, Bool.false_eq_true, ite_false] at hbs
+          by_cases h3 : q.addr < b.base ∨ b.base + b.size < q.addr + 8
+          · rw [ite_eq_left h3] at hbs; cases hbs
+          omega
+
 /-- The words of the object that the parameter `p` points to: those of the value that the core program reads there. -/
 theorem ev_objWord (h : RX X f m m') {lk : IntKind} (hlk : wide .ilp32 lk = true) {id : AllocId} {a : Allocation}
     (hx : (id, a) ∈ X.objs) (he : env.lookup "p" = some ⟨.alloc id, a.base⟩) (hl : IsLoc 4 a) {p q : Pointer}
@@ -566,28 +592,7 @@ theorem ev_objWord (h : RX X f m m') {lk : IntKind} (hlk : wide .ilp32 lk = true
       rw [loadVal_bytes hc.tc.size hb, decodeVal_S] at h1
       cases h1; exact ⟨_, rfl, h3⟩
   -- they are in the address space
-  have hlt : q.addr + 8 < 4294967296 + 1 := by
-    unfold Mem.loadBytes Mem.check at hbs
-    cases hp : q.prov with
-    | empty => simp only [hp, bind, Except.bind] at hbs; cases hbs
-    | alloc i =>
-      simp only [hp, bind, Except.bind] at hbs
-      cases ha : m'.allocs[i]? with
-      | none => simp only [ha] at hbs; cases hbs
-      | some b =>
-        simp only [ha] at hbs
-        cases hl : b.live with
-        | false => simp [hl] at hbs
-        | true =>
-          have h1 := (h.mr.fit _ _ ha hl).2
-          have h2 := h.mr.lim32
-          cases hk : b.kind != .object with
-          | true => simp [hl, hk] at hbs
-          | false =>
-            simp only [hl, hk, Bool.not_true, Bool.false_eq_true, ite_false] at hbs
-            by_cases h3 : q.addr < b.base ∨ b.base + b.size < q.addr + 8
-            · rw [ite_eq_left h3] at hbs; cases hbs
-            omega
+  have hlt := load_end h hbs
   have hW := LL.words hval.cell
   refine Run.succ (d := fun f => evalLv ctx' env f (word (.deref (.load (.pointer {} (ty .ilp32 (.int lk))) (.var "p"))) w) >>=
     fun p => act (loadVal ctx' U p)) (fun f => by rw [evalRv]) ?_

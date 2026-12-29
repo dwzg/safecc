@@ -1,5 +1,5 @@
 -- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
-import safecc.Front.Wide.MachUpd
+import safecc.Front.Wide.MachHold
 
 /-!
 # The simulation on the C machine: the first step of an expression
@@ -64,7 +64,7 @@ theorem castFr_go {f : AllocId → AllocId} {m m' : Mem} (hr : RR f m m') {env e
   · obtain ⟨ks, kd, rfl, rfl, h1, h2⟩ := castFr_nil hne
     refine .inr ⟨?_, ?_⟩
     · rw [hne]; simp only [castE, h1, h2, ite_true, List.nil_append]
-    · show 2 * casts e + (wt k + 1) < 2 * (casts e + 1) + wt k
+    · show 3 * sz e + (wt k + 1) < 3 * (sz e + 1) + wt k
       omega
   · refine .inl (hg.go fun e => ?_)
     injection e with e _
@@ -72,6 +72,53 @@ theorem castFr_go {f : AllocId → AllocId} {m m' : Mem} (hr : RR f m m') {env e
     have := congrArg List.length e
     rw [List.length_append] at this
     exact hne (List.eq_nil_of_length_eq_zero (by omega))
+
+/-! ## Expressions that the lowered program evaluates at once -/
+
+omit hL in
+/-- The first step of the core program, while the lowered one waits. -/
+theorem Hold.pushed {f : AllocId → AllocId} {m m' m1 : Mem} (hr : RR f m m') {W : Wait} {k k' : Cont} {s s1 : State}
+    {env' : Env} {e' : Expr} (h : Hold chk ctx (fun s1 m1 => ∃ t1 m1' f1, Go ctx' (.rv env' e' k', m') (t1, m1') ∧
+      RR f1 m1 m1' ∧ Ext f m f1 m1 ∧ RetR f1 m1.allocs.length k k' W s1 t1) m s)
+    (hs : step ctx s m = .ok (s1, m1)) : Pushed chk used gs ctx ctx' f W k k' (s, m) (s1, m1) (.rv env' e' k', m') := by
+  cases h with
+  | mk hne ht h1 h2 =>
+    by_cases hd : ∃ t1 m1' f1, Go ctx' (.rv env' e' k', m') (t1, m1') ∧
+      RR f1 m1 m1' ∧ Ext f m f1 m1 ∧ RetR f1 m1.allocs.length k k' W s1 t1
+    · obtain ⟨t1, m1', f1, h3, h4, h5, h6⟩ := hd
+      exact ⟨t1, m1', f1, .inl h3, h4, h5, .ret h6⟩
+    · obtain ⟨rfl, h3⟩ := h1 s1 m1 hs hd
+      exact ⟨_, m', f, .inr ⟨rfl, h3⟩, hr, .refl f _, .hold (h2 s1 _ hs hd)⟩
+
+/-- When the core program has the value, the lowered program gets it. -/
+theorem val_done (hc : CtxR chk used gs ctx ctx') {f : AllocId → AllocId} {m m' m1 : Mem} (hr : RR f m m') {env env' : Env}
+    (he : EnvR f m.allocs.length env env') {W : Wait} {e : Expr} (h : EOk chk used gs e) (hW : WK (kindOf e) W)
+    {v : Value} (hv : Val ctx env m e v m1) (k k' : Cont) : ∃ t1 m1' f1, Go ctx' (.rv env' (expr .ilp32 chk e) k', m') (t1, m1') ∧
+      RR f1 m1 m1' ∧ Ext f m f1 m1 ∧ RetR f1 m1.allocs.length k k' W (.retRv v k) t1 := by
+  obtain ⟨n, hv⟩ := hv
+  obtain ⟨w, m1', h1, f1, h2, h3, h4⟩ := Go.rv ((sim (L := False) hc n).rv h.ok h.use h.gen he hr hv) k'
+  exact ⟨_, m1', f1, h1, h3, h4, hW.ret (ko_iff.2 ((hc.src n).rv h.ok hv)) h2⟩
+
+/-- An expression without side effects (§5.1.2.3p2). -/
+theorem push_pure (hc : CtxR chk used gs ctx ctx') {f : AllocId → AllocId} {m m' m1 : Mem} (hr : RR f m m') {env env' : Env}
+    (he : EnvR f m.allocs.length env env') {W : Wait} {k k' : Cont} {e : Expr} (h : EOk chk used gs e) (hW : WK (kindOf e) W)
+    (hp : pureE .ilp32 chk e = true) {s1 : State} (hs : step ctx (.rv env e k) m = .ok (s1, m1)) :
+    Pushed chk used gs ctx ctx' f W k k' (.rv env e k, m) (s1, m1) (.rv env' (expr .ilp32 chk e) k', m') :=
+  ((hold_pure hc.dm hc.src hr.mr.wf e).1 hp h.ok k fun _ hv => .inl (val_done hc hr he h hW hv k k')).pushed hr hs
+
+/-- A condition that the lowered program computes on words (`tstE`). -/
+theorem push_tst (hc : CtxR chk used gs ctx ctx') {f : AllocId → AllocId} {m m' m1 : Mem} (hr : RR f m m') {env env' : Env}
+    (he : EnvR f m.allocs.length env env') {k k' : Cont} {e : Expr} (hok : okE .ilp32 e = true)
+    (hf : fastE .ilp32 chk e = true) (hu : ∀ g ∈ callees (wop .bor (loW .ilp32 chk e) (hiW .ilp32 chk e)), g ∈ used)
+    (hg : ∀ g ∈ gensE .ilp32 e, g ∈ gs) {s1 : State} (hs : step ctx (.rv env e k) m = .ok (s1, m1)) :
+    Pushed chk used gs ctx ctx' f (.tst true e) k k' (.rv env e k, m) (s1, m1)
+      (.rv env' (wop .bor (loW .ilp32 chk e) (hiW .ilp32 chk e)) k', m') := by
+  have hp : pureE .ilp32 chk e = true := by simp only [fastE, Bool.and_eq_true] at hf; exact hf.1.1
+  refine ((hold_pure hc.dm hc.src hr.mr.wf e).1 hp hok k fun v ⟨n, hv⟩ => .inl ?_).pushed hr hs
+  obtain ⟨-, κ, x, -, rfl, hk, hx, h1⟩ := fast_ok hc hr.mr.wf (sim (L := False) hc n) hf hok hg (Nat.le_succ n) hv
+  obtain ⟨y, h2, h3⟩ := wrd_tst hc hk hx h1
+  obtain ⟨w, m1', h4, rfl, f1, h5, h6⟩ := Go.rv (h2.2 hu f env' m' he hr) k'
+  exact ⟨_, m1', f1, h4, h5, h6, .tst h3⟩
 
 /-! ## Compound assignment -/
 
@@ -109,7 +156,25 @@ theorem push_asg (hc : CtxR chk used gs ctx ctx') {f : AllocId → AllocId} {m m
     cases hl : wide .ilp32 lk <;> cases hk : wide .ilp32 ck <;> simp_all
   cases htw : twice .ilp32 chk post' op ck l with
   | some g =>
-    simp only [expr, hnn', htw, Bool.false_eq_true, ite_false, callees, List.mem_append] at hu ⊢
+    by_cases hf : (lk == ck && fastE .ilp32 chk (.binop op ck (.load (.int lk) l) r)) = true
+    · -- the new value is computed on words
+      have h : EOk chk used gs (.assignOp lk op ck post' l r) :=
+        ⟨by simp only [okE, Bool.and_eq_true, Bool.not_eq_true']; exact ⟨⟨⟨hch, hpr⟩, hokl⟩, hokr⟩, hu, hg⟩
+      have hpost' : post' = false := by
+        unfold twice at htw
+        split at htw
+        · rename_i hcond; simp only [Bool.and_eq_true, Bool.not_eq_true'] at hcond; exact hcond.1.1
+        · cases htw
+      subst hpost'
+      simp only [fastE, pureE, Bool.and_eq_true] at hf
+      obtain ⟨-, ⟨⟨⟨h1, h2⟩, h3⟩, -⟩, -⟩ := hf
+      refine (hold_asg (env := env) (post := post) hc.dm hc.src hr.mr.wf h2 h3 h1 hokl hokr fun v m1 hv => ?_).pushed hr rfl
+      rcases hpost with rfl | ⟨-, rfl, -⟩
+      · exact val_done hc hr he h hW hv k k'
+      · obtain ⟨w, hv⟩ := val_post hv
+        obtain ⟨t1, m1', f1, g1, g2, g3, g4⟩ := val_done hc hr he h hW hv k k'
+        cases g4; exact ⟨_, m1', f1, g1, g2, g3, .drop⟩
+    simp only [expr, hnn', htw, Bool.false_eq_true, ite_false, ite_eq_right hf, callees, List.mem_append] at hu ⊢
     have htn : (twice .ilp32 false post' op ck l).isNone = false := by rw [twice_isNone (chk := chk), htw]; rfl
     simp only [gensE, htn, Bool.and_false, Bool.false_eq_true, ite_false, List.nil_append, List.mem_append] at hg
     unfold twice at htw
@@ -300,19 +365,26 @@ theorem rv_push (hc : CtxR chk used gs ctx ctx') {f : AllocId → AllocId} {m m'
     · simp only [hw, Bool.false_eq_true, ite_false]; exact .one rfl
   | lnot e =>
     cases hs
-    simp only [okE, expr, callees, gensE] at hok hu hg ⊢
-    exact .rv hr he (.val ⟨hok, callees_scalarE hu, hg⟩) ((Go.one rfl).trans (by
-      rw [List.append_assoc]; exact push_scalar hc hu)) (ok_lnot hc hW hu).one
+    simp only [okE, expr, testE_def, callees, gensE] at hok hu hg ⊢
+    exact .rv hr he (.cond hok hu hg) ((Go.one rfl).trans (by
+      rw [List.append_assoc]; exact push_test hc hu)) (ok_lnot hc hW hu).one
   | binop op ik a b =>
+    by_cases hf : fastE .ilp32 chk (.binop op ik a b) = true
+    · exact push_pure hc hr he h0 hW (by simp only [fastE, Bool.and_eq_true] at hf; exact hf.1.1) hs
     cases hs
-    simp only [okE, expr, gensE, Bool.and_eq_true, Bool.not_eq_true', List.mem_append] at hok hu hg ⊢
+    simp only [okE, expr, ite_eq_right hf, gensE, Bool.and_eq_true, Bool.not_eq_true', List.mem_append] at hok hu hg ⊢
     obtain ⟨⟨⟨hch, hpr⟩, hoa⟩, hob⟩ := hok
     obtain ⟨hua, hub⟩ := callees_arithE hu
     exact .rv hr he (.val ⟨hoa, hua, fun g h => hg g (.inl h)⟩) (push_arith hc hu)
       (ok_binop1 hc hW hch hpr ⟨hob, hub, fun g h => hg g (.inr h)⟩ hu he)
   | cmp op ik a b =>
+    by_cases hf : fastE .ilp32 chk a = true ∧ fastE .ilp32 chk b = true
+    · refine push_pure hc hr he h0 hW ?_ hs
+      simp only [fastE, Bool.and_eq_true] at hf
+      simp only [pureE, Bool.and_eq_true]; exact ⟨hf.1.1.1, hf.2.1.1⟩
     cases hs
     simp only [okE, expr, gensE, Bool.and_eq_true, Bool.not_eq_true', List.mem_append] at hok hu hg ⊢
+    simp only [ite_eq_right hf] at hu ⊢
     obtain ⟨⟨hch, hoa⟩, hob⟩ := hok
     have key : wide .ilp32 ik = true → "__safecc_ll_" ++ cmpName op (DataModel.ilp32.isSigned ik) ∈ used := fun h => by
       rw [ite_eq_left h] at hu; exact hu _ (by simp [callF, callees])
@@ -355,33 +427,39 @@ theorem rv_push (hc : CtxR chk used gs ctx ctx') {f : AllocId → AllocId} {m m'
     exact .rv hr he (.val ⟨hok.1.2, fun g h => hu g (.inl h), fun g h => hg g (.inl h)⟩) (.one rfl)
       (ok_ptrDiff1 hc hok.1.1 hW ⟨hok.2, fun g h => hu g (.inr h), fun g h => hg g (.inr h)⟩ he)
   | cast s d e =>
+    by_cases hf : ∃ ks kd, s = .int ks ∧ d = .int kd ∧ (wide .ilp32 ks && !wide .ilp32 kd && fastE .ilp32 chk e) = true
+    · obtain ⟨ks, kd, rfl, rfl, hf⟩ := hf
+      refine push_pure hc hr he h0 hW ?_ hs
+      simp only [fastE, Bool.and_eq_true] at hf
+      simp only [pureE]; exact hf.2.1.1
     cases hs
-    simp only [okE, expr, gensE, Bool.and_eq_true] at hok hu hg ⊢
+    rw [expr_cast hf] at hu ⊢
+    simp only [okE, gensE, Bool.and_eq_true] at hok hg
     exact castFr_go hr he (.val ⟨hok.2, callees_castE hu, hg⟩) (push_castE hc hu) (ok_cast hc hok.1.1 hok.1.2 hW hu).one
   | logAnd a b =>
     cases hs
-    simp only [okE, expr, callees, gensE, Bool.and_eq_true, List.mem_append] at hok hu hg ⊢
+    simp only [okE, expr, testE_def, callees, gensE, Bool.and_eq_true, List.mem_append] at hok hu hg ⊢
     have hua := fun g h => hu g (.inl h)
     have hub := fun g h => hu g (.inr h)
-    exact .rv hr he (.val ⟨hok.1, callees_scalarE hua, fun g h => hg g (.inl h)⟩) ((Go.one rfl).trans (by
-      rw [List.append_assoc]; exact push_scalar hc hua))
-      (ok_logic hc false hW ⟨hok.2, callees_scalarE hub, fun g h => hg g (.inr h)⟩ hua hub he)
+    exact .rv hr he (.cond hok.1 hua fun g h => hg g (.inl h)) ((Go.one rfl).trans (by
+      rw [List.append_assoc]; exact push_test hc hua))
+      (ok_logic hc false hW hok.2 (fun g h => hg g (.inr h)) hua hub he)
   | logOr a b =>
     cases hs
-    simp only [okE, expr, callees, gensE, Bool.and_eq_true, List.mem_append] at hok hu hg ⊢
+    simp only [okE, expr, testE_def, callees, gensE, Bool.and_eq_true, List.mem_append] at hok hu hg ⊢
     have hua := fun g h => hu g (.inl h)
     have hub := fun g h => hu g (.inr h)
-    exact .rv hr he (.val ⟨hok.1, callees_scalarE hua, fun g h => hg g (.inl h)⟩) ((Go.one rfl).trans (by
-      rw [List.append_assoc]; exact push_scalar hc hua))
-      (ok_logic hc true hW ⟨hok.2, callees_scalarE hub, fun g h => hg g (.inr h)⟩ hua hub he)
+    exact .rv hr he (.cond hok.1 hua fun g h => hg g (.inl h)) ((Go.one rfl).trans (by
+      rw [List.append_assoc]; exact push_test hc hua))
+      (ok_logic hc true hW hok.2 (fun g h => hg g (.inr h)) hua hub he)
   | cond c a b =>
     cases hs
-    simp only [okE, expr, callees, gensE, Bool.and_eq_true, beq_iff_eq, List.mem_append] at hok hu hg ⊢
+    simp only [okE, expr, testE_def, callees, gensE, Bool.and_eq_true, beq_iff_eq, List.mem_append] at hok hu hg ⊢
     obtain ⟨⟨⟨hkk, hoc⟩, hoa⟩, hob⟩ := hok
     have huc := fun g h => hu g (.inl (.inl h))
     have hWa : WK (kindOf a) W := by rw [kindOf] at hW; exact hW
-    exact .rv hr he (.val ⟨hoc, callees_scalarE huc, fun g h => hg g (.inl (.inl h))⟩) ((Go.one rfl).trans (by
-      rw [List.append_assoc]; exact push_scalar hc huc))
+    exact .rv hr he (.cond hoc huc fun g h => hg g (.inl (.inl h))) ((Go.one rfl).trans (by
+      rw [List.append_assoc]; exact push_test hc huc))
       (ok_cond hc (.of ⟨hoa, fun g h => hu g (.inl (.inr h)), fun g h => hg g (.inl (.inr h))⟩ hWa)
         (.of ⟨hob, fun g h => hu g (.inr h), fun g h => hg g (.inr h)⟩ (hkk ▸ hWa)) huc he)
   | assign t l r =>

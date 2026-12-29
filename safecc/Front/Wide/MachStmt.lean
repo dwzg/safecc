@@ -61,11 +61,14 @@ theorem StmtR.seq {rv : Bool} {o : Option (List Int)} {a b s' : Stmt} (h : SR rv
 
 /-- A condition. -/
 structure CondR (chk : Bool) (used : List Ident) (gs : List Gen) (c : Expr) : Prop where
-  ok : EOk chk used gs c
+  ok : okE .ilp32 c = true
+  gen : ∀ g ∈ gensE .ilp32 c, g ∈ gs
   use : ∀ g ∈ callees (testE .ilp32 chk c), g ∈ used
 
 theorem CondR.of {c : Expr} (h1 : okE .ilp32 c = true) (h2 : ∀ g ∈ callees (testE .ilp32 chk c), g ∈ used)
-    (h3 : ∀ g ∈ gensE .ilp32 c, g ∈ gs) : CondR chk used gs c := ⟨⟨h1, callees_scalarE h2, h3⟩, h2⟩
+    (h3 : ∀ g ∈ gensE .ilp32 c, g ∈ gs) : CondR chk used gs c := ⟨h1, h3, h2⟩
+
+theorem CondR.exp {c : Expr} (h : CondR chk used gs c) : ExpR chk used gs (tstW chk c) c (tstA chk c) := .cond h.ok h.use h.gen
 
 theorem StmtR.ite {rv : Bool} {o : Option (List Int)} {c : Expr} {a b s' : Stmt} (h : SR rv o (.ite c a b) s') :
     ∃ a' b', s' = .ite (testE .ilp32 chk c) a' b' ∧ CondR chk used gs c ∧ SR rv o a a' ∧ SR rv o b b' := by

@@ -36,17 +36,18 @@ theorem eq_getOk {ε α : Type} (e : Except ε α) (h : okB e = true) : e = .ok 
 
 abbrev T : Target := Target.rv32
 
-/-- `21474836483LL`, which is `5 * 2^32 + 3`. (The kernel takes minutes to
-compile a program with the functions for arithmetic.) -/
-def big : Ast.Expr := .const (.int 21474836483 .llong)
+/-- `(0, 21474836483LL)`, where the constant is `5 * 2^32 + 3`. The comma operator (§6.5.17) keeps the lowering from
+taking the low word of the constant itself (`Wide.fastE`), so the program needs functions. (The kernel takes minutes to
+compile one with the functions for arithmetic.) -/
+def big : Ast.Expr := .paren (.comma (.const (.int 0 .int)) (.const (.int 21474836483 .llong)))
 
-/-- `int main(void) { return 21474836483LL; }` -/
+/-- `int main(void) { return (0, 21474836483LL); }` -/
 def tu : Ast.TransUnit :=
   [.fn 1 [.prim "int"] (.mk [] (.func (.ident "main") [.mk [.prim "void"] (.mk [] .none)] false)) []
     [.stmt 1 (.return (some big))]]
 
 #guard match Id.run (safecc.Front.parseFile T (fun _ => (none : Option String)) "main.c"
-    "int main(void) { return 21474836483LL; }\n") with
+    "int main(void) { return (0, 21474836483LL); }\n") with
   | .ok u => u.tree.yield == tu.tree.yield
   | .error _ => false
 

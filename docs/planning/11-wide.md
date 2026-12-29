@@ -198,6 +198,19 @@ The translation is a pure function on expressions.
   for more lvalues, if `r` had no side effect. It read the old value before
   `r` was evaluated. Without checks that makes no difference; with them it
   does, see below.)
+* **Words in place of a call** (`fastE`, since December 2026). An
+  expression that changes nothing and cannot end the program (`pureE`) may
+  be evaluated twice, or later. If it is made of constants, loads,
+  conversions, `+`, `-`, `&`, `|`, `^` and shifts (`wordsE`), each word of
+  its value is an expression of its own (`loW`, `hiW`), without a call. A
+  comparison (`cmpWords`), a conversion to a kind of 32 bits or less
+  (`narrowW`) and a condition (`tstE`) take these words. Where the integer
+  itself is asked for, one call makes it from them (`pairE`), however many
+  operators there are; so does `l op= r`, if `r` is such an expression and
+  the first form above applies. The words of a sum evaluate an operand up
+  to three times, so an expression with a high `cost` is left to the calls.
+  With checks, an operator that may be undefined is not in `pureE`
+  (`safeOp`).
 * **`x++;`** as a statement has the value nobody uses: it is `++x`.
 * **`switch`** on 64 bits: `switch (sel(e))`, where the function `sel`, made
   for the list of the `case` constants, gives the number of the one that
@@ -323,6 +336,13 @@ All files are in `safecc/Front/Wide`.
    `SimExpr.lean`, `SimStmt.lean`): the theorem `sim`, by induction on the
    fuel of the core program, for lvalues, expressions, arguments, calls
    and statements.
+   The words of an expression with `fastE` are `words_ok` in `Words.lean`,
+   on the arithmetic of `WordNum.lean`; `Pure.lean` proves that such an
+   expression changes nothing. On the C machine, the lowered program waits
+   while the core program evaluates the expression (`Hold`,
+   `MachHold.lean`), and makes its steps when the value is there. That they
+   give this value is `sim` again, so a new translation of an expression
+   with `pureE` needs one proof, not two.
 7. **Start-up and the program** (`Layout.lean`, `Start.lean`,
    `Program.lean`): both programs start with the same memory
    (`start_rel`), and `forTarget_run` is the statement above for what the

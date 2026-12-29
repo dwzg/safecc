@@ -153,6 +153,138 @@ def cmpName (op : DataModel.CmpOp) (sg : Bool) : String :=
 
 end
 
+/-! ## Words of an expression without side effects -/
+
+section
+variable (dm : DataModel) (chk : Bool)
+
+/-- The count of a shift by a constant for which the shift is defined (§6.5.7p3), at a kind of `w` bits. -/
+def constCount (w : Nat) : Expr → Option Nat
+  | .intConst _ c => if 0 ≤ c ∧ c < w then some c.toNat else none
+  | _ => none
+
+/-- Whether an operator cannot end the program, which one that is undefined on its operands (§6.5p5) does with `chk`. -/
+def safeOp (op : DataModel.ArithOp) (k : IntKind) (b : Expr) : Bool :=
+  !chk || match op with
+    | .band | .bor | .bxor => true
+    | .add | .sub | .mul => !dm.isSigned k
+    | .shl => !dm.isSigned k && (constCount (dm.width k) b).isSome
+    | .shr => (constCount (dm.width k) b).isSome
+    | .div | .rem => false
+
+mutual
+/-- An expression that changes nothing (§5.1.2.3p2) and cannot end the program: it may be evaluated twice, or later. -/
+def pureE : Expr → Bool
+  | .intConst .. => true
+  | .load _ l | .addrOf l | .decay l => pureLv l
+  | .binop op k a b => safeOp dm chk op k b && pureE a && pureE b
+  | .lnot e => pureE e
+  | .cmp _ _ a b | .ptrAdd _ a b => pureE a && pureE b
+  | .cast (.int _) (.int _) e => pureE e
+  | _ => false
+/-- An lvalue of which the same holds. -/
+def pureLv : Expr → Bool
+  | .var _ => true
+  | .member l _ _ _ => pureLv l
+  | .deref e => pureE e
+  | _ => false
+end
+
+/-- Whether the two words of a wide integer are translated each by an expression of its own (`loW`, `hiW`). -/
+def wordsE : Expr → Bool
+  | .intConst k _ => wide dm k
+  | .load (.int k) _ => wide dm k
+  | .binop op k a b => wide dm k && wordsE a && (match op with
+    | .add | .sub | .band | .bor | .bxor => wordsE b
+    | .shl | .shr => (constCount 64 b).isSome || (kindOf b).any fun k => !wide dm k
+    | _ => false)
+  | .cast (.int ks) (.int kd) e => wide dm kd && (!wide dm ks || wordsE e)
+  | _ => false
+
+/-- A bound for how often the words evaluate an object. -/
+def cost : Expr → Nat
+  | .binop op _ a b => match op with
+    | .add | .sub => 2 * (cost a + cost b)
+    | .shl | .shr => 2 * (cost a + if (constCount 64 b).isSome then 0 else cost b)
+    | _ => cost a + cost b
+  | .cast _ _ e => cost e
+  | _ => 1
+
+/-- Whether a wide integer is computed on words where only its words are asked for. -/
+def fastE (e : Expr) : Bool := pureE dm chk e && wordsE dm e && decide (cost e ≤ 12)
+
+end
+
+/-- A constant word. -/
+def wordC (n : Nat) : Expr := .intConst .uint n
+/-- An operator on words. -/
+def wop (op : DataModel.ArithOp) (a b : Expr) : Expr := .binop op .uint a b
+/-- 1 if the word `a` is less than `b`, and otherwise 0. -/
+def lessW (a b : Expr) : Expr := .cast I U (.cmp .lt .uint a b)
+/-- The word `h` shifted to the right by `n`, with copies of its sign if `sg` (§6.5.7p5). -/
+def shrW (sg : Bool) (h : Expr) (n : Nat) : Expr :=
+  if sg then .cast I U (.binop .shr .int (.cast U I h) (wordC n)) else wop .shr h (wordC n)
+
+/-- `a` if the count `c` is below 32, and otherwise `b`. -/
+def low32 (c a b : Expr) : Expr := .cond (.cmp .lt .uint c (wordC 32)) a b
+/-- The low word of a shift by the `unsigned` count `c`, which is below 64 (§6.5.7p3). -/
+def loSh (op : DataModel.ArithOp) (sg : Bool) (la ha c : Expr) : Expr :=
+  match op with
+  | .shl => low32 c (wop .shl la c) (wordC 0)
+  | _ => low32 c (wop .bor (wop .shr la c) (wop .shl (wop .shl ha (wordC 1)) (wop .sub (wordC 31) c)))
+      (if sg then .cast I U (.binop .shr .int (.cast U I ha) (wop .sub c (wordC 32))) else wop .shr ha (wop .sub c (wordC 32)))
+/-- The high word. -/
+def hiSh (op : DataModel.ArithOp) (sg : Bool) (la ha c : Expr) : Expr :=
+  match op with
+  | .shl => low32 c (wop .bor (wop .shl ha c) (wop .shr (wop .shr la (wordC 1)) (wop .sub (wordC 31) c)))
+      (wop .shl la (wop .sub c (wordC 32)))
+  | _ => low32 c (if sg then .cast I U (.binop .shr .int (.cast U I ha) c) else wop .shr ha c)
+      (if sg then shrW sg ha 31 else wordC 0)
+
+/-- The low word of `a op b`, from the words of the operands; `n` is the count of a shift. -/
+def loOp (op : DataModel.ArithOp) (sg : Bool) (la ha lb : Expr) (n : Nat) : Expr :=
+  match op with
+  | .shl => if n = 0 then la else if n < 32 then wop .shl la (wordC n) else wordC 0
+  | .shr =>
+    if n = 0 then la else if n < 32 then wop .bor (wop .shr la (wordC n)) (wop .shl ha (wordC (32 - n)))
+    else shrW sg ha (n - 32)
+  | op => wop op la lb
+
+/-- The high word. -/
+def hiOp (op : DataModel.ArithOp) (sg : Bool) (la ha lb hb : Expr) (n : Nat) : Expr :=
+  match op with
+  | .add => wop .add (wop .add ha hb) (lessW (wop .add la lb) la)
+  | .sub => wop .sub (wop .sub ha hb) (lessW la lb)
+  | .shl =>
+    if n = 0 then ha else if n < 32 then wop .bor (wop .shl ha (wordC n)) (wop .shr la (wordC (32 - n)))
+    else wop .shl la (wordC (n - 32))
+  | .shr => if n = 0 then ha else if n < 32 then shrW sg ha n else if sg then shrW sg ha 31 else wordC 0
+  | op => wop op ha hb
+
+/-- The low word of `a op b` at the kind `k`, from the words of the operands and the translation `b'` of `b`. -/
+def loB (dm : DataModel) (op : DataModel.ArithOp) (k : IntKind) (la ha lb b b' : Expr) : Expr :=
+  if op.isShift && (constCount 64 b).isNone then loSh op (dm.isSigned k) la ha (countE dm false b b')
+  else loOp op (dm.isSigned k) la ha lb ((constCount 64 b).getD 0)
+/-- The high word. -/
+def hiB (dm : DataModel) (op : DataModel.ArithOp) (k : IntKind) (la ha lb hb b b' : Expr) : Expr :=
+  if op.isShift && (constCount 64 b).isNone then hiSh op (dm.isSigned k) la ha (countE dm false b b')
+  else hiOp op (dm.isSigned k) la ha lb hb ((constCount 64 b).getD 0)
+/-- A wide integer made of its two words. -/
+def pairE (l h : Expr) : Expr := callF "mk" S [U, U] [l, h]
+/-- A scalar as a condition (`scalarE`): of a wide integer that is computed on words, both together. -/
+def tstE (dm : DataModel) (chk : Bool) (e l h e' : Expr) : Expr :=
+  if fastE dm chk e then wop .bor l h else scalarE dm e e'
+
+/-- A comparison of wide integers, signed with `sg`, on their words: of the low ones if the high ones are equal. -/
+def cmpWords (op : DataModel.CmpOp) (sg : Bool) (la ha lb hb : Expr) : Expr :=
+  .cond (.cmp .eq .uint ha hb) (.cmp op .uint la lb)
+    (if sg then .cmp op .int (.cast U I ha) (.cast U I hb) else .cmp op .uint ha hb)
+
+/-- The conversion of a wide integer to the kind `kd` of a register (§6.3.1.2, §6.3.1.3), on its words. -/
+def narrowW (kd : IntKind) (l h : Expr) : Expr :=
+  if kd == .bool then .cast I (.int .bool) (.cmp .ne .uint (wop .bor l h) (wordC 0))
+  else if kd == .uint then l else .cast U (.int kd) l
+
 /-! ## Functions made for the program -/
 
 /-- What a function made for the program does. -/
@@ -337,26 +469,42 @@ def expr : Expr → Expr
   | .unop op k e =>
     if wide dm k then callF (unName chk op (dm.isSigned k)) S [S] [expr e]
     else .unop op k (expr e)
-  | .lnot e => .lnot (scalarE dm e (expr e))
-  | .binop op k e1 e2 => arithE dm chk op k (expr e1) (expr e2) e2
+  | .lnot e => .lnot (tstE dm chk e (loW e) (hiW e) (expr e))
+  | .binop op k e1 e2 =>
+    if fastE dm chk (.binop op k e1 e2) then
+      -- one call, where it would take one for each operator
+      pairE (loB dm op k (loW e1) (hiW e1) (loW e2) e2 (expr e2)) (hiB dm op k (loW e1) (hiW e1) (loW e2) (hiW e2) e2 (expr e2))
+    else arithE dm chk op k (expr e1) (expr e2) e2
   | .cmp op k e1 e2 =>
-    if wide dm k then callF (cmpName op (dm.isSigned k)) I [S, S] [expr e1, expr e2]
+    if wide dm k then
+      if fastE dm chk e1 && fastE dm chk e2 then cmpWords op (dm.isSigned k) (loW e1) (hiW e1) (loW e2) (hiW e2)
+      else callF (cmpName op (dm.isSigned k)) I [S, S] [expr e1, expr e2]
     else .cmp op k (expr e1) (expr e2)
   | .ptrCmp op e1 e2 =>
     if op == .eq || op == .ne then .cmp op .uint (addrE (expr e1)) (addrE (expr e2))
     else .ptrCmp op (expr e1) (expr e2)
   | .ptrAdd elem p n => .ptrAdd (ty dm elem) (expr p) (narrowE dm false n (expr n))
   | .ptrDiff elem p q => .ptrDiff (ty dm elem) (expr p) (expr q)
-  | .cast src dst e => castE dm src dst (expr e)
-  | .logAnd e1 e2 => .logAnd (scalarE dm e1 (expr e1)) (scalarE dm e2 (expr e2))
-  | .logOr e1 e2 => .logOr (scalarE dm e1 (expr e1)) (scalarE dm e2 (expr e2))
-  | .cond c e1 e2 => .cond (scalarE dm c (expr c)) (expr e1) (expr e2)
+  | .cast src dst e =>
+    match src, dst with
+    | .int ks, .int kd =>
+      if wide dm ks && !wide dm kd && fastE dm chk e then narrowW kd (loW e) (hiW e) else castE dm (.int ks) (.int kd) (expr e)
+    | src, dst => castE dm src dst (expr e)
+  | .logAnd e1 e2 => .logAnd (tstE dm chk e1 (loW e1) (hiW e1) (expr e1)) (tstE dm chk e2 (loW e2) (hiW e2) (expr e2))
+  | .logOr e1 e2 => .logOr (tstE dm chk e1 (loW e1) (hiW e1) (expr e1)) (tstE dm chk e2 (loW e2) (hiW e2) (expr e2))
+  | .cond c e1 e2 => .cond (tstE dm chk c (loW c) (hiW c) (expr c)) (expr e1) (expr e2)
   | .assign t l r => .assign (ty dm t) (expr l) (expr r)
   | .assignOp lk op ck post l r =>
     if !wide dm lk && !wide dm ck then
       .assignOp lk op ck post (expr l) (if op.isShift then narrowE dm chk r (expr r) else expr r)
     else match twice dm chk post op ck l with
-      | some g => .assign (ty dm (.int lk)) (expr l) (castE dm (.int ck) (.int lk)
+      | some g =>
+        if lk == ck && fastE dm chk (.binop op ck (.load (.int lk) l) r) then
+          let lo : Expr := .load U (word (expr l) "lo")
+          let hi : Expr := .load U (word (expr l) "hi")
+          .assign (ty dm (.int lk)) (expr l)
+            (pairE (loB dm op ck lo hi (loW r) r (expr r)) (hiB dm op ck lo hi (loW r) (hiW r) r (expr r)))
+        else .assign (ty dm (.int lk)) (expr l) (castE dm (.int ck) (.int lk)
           (callF g S [swapTy op, S] [swapArg dm chk op r (expr r),
             castE dm (.int lk) (.int ck) (.load (ty dm (.int lk)) (expr l))]))
       | none => (Gen.upd lk op ck post (rkOf r ck)).call dm [.addrOf (expr l), expr r]
@@ -372,6 +520,26 @@ def expr : Expr → Expr
 def exprs : List Expr → List Expr
   | [] => []
   | e :: es => expr e :: exprs es
+/-- The low word of a wide integer with `fastE` (§6.2.6.2p2). -/
+def loW : Expr → Expr
+  | .intConst _ v => wordC ((v % 2 ^ 64).toNat % 2 ^ 32)
+  | .load _ l => .load U (word (expr l) "lo")
+  | .binop op k a b => loB dm op k (loW a) (hiW a) (loW b) b (expr b)
+  | .cast (.int ks) _ e => if wide dm ks then loW e else if ks == .uint then expr e else .cast (.int ks) U (expr e)
+  | _ => wordC 0
+/-- The high word. -/
+def hiW : Expr → Expr
+  | .intConst _ v => wordC ((v % 2 ^ 64).toNat / 2 ^ 32)
+  | .load _ l => .load U (word (expr l) "hi")
+  | .binop op k a b => hiB dm op k (loW a) (hiW a) (loW b) (hiW b) b (expr b)
+  | .cast (.int ks) _ e =>
+    if wide dm ks then hiW e
+    else if dm.isSigned ks then
+      -- all ones for a negative number
+      wop .sub (wordC 0) (.cast I U (.cmp .lt .int (if ks == .int then expr e else .cast (.int ks) I (expr e))
+        (.intConst .int 0)))
+    else wordC 0
+  | _ => wordC 0
 end
 
 mutual
@@ -416,7 +584,8 @@ def relabel (cs : List Int) : Stmt → Stmt
   | s => s
 
 /-- The translation of a controlling expression. -/
-def testE (c : Expr) : Expr := scalarE dm c (expr dm chk c)
+def testE (c : Expr) : Expr :=
+  tstE dm chk c (loW dm chk c) (hiW dm chk c) (expr dm chk c)
 
 /-- The translation of a statement. -/
 def stmt : Stmt → Stmt

@@ -175,6 +175,13 @@ evaluated before the old value is read, as in the core semantics; another one
 calls a function made for its types and operator. A \lean{switch} calls
 one that gives the number of the label.
 
+A call for each operator is slow. Where an expression has no side effect and cannot end the program, the
+translation gives an expression for each of its two words instead (\lean{Wide.fastE}), and a comparison, a condition or
+a conversion to 32 bits uses only those. The operands in the two programs then no longer correspond. In the
+proof for the step-by-step machine the lowered program therefore waits while the core program evaluates the expression, and
+makes all its steps when the value is there; that they give the same value is the theorem on whole evaluations, which is
+proved anyway. So another translation of such an expression needs one new proof.
+
 The calls need memory where the operators needed none, so the lowered
 program may run out of it where the program does not (§5.2.4.1). The
 functions do not call each other in a cycle, so what they need has a bound,

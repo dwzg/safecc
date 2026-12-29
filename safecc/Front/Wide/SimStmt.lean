@@ -505,7 +505,7 @@ theorem sim_exec (hc : CtxR chk used gs ctx ctx') {n : Nat} (ih : Sim chk L used
       evalRv ctx env n c m = .ok (v, m2) → truth v m2 = .ok (b, m3) →
       m3 = m2 ∧ Run L (fun k => evalRv ctx' env' k (testE .ilp32 chk c) >>= fun w => act (truth w)) m'
         fun b' m1' => b' = b ∧ PM f m m2 m1' := fun h1 h2 h3 he hr h4 h5 =>
-    run_scalar hc (hsrc.rv h1 h4) h5 h2 (ih.rv h1 (callees_scalarE h2) h3 he hr h4)
+    run_test hc ih h1 h2 h3 he hr h4 h5
   -- a loop after its body
   have hafter : ∀ {b : Stmt} {t : Option Label} {f : AllocId → AllocId} {m m' m2 : Mem} {o : Outcome}
       {k : M Outcome} {k' : Nat → M Outcome}, okS .ilp32 ctx.tenv rv b = true → (∀ g ∈ calleesS (stmt .ilp32 chk b), g ∈ used) →

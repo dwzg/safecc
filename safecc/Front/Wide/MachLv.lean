@@ -125,7 +125,7 @@ theorem ok1_place {f0 : AllocId → AllocId} {m0 : Mem} {φ : Frame} {fs : List 
     obtain ⟨m1', f1, fs2, h7, h8, h9, h10⟩ := h h1 h3 hq hp k'
     exact ⟨_, m1', f1, .inl h7, h8, h9, .rv (he.at (h1.trans h9)) h2 h10⟩
   cases h4 with
-  | val | drop => rcases h0 with h0 | h0 <;> cases h0
+  | val | drop | tst | tstN => rcases h0 with h0 | h0 <;> cases h0
   | lval hq => exact key hq nofun rfl rfl
   | lvp hq hp => exact key hq (fun e => by cases e; exact hp) rfl rfl
 
@@ -268,7 +268,7 @@ theorem ok_vload (hc : CtxR chk used gs ctx ctx') {f0 : AllocId → AllocId} {m0
   generalize plW l = W0 at key
   intro h3 hor
   cases h3 with
-  | val | drop => rcases hor with h | h <;> cases h
+  | val | drop | tst | tstN => rcases hor with h | h <;> cases h
   | lval hq => exact key hq nofun rfl rfl
   | lvp hq hp => exact key hq (fun e => by cases e; exact hp) rfl rfl
 

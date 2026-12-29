@@ -171,6 +171,28 @@ theorem push_scalar (hc : CtxR chk used gs ctx ctx') {env : Env} {e a : Expr}
     · simp only [h, ite_false, Bool.false_eq_true]
       exact .refl
 
+omit hL in
+/-- To the first expression of a condition. -/
+theorem push_test (hc : CtxR chk used gs ctx ctx') {env : Env} {c : Expr}
+    (hu : ∀ g ∈ callees (testE .ilp32 chk c), g ∈ used) {k : Cont} {m : Mem} :
+    Go0 ctx' (.rv env (testE .ilp32 chk c) k, m) (.rv env (tstA chk c) (tstFr chk ctx' env c ++ k), m) := by
+  unfold testE tstE at hu ⊢
+  unfold tstA tstFr
+  by_cases hf : fastE .ilp32 chk c = true
+  · simp only [ite_eq_left hf]; exact .refl
+  · simp only [ite_eq_right hf] at hu ⊢; exact push_scalar hc hu
+
+omit hL in
+theorem ExpR.cond {c : Expr} (h : okE .ilp32 c = true) (hu : ∀ g ∈ callees (testE .ilp32 chk c), g ∈ used)
+    (hg : ∀ g ∈ gensE .ilp32 c, g ∈ gs) : ExpR chk used gs (tstW chk c) c (tstA chk c) := by
+  unfold testE tstE at hu
+  unfold tstW tstA
+  cases hf : fastE .ilp32 chk c with
+  | true => simp only [hf, ite_true] at hu ⊢; exact .tst h hf hu hg
+  | false =>
+    simp only [hf, Bool.false_eq_true, ite_false] at hu ⊢
+    exact .tstN rfl ⟨h, callees_scalarE hu, hg⟩
+
 /-! ## The left operand -/
 
 omit hL in
@@ -404,16 +426,27 @@ theorem ok1_cond {f0 : AllocId → AllocId} {m0 : Mem} {φ : Frame} {fs : List F
     obtain ⟨t1, m1', f1, h7, h8⟩ := h h1 h3 hv hk h5 k'
     exact ⟨t1, m1', f1, .inl h7, h8⟩
 
+/-- `ok1_cond` for a condition. -/
+theorem ok1_tst {f0 : AllocId → AllocId} {m0 : Mem} {φ : Frame} {fs : List Frame} {c : Expr} {W : Wait}
+    (h : ∀ {f m m' v w k s1 m1}, Ext f0 m0 f m → RR f m m' → TV chk c f m.allocs.length v w →
+      step ctx (.retRv v (φ :: k)) m = .ok (s1, m1) → ∀ k', ∃ t1 m1' f1, Go ctx' (.retRv w (fs ++ k'), m') (t1, m1') ∧
+        RR f1 m1 m1' ∧ Ext f m f1 m1 ∧ Next chk used gs ctx ctx' (O0) f1 m1 m1' k k' W s1 t1)
+    (ht : ∀ v, frameTraps ctx.dm v φ = false) : O1 f0 m0 φ fs (tstW chk c) W := by
+  intro f m m' k k' s t h1 h3 h4
+  obtain ⟨v, w, rfl, rfl, htv⟩ := tst_ret h4
+  refine ⟨fun s1 m1 h5 => ?_, fun _ ⟨v', φ', k2, e, hf⟩ => by cases e; rw [ht] at hf; cases hf⟩
+  obtain ⟨t1, m1', f1, h7, h8⟩ := h h1 h3 htv h5 k'
+  exact ⟨t1, m1', f1, .inl h7, h8⟩
+
 /-- `&&` and `||` (§6.5.13p4, §6.5.14p4). -/
 theorem ok_logic (hc : CtxR chk used gs ctx ctx') {f0 : AllocId → AllocId} {m0 : Mem} {env env' : Env} (isOr : Bool)
-    {e1 a1 e2 : Expr} {W : Wait} (hW : WK (some .int) W) (h2 : EOk chk used gs e2)
-    (hu1 : ∀ g ∈ callees (scalarE .ilp32 e1 a1), g ∈ used)
-    (hu2 : ∀ g ∈ callees (scalarE .ilp32 e2 (expr .ilp32 chk e2)), g ∈ used) (he : EnvR f0 m0.allocs.length env env') :
-    O1 f0 m0 (if isOr then .orF env e2 else .andF env e2) (scalarFr ctx' env' e1 ++
-      [if isOr then .orF env' (scalarE .ilp32 e2 (expr .ilp32 chk e2)) else .andF env' (scalarE .ilp32 e2 (expr .ilp32
-          chk e2))])
-      (.val (kindOf e1)) W := by
-  refine ok1_cond (fun {f m m' v w k s1 m1} h3 h4 h5 h6 h7 k' => ?_) fun v => by cases isOr <;> cases v <;> rfl
+    {e1 e2 : Expr} {W : Wait} (hW : WK (some .int) W) (h2 : okE .ilp32 e2 = true) (hg2 : ∀ g ∈ gensE .ilp32 e2, g ∈ gs)
+    (hu1 : ∀ g ∈ callees (testE .ilp32 chk e1), g ∈ used)
+    (hu2 : ∀ g ∈ callees (testE .ilp32 chk e2), g ∈ used) (he : EnvR f0 m0.allocs.length env env') :
+    O1 f0 m0 (if isOr then .orF env e2 else .andF env e2) (tstFr chk ctx' env' e1 ++
+      [if isOr then .orF env' (testE .ilp32 chk e2) else .andF env' (testE .ilp32 chk e2)])
+      (tstW chk e1) W := by
+  refine ok1_tst (fun {f m m' v w k s1 m1} h3 h4 h5 h7 k' => ?_) fun v => by cases isOr <;> cases v <;> rfl
   have h7 : (do let b ← truth v
                 pure (if b != isOr then .rv env e2 (.truthF :: k) else .retRv (intVal b) k) : Act State) m = .ok (s1,
                     m1) := by
@@ -430,13 +463,12 @@ theorem ok_logic (hc : CtxR chk used gs ctx ctx') {f0 : AllocId → AllocId} {m0
       rw [← h7]; exact congrFun (congrArg (truth v >>= ·) (funext fun b => by cases b <;> rfl)) m
   obtain ⟨b, m2, h8, h9⟩ := bind_ok h7
   cases h9
-  obtain ⟨rfl, h10⟩ := thru_scalar (env := env') hc (ko_iff.1 h6) h8 hu1 ⟨f, h5, h4, .refl f _⟩
-  obtain ⟨w', m1', h11, h12, f1, h13, h14⟩ := h10 ((if isOr then .orF env' (scalarE .ilp32 e2 (expr .ilp32 chk e2)) else
-    .andF env' (scalarE .ilp32 e2 (expr .ilp32 chk e2))) :: k')
-  have h15 : Go ctx' (.retRv w ((scalarFr ctx' env' e1 ++ [if isOr then Frame.orF env' (scalarE .ilp32 e2 (expr .ilp32
-      chk e2)) else
-      .andF env' (scalarE .ilp32 e2 (expr .ilp32 chk e2))]) ++ k'), m')
-      (if b != isOr then .rv env' (scalarE .ilp32 e2 (expr .ilp32 chk e2)) (.truthF :: k') else .retRv (intVal b) k',
+  obtain ⟨rfl, h10⟩ := thru_test (env := env') hc h5 h4 h8 hu1
+  obtain ⟨w', m1', h11, h12, f1, h13, h14⟩ := h10 ((if isOr then .orF env' (testE .ilp32 chk e2) else
+    .andF env' (testE .ilp32 chk e2)) :: k')
+  have h15 : Go ctx' (.retRv w ((tstFr chk ctx' env' e1 ++ [if isOr then Frame.orF env' (testE .ilp32 chk e2) else
+      .andF env' (testE .ilp32 chk e2)]) ++ k'), m')
+      (if b != isOr then .rv env' (testE .ilp32 chk e2) (.truthF :: k') else .retRv (intVal b) k',
           m1') := by
     rw [List.append_assoc]
     refine h11.then (.one ?_)
@@ -444,9 +476,9 @@ theorem ok_logic (hc : CtxR chk used gs ctx ctx') {f0 : AllocId → AllocId} {m0
       Except.bind, h12] <;> rfl
   by_cases hb : (b != isOr) = true
   · simp only [hb, ite_true] at h15 ⊢
-    refine ⟨_, m1', f1, h15.trans (push_scalar hc hu2), h13, h14, ?_⟩
+    refine ⟨_, m1', f1, h15.trans (push_test hc hu2), h13, h14, ?_⟩
     have := Next.rv (chk := chk) (used := used) (gs := gs) (ctx := ctx) (ctx' := ctx') (Ok := O0) (m' := m1') (k := k)
-        (k' := k') (he.at (h3.trans h14)) (.val h2)
+        (k' := k') (he.at (h3.trans h14)) (.cond h2 hu2 hg2)
       (ok_truth (f := f1) (m := _) (env := env') hc hW hu2)
     rwa [List.append_assoc] at this
   · simp only [hb, Bool.false_eq_true, ite_false] at h15 ⊢
@@ -458,19 +490,20 @@ theorem ExpR.of {e : Expr} (h : EOk chk used gs e) {W : Wait} (hW : WK (kindOf e
   cases hW with
   | val => exact .val h
   | drop => exact .drop h
+  | tst hk => exact .tstN hk h
 
 /-- `?:` (§6.5.15p4). -/
 theorem ok_cond (hc : CtxR chk used gs ctx ctx') {f0 : AllocId → AllocId} {m0 : Mem} {env env' : Env}
-    {c a1 a b : Expr} {W : Wait} (ha : ExpR chk used gs W a (expr .ilp32 chk a)) (hb : ExpR chk used gs W b (expr
+    {c a b : Expr} {W : Wait} (ha : ExpR chk used gs W a (expr .ilp32 chk a)) (hb : ExpR chk used gs W b (expr
         .ilp32 chk b))
-    (hu : ∀ g ∈ callees (scalarE .ilp32 c a1), g ∈ used) (he : EnvR f0 m0.allocs.length env env') :
-    O1 f0 m0 (.condF env a b) (scalarFr ctx' env' c ++ [.condF env' (expr .ilp32 chk a) (expr .ilp32 chk b)])
-      (.val (kindOf c)) W := by
-  refine ok1_cond (fun {f m m' v w k s1 m1} h3 h4 h5 h6 h7 k' => ?_) fun v => by cases v <;> rfl
+    (hu : ∀ g ∈ callees (testE .ilp32 chk c), g ∈ used) (he : EnvR f0 m0.allocs.length env env') :
+    O1 f0 m0 (.condF env a b) (tstFr chk ctx' env' c ++ [.condF env' (expr .ilp32 chk a) (expr .ilp32 chk b)])
+      (tstW chk c) W := by
+  refine ok1_tst (fun {f m m' v w k s1 m1} h3 h4 h5 h7 k' => ?_) fun v => by cases v <;> rfl
   have h7 : (do let t ← truth v; pure (.rv env (if t then a else b) k) : Act State) m = .ok (s1, m1) := h7
   obtain ⟨t, m2, h8, h9⟩ := bind_ok h7
   cases h9
-  obtain ⟨rfl, h10⟩ := thru_scalar (env := env') hc (ko_iff.1 h6) h8 hu ⟨f, h5, h4, .refl f _⟩
+  obtain ⟨rfl, h10⟩ := thru_test (env := env') hc h5 h4 h8 hu
   obtain ⟨w', m1', h11, h12, f1, h13, h14⟩ := h10 (.condF env' (expr .ilp32 chk a) (expr .ilp32 chk b) :: k')
   refine ⟨.rv env' (if t then expr .ilp32 chk a else expr .ilp32 chk b) k', m1', f1, ?_, h13, h14, ?_⟩
   · rw [List.append_assoc]

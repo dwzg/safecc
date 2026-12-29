@@ -441,6 +441,27 @@ edit safecc/Front/Wide/Trans.lean
 -  let less (e : Expr) : Expr := .cast I U (.cmp .lt .uint (ld e "lo") (ld r "lo"))
 +  let less (e : Expr) : Expr := .cast I U (.cmp .le .uint (ld e "lo") (ld r "lo"))
 
+mutant wide-fast-carry
+kind backend
+what the high word of a 64-bit sum that is computed on words on RV32 gets no carry where there is one
+edit safecc/Front/Wide/Trans.lean
+-  | .add => wop .add (wop .add ha hb) (lessW (wop .add la lb) la)
++  | .add => wop .add (wop .add ha hb) (lessW la (wop .add la lb))
+
+mutant wide-fast-sign
+kind backend
+what a comparison of signed 64-bit integers on words on RV32 compares the high words as unsigned ones
+edit safecc/Front/Wide/Trans.lean
+-    (if sg then .cmp op .int (.cast U I ha) (.cast U I hb) else .cmp op .uint ha hb)
++    (.cmp op .uint ha hb)
+
+mutant wide-fast-trap
+kind backend
+what with checks, a division by zero in an operand of a 64-bit expression on RV32 does not end the program if no word needs it
+edit safecc/Front/Wide/Trans.lean
+-    | .div | .rem => false
++    | .div | .rem => true
+
 mutant wide-chk-count
 kind backend
 what with checks, a 64-bit count of a shift on RV32 is reduced to its low word

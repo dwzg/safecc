@@ -43,6 +43,7 @@ theorem Next.mono {Ok Ok' : FrameP} (h : ∀ {f m φ fs W1 W}, Ok f m φ fs W1 W
   cases hn with
   | ret h => exact .ret h
   | mid hs h => exact .mid hs h
+  | hold h => exact .hold h
   | rv0 he h => exact .rv0 he h
   | rv he h1 hf => exact .rv he h1 (h hf)
   | lv he h1 hw hf => exact .lv he h1 hw (h hf)
@@ -63,6 +64,7 @@ theorem FOk.ext {Nx : (AllocId → AllocId) → Mem → Mem → Cont → Cont �
 inductive WK (κ : Option IntKind) : Wait → Prop where
   | val : WK κ (.val κ)
   | drop : WK κ .drop
+  | tst {c : Expr} (h : κ = kindOf c) : WK κ (.tst false c)
 
 omit hL in
 theorem WK.ret {κ : Option IntKind} {W : Wait} (h : WK κ W) {f : AllocId → AllocId} {n : Nat} {k k' : Cont} {v w :
@@ -71,6 +73,7 @@ theorem WK.ret {κ : Option IntKind} {W : Wait} (h : WK κ W) {f : AllocId → A
   cases h with
   | val => exact .val hk hv
   | drop => exact .drop
+  | tst h => subst h; exact .tstN hk hv
 
 omit hL in
 /-- An action gives the next state. -/
@@ -124,31 +127,89 @@ omit hL in
 /-- No trap at a frame that applies no arithmetic operator. -/
 theorem noTrap {P : Prop} {b : Bool} (h : b = false) : b = true → P := fun h' => by rw [h] at h'; cases h'
 
+/-- A condition and what it is in the lowered program: its value, or the word of `tstE`. -/
+def TV (chk : Bool) (c : Expr) (f : AllocId → AllocId) (n : Nat) (v w : Value) : Prop :=
+  if fastE .ilp32 chk c then ∃ (κ : IntKind) (x : Int) (y : Nat), v = .int κ x ∧ w = .int .uint y ∧ (y = 0 ↔ x = 0)
+  else KO (kindOf c) v ∧ VR f n v w
+
+omit hL in
+theorem tst_ret {c : Expr} {f : AllocId → AllocId} {n : Nat} {k k' : Cont} {s t : State}
+    (h : RetR f n k k' (tstW chk c) s t) : ∃ v w, s = .retRv v k ∧ t = .retRv w k' ∧ TV chk c f n v w := by
+  unfold tstW at h
+  unfold TV
+  cases hf : fastE .ilp32 chk c with
+  | true =>
+    rw [hf] at h
+    cases h with
+    | tst h => exact ⟨_, _, rfl, rfl, _, _, _, rfl, rfl, h⟩
+  | false =>
+    rw [hf] at h
+    cases h with
+    | tstN hk hv => exact ⟨_, _, rfl, rfl, hk, hv⟩
+
+/-- The frames of a condition give a value that is 0 if the condition is. -/
+theorem thru_test (hc : CtxR chk used gs ctx ctx') {env : Env} {c : Expr} {v w : Value} {b : Bool} {f : AllocId → AllocId}
+    {m m' m2 : Mem} (h : TV chk c f m.allocs.length v w) (hr : RR f m m') (ht : truth v m = .ok (b, m2))
+    (hu : ∀ g ∈ callees (testE .ilp32 chk c), g ∈ used) :
+    m2 = m ∧ Thru ctx' (tstFr chk ctx' env c) w m' fun w' m1' => truth w' m1' = .ok (b, m1') ∧ PM f m m m1' := by
+  unfold testE tstE at hu
+  unfold TV at h
+  unfold tstFr
+  by_cases hf : fastE .ilp32 chk c = true
+  · rw [ite_eq_left hf] at h ⊢
+    obtain ⟨κ, x, y, rfl, rfl, h⟩ := h
+    cases ht
+    refine ⟨rfl, .nil ⟨?_, .refl hr⟩⟩
+    show (.ok (((y : Int) != 0), m') : Except Fault (Bool × Mem)) = _
+    congr 2
+    by_cases h0 : x = 0
+    · rw [h.2 h0, h0]; rfl
+    · have := mt h.1 h0
+      rw [bne_iff_ne.2 h0]; exact bne_iff_ne.2 (by omega)
+  · rw [ite_eq_right hf] at h ⊢ hu
+    exact thru_scalar hc (ko_iff.1 h.1) ht hu ⟨f, h.2, hr, .refl f _⟩
+
+/-- A frame that turns a condition into a value, by the action `x`. -/
+theorem ok0_tst {f0 : AllocId → AllocId} {m0 : Mem} {φ : Frame} {fs : List Frame} {c : Expr} {κ2 : Option IntKind} {W : Wait}
+    (hW : WK κ2 W) (hne : fs ≠ []) {x : Value → Act Value}
+    (hs : ∀ v k, step ctx (.retRv v (φ :: k)) = (do return .retRv (← x v) k))
+    (h : ∀ {f m m' v w r m1}, RR f m m' → TV chk c f m.allocs.length v w → x v m = .ok (r, m1) →
+      KO κ2 r ∧ Thru ctx' fs w m' (PV f m m1 r))
+    (ht : ∀ v, frameTraps ctx.dm v φ = false) : O0 f0 m0 φ fs (tstW chk c) W := by
+  intro f m m' k k' s t h1 h2 h3
+  obtain ⟨v, w, rfl, rfl, htv⟩ := tst_ret h3
+  refine ⟨fun s1 m1 h4 => ?_, fun hc ⟨v', φ', k2, e, hf⟩ => by cases e; rw [ht] at hf; cases hf⟩
+  rw [hs] at h4
+  obtain ⟨r, h5, rfl⟩ := act_step h4
+  obtain ⟨h6, h7⟩ := h h2 htv h5
+  obtain ⟨w', m1', h8, f1, h9, h10, h11⟩ := h7.go hne k'
+  exact ⟨_, m1', f1, .inl h8, h10, h11, .ret (hW.ret h6 h9)⟩
+
 /-- `!` (§6.5.3.3p5). -/
-theorem ok_lnot (hc : CtxR chk used gs ctx ctx') {f : AllocId → AllocId} {m : Mem} {env : Env} {e e' : Expr} {W : Wait}
-    (hW : WK (some .int) W) (hu : ∀ g ∈ callees (scalarE .ilp32 e e'), g ∈ used) :
-    O0 f m .lnotF (scalarFr ctx' env e ++ [.lnotF]) (.val (kindOf e)) W :=
-  ok0_act hW (by simp) (x := lnotVal) (fun _ _ => rfl) (fun {f m m' v w r m1} _ h2 h3 h4 h5 => by
+theorem ok_lnot (hc : CtxR chk used gs ctx ctx') {f : AllocId → AllocId} {m : Mem} {env : Env} {e : Expr} {W : Wait}
+    (hW : WK (some .int) W) (hu : ∀ g ∈ callees (testE .ilp32 chk e), g ∈ used) :
+    O0 f m .lnotF (tstFr chk ctx' env e ++ [.lnotF]) (tstW chk e) W :=
+  ok0_tst hW (by simp) (x := lnotVal) (fun _ _ => rfl) (fun {f m m' v w r m1} h2 h3 h5 => by
     unfold lnotVal at h5
     obtain ⟨b, m2, h6, h7⟩ := bind_ok h5
     cases h7
-    obtain ⟨rfl, h8⟩ := thru_scalar (env := env) hc (ko_iff.1 h4) h6 hu ⟨f, h3, h2, .refl f _⟩
+    obtain ⟨rfl, h8⟩ := thru_test (env := env) hc h3 h2 h6 hu
     refine ⟨rfl, h8.append fun w' m1' ⟨k1, f1, k2, k3⟩ => .act (fun _ => rfl) (.ok (a := intVal (!b)) (m' := m1') ?_
       ⟨f1, intVal_VR _, k2, k3⟩)⟩
     unfold lnotVal
-    simp only [bind, StateT.bind, Except.bind, k1]; rfl) fun _ _ _ _ _ => noTrap (by cases ‹Value› <;> rfl)
+    simp only [bind, StateT.bind, Except.bind, k1]; rfl) fun v => by cases v <;> rfl
 
 /-- The conversion of the right operand of `&&` and `||` to 0 or 1 (§6.5.13p3, §6.5.14p3). -/
-theorem ok_truth (hc : CtxR chk used gs ctx ctx') {f : AllocId → AllocId} {m : Mem} {env : Env} {e e' : Expr} {W : Wait}
-    (hW : WK (some .int) W) (hu : ∀ g ∈ callees (scalarE .ilp32 e e'), g ∈ used) :
-    O0 f m .truthF (scalarFr ctx' env e ++ [.truthF]) (.val (kindOf e)) W :=
-  ok0_act hW (by simp) (x := truthVal) (fun _ _ => rfl) (fun {f m m' v w r m1} _ h2 h3 h4 h5 => by
+theorem ok_truth (hc : CtxR chk used gs ctx ctx') {f : AllocId → AllocId} {m : Mem} {env : Env} {e : Expr} {W : Wait}
+    (hW : WK (some .int) W) (hu : ∀ g ∈ callees (testE .ilp32 chk e), g ∈ used) :
+    O0 f m .truthF (tstFr chk ctx' env e ++ [.truthF]) (tstW chk e) W :=
+  ok0_tst hW (by simp) (x := truthVal) (fun _ _ => rfl) (fun {f m m' v w r m1} h2 h3 h5 => by
     obtain ⟨b, h6, rfl⟩ := truthVal_ok h5
-    obtain ⟨rfl, h8⟩ := thru_scalar (env := env) hc (ko_iff.1 h4) h6 hu ⟨f, h3, h2, .refl f _⟩
+    obtain ⟨rfl, h8⟩ := thru_test (env := env) hc h3 h2 h6 hu
     refine ⟨rfl, h8.append fun w' m1' ⟨k1, f1, k2, k3⟩ => .act (fun _ => rfl) (.ok (a := intVal b) (m' := m1') ?_
       ⟨f1, intVal_VR _, k2, k3⟩)⟩
     unfold truthVal
-    simp only [bind, StateT.bind, Except.bind, k1]; rfl) fun _ _ _ _ _ => noTrap (by cases ‹Value› <;> rfl)
+    simp only [bind, StateT.bind, Except.bind, k1]; rfl) fun v => by cases v <;> rfl
 
 /-! ## Conversions -/
 

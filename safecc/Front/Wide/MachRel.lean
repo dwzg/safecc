@@ -30,6 +30,8 @@ of which `P` holds and its counterpart, the arguments of a function with paramet
 inductive Wait where
   | val (κ : Option IntKind)
   | drop
+  /-- The value of the condition `c`, which the lowered program computes on words if `fast` (`tstE`). -/
+  | tst (fast : Bool) (c : Expr)
   | lval
   | lvp (P : Pointer → Pointer → Prop)
   | args (ps : List CType)
@@ -56,6 +58,10 @@ inductive RetR (f : AllocId → AllocId) (n : Nat) (k k' : Cont) : Wait → Stat
   | val {κ : Option IntKind} {v w : Value} (h : KO κ v) (hv : VR f n v w) : RetR f n k k' (.val κ) (.retRv v k)
       (.retRv w k')
   | drop {v w : Value} : RetR f n k k' .drop (.retRv v k) (.retRv w k')
+  | tst {c : Expr} {κ : IntKind} {x : Int} {y : Nat} (h : y = 0 ↔ x = 0) :
+    RetR f n k k' (.tst true c) (.retRv (.int κ x) k) (.retRv (.int .uint y) k')
+  | tstN {c : Expr} {v w : Value} (h : KO (kindOf c) v) (hv : VR f n v w) :
+    RetR f n k k' (.tst false c) (.retRv v k) (.retRv w k')
   | lval {p q : Pointer} (h : PtrR f n p q) : RetR f n k k' .lval (.retLv p k) (.retLv q k')
   | lvp {P : Pointer → Pointer → Prop} {p q : Pointer} (h : PtrR f n p q) (hp : P p q) :
     RetR f n k k' (.lvp P) (.retLv p k) (.retLv q k')
@@ -70,26 +76,47 @@ def Traps (c : Ctx Stmt) (a : State × Mem) (evs : List Event) : Prop :=
 theorem Go0.traps {c : Ctx Stmt} {a b : State × Mem} {evs : List Event} (h : Go0 c a b) (h' : Traps c b evs) :
     Traps c a evs := let ⟨d, h1, h2⟩ := h'; ⟨d, h.trans h1, h2⟩
 
-/-- The conversions around an expression. -/
-def casts : Expr → Nat
-  | .cast _ _ e => casts e + 1
-  | _ => 0
+/-- The size of an expression, where the steps of its evaluation are counted. -/
+def sz : Expr → Nat
+  | .cast _ _ e | .load _ e | .addrOf e | .decay e | .lnot e | .deref e | .member e _ _ _ => sz e + 1
+  | .binop _ _ a b | .cmp _ _ a b | .ptrAdd _ a b => sz a + sz b + 1
+  | .assignOp _ _ _ _ a b => sz a + sz b + 2
+  | _ => 1
 
-/-- The number of the frames, with 2 for one that reads the object of a compound assignment. -/
+/-- The steps that the frames still take, with those for the expressions that they evaluate. -/
 def wt : Cont → Nat
   | [] => 0
+  | .binop1F _ _ _ b :: k | .cmp1F _ _ _ b :: k | .ptrAdd1F _ _ b :: k => wt k + 3 * sz b + 2
+  | .assignOp1F _ _ _ _ _ r :: k => wt k + 3 * sz r + 3
   | .assignOp2F .. :: k => wt k + 2
   | _ :: k => wt k + 1
 
-/-- It decreases where the lowered program takes no step: in a conversion between kinds of 64 bits, and where a
-compound assignment reads its object after a right operand that is no integer, with which neither program goes on. -/
+/-- It decreases where the lowered program takes no step: in a conversion between kinds of 64 bits, where a compound
+assignment reads its object after a right operand that is no integer, with which neither program goes on, and in an
+expression without side effects, which the lowered program evaluates when its value is there (`Hold`). -/
 def msr : State × Mem → Nat
-  | (.rv _ e k, _) => 2 * casts e + wt k
-  | (.retRv _ k, _) => wt k
+  | (.rv _ e k, _) | (.lv _ e k, _) => 3 * sz e + wt k
+  | (.retRv _ k, _) | (.retLv _ k, _) => wt k
   | _ => 0
 
 /-- The lowered program takes a step or more, or the measure of the core program decreases. -/
 def Adv (c : Ctx Stmt) (a a1 b b1 : State × Mem) : Prop := Go c b b1 ∨ (b1 = b ∧ msr a1 < msr a)
+
+/-- The core program goes on from `s` without a change of the memory `m` and without a trap, until it is in a state of
+which `D` holds. -/
+inductive Hold (chk : Bool) (ctx : Ctx Stmt) (D : State → Mem → Prop) (m : Mem) : State → Prop where
+  | mk {s : State} (hne : ∀ v, s ≠ .retRv v []) (ht : chk = true → ¬ TrapSt ctx.dm s)
+    (hs : ∀ s1 m1, step ctx s m = .ok (s1, m1) → ¬ D s1 m1 → m1 = m ∧ msr (s1, m) < msr (s, m))
+    (hh : ∀ s1 m1, step ctx s m = .ok (s1, m1) → ¬ D s1 m1 → Hold chk ctx D m s1) : Hold chk ctx D m s
+
+/-- What a condition gives: its value, or a word that is 0 if that is (`tstE`). -/
+def tstW (chk : Bool) (c : Expr) : Wait := .tst (fastE .ilp32 chk c) c
+/-- The expression that the lowered program evaluates for it first, -/
+def tstA (chk : Bool) (c : Expr) : Expr :=
+  if fastE .ilp32 chk c then wop .bor (loW .ilp32 chk c) (hiW .ilp32 chk c) else expr .ilp32 chk c
+/-- and the frames that take the value. -/
+def tstFr (chk : Bool) (ctx : Ctx Stmt) (env : Env) (c : Expr) : List Frame :=
+  if fastE .ilp32 chk c then [] else scalarFr ctx env c
 
 section
 variable (chk : Bool) (used : List Ident) (gs : List Gen) (ctx ctx' : Ctx Stmt)
@@ -108,6 +135,10 @@ inductive ExpR : Wait → Expr → Expr → Prop where
   | drop {e : Expr} (h : EOk chk used gs e) : ExpR .drop e (expr .ilp32 chk e)
   | unused {e : Expr} (h : EOk chk used gs (unused .ilp32 e)) (h0 : okE .ilp32 e = true) :
     ExpR .drop e (expr .ilp32 chk (unused .ilp32 e))
+  | tst {e : Expr} (h : okE .ilp32 e = true) (hf : fastE .ilp32 chk e = true)
+    (use : ∀ g ∈ callees (wop .bor (loW .ilp32 chk e) (hiW .ilp32 chk e)), g ∈ used) (gen : ∀ g ∈ gensE .ilp32 e, g ∈ gs) :
+    ExpR (.tst true e) e (wop .bor (loW .ilp32 chk e) (hiW .ilp32 chk e))
+  | tstN {c e : Expr} (hk : kindOf e = kindOf c) (h : EOk chk used gs e) : ExpR (.tst false c) e (expr .ilp32 chk e)
 
 /-- The place of a named object (§6.5.1p2). -/
 def Obj (p _q : Pointer) : Prop := p.prov ≠ .empty
@@ -136,6 +167,9 @@ inductive Next (Ok : FrameP) (f : AllocId → AllocId) (m m' : Mem) (k k' : Cont
   | ret {s t : State} (h : RetR f m.allocs.length k k' W s t) : Next Ok f m m' k k' W s t
   | mid {s t : State} (hs : ∃ v φ, s = .retRv v (φ :: k)) (h : Mid chk ctx ctx' f m m' s k k' t W) : Next Ok f m m' k
       k' W s t
+  | hold {s : State} {env' : Env} {e' : Expr} (h : Hold chk ctx (fun s1 m1 => ∃ t1 m1' f1,
+      Go ctx' (.rv env' e' k', m') (t1, m1') ∧ RR f1 m1 m1' ∧ Ext f m f1 m1 ∧ RetR f1 m1.allocs.length k k' W s1 t1) m s) :
+    Next Ok f m m' k k' W s (.rv env' e' k')
   | rv0 {env env' : Env} {e e' : Expr} (he : EnvR f m.allocs.length env env') (h : ExpR chk used gs W e e') :
     Next Ok f m m' k k' W (.rv env e k) (.rv env' e' k')
   | rv {env env' : Env} {e e' : Expr} {φ : Frame} {fs : List Frame} {W1 : Wait} (he : EnvR f m.allocs.length env env')
@@ -191,6 +225,7 @@ structure StmtR (rv : Bool) (o : Option (List Int)) (s s' : Stmt) : Prop where
 /-- What the continuation of a call waits for: a value of the type that the function returns. -/
 def RetW (r : CType) : Wait → Prop
   | .val κ => ∀ v, KT r v → KO κ v
+  | .tst false c => ∀ v, KT r v → KO (kindOf c) v
   | .drop => True
   | .main => r = I
   | _ => False
@@ -235,23 +270,23 @@ inductive CR (f : AllocId → AllocId) (m : Mem) : Wait → Cont → Cont → Pr
   | iteF {rv : Bool} {o : Option (List Int)} {env env' : Env} {c : Expr} {a b a' b' : Stmt} {k k' : Cont}
     (he : EnvR f m.allocs.length env env') (hu : ∀ g ∈ callees (testE .ilp32 chk c), g ∈ used)
     (ha : StmtR chk used gs ctx rv o a a') (hb : StmtR chk used gs ctx rv o b b') (hk : CR f m (.out rv) k k') :
-    CR f m (.val (kindOf c)) (.iteF env a b :: k) (scalarFr ctx' env' c ++ .iteF env' a' b' :: k')
+    CR f m (tstW chk c) (.iteF env a b :: k) (tstFr chk ctx' env' c ++ .iteF env' a' b' :: k')
   | whileCondF {rv : Bool} {o : Option (List Int)} {env env' : Env} {c : Expr} {b b' : Stmt} {k k' : Cont}
     (he : EnvR f m.allocs.length env env')
     (hs : StmtR chk used gs ctx rv o (.while c b) (.while (testE .ilp32 chk c) b')) (hk : CR f m (.out rv) k k') :
-    CR f m (.val (kindOf c)) (.whileCondF env c b :: k)
-      (scalarFr ctx' env' c ++ .whileCondF env' (testE .ilp32 chk c) b' :: k')
+    CR f m (tstW chk c) (.whileCondF env c b :: k)
+      (tstFr chk ctx' env' c ++ .whileCondF env' (testE .ilp32 chk c) b' :: k')
   | doWhileCondF {rv : Bool} {o : Option (List Int)} {env env' : Env} {c : Expr} {b b' : Stmt} {k k' : Cont}
     (he : EnvR f m.allocs.length env env')
     (hs : StmtR chk used gs ctx rv o (.doWhile b c) (.doWhile b' (testE .ilp32 chk c))) (hk : CR f m (.out rv) k k') :
-    CR f m (.val (kindOf c)) (.doWhileCondF env b c :: k)
-      (scalarFr ctx' env' c ++ .doWhileCondF env' b' (testE .ilp32 chk c) :: k')
+    CR f m (tstW chk c) (.doWhileCondF env b c :: k)
+      (tstFr chk ctx' env' c ++ .doWhileCondF env' b' (testE .ilp32 chk c) :: k')
   | forCondF {rv : Bool} {o : Option (List Int)} {env env' : Env} {c : Expr} {st : Option Expr} {b b' : Stmt} {k k' :
       Cont}
     (he : EnvR f m.allocs.length env env')
     (hs : StmtR chk used gs ctx rv o (.for (some c) st b) (.for (some (testE .ilp32 chk c))
       (st.map fun e => expr .ilp32 chk (unused .ilp32 e)) b')) (hk : CR f m (.out rv) k k') :
-    CR f m (.val (kindOf c)) (.forCondF env c st b :: k) (scalarFr ctx' env' c ++
+    CR f m (tstW chk c) (.forCondF env c st b :: k) (tstFr chk ctx' env' c ++
       .forCondF env' (testE .ilp32 chk c) (st.map fun e => expr .ilp32 chk (unused .ilp32 e)) b' :: k')
   | forStepF {rv : Bool} {o : Option (List Int)} {env env' : Env} {c st c' st' : Option Expr} {b b' : Stmt} {k k' :
       Cont}

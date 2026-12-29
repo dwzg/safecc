@@ -90,6 +90,17 @@ def rejects (src frag : String) : Bool :=
 #guard val "long long a = 0x100000000LL, b = 0xffffffffLL; return (a > b) + 2 * (a >= b) + 4 * (b > a);"
   = "exit 3"
 
+/-! ## On words, without a call (`Wide.fastE`) -/
+
+#guard val "unsigned long long x = 0xffffffffULL, y = 1; return (int)((x + y) >> 32) + 2 * ((x + y) > x) + \
+            4 * ((y - x) > y) + 8 * (int)((y - x) >> 63);" = "exit 15"
+#guard val "long long x = -5; int n = 40, k = 3; return (int)(x >> n) + (int)((x * 8) >> k) + 10 + \
+            (int)((unsigned long long)x >> n >> 23) + (x >> 63 == -1);" = "exit 6"
+#guard val "int i = -1; unsigned u = 0xffffffffu; long long x = -1; return (x == i) + 2 * (x == u) + 4 * (i < x + 1) + \
+            8 * ((unsigned long long)u < (unsigned long long)i);" = "exit 13"
+#guard val "unsigned long long x = 1ULL << 35; int r = 0; if (x >> 32) r += 1; if (!(x << 29)) r += 2; \
+            while (x & 0xffffffff00000000ULL) { x >>= 1; r += 4; } return r + ((x ^ x) || (_Bool)(x >> 31)) * 32;" = "exit 51"
+
 /-! ## Compound assignment (§6.5.16.2), increment and decrement -/
 
 -- the left operand is evaluated once
@@ -190,6 +201,8 @@ def lims : String := "long long max = 0x7fffffffffffffffLL, min = -0x7ffffffffff
 #guard chk "return (int)(min % -one);" lims = "exit 134"
 #guard chk "unsigned long long u = 7, z = zero; return (int)(u / z);" lims = "exit 134"
 #guard chk "unsigned long long u = 7, z = zero; return (int)(u % z);" lims = "exit 134"
+-- also where no word of the value needs the quotient
+#guard chk "return ((unsigned long long)(unsigned)((int)one / (int)zero) >> 32) == 0;" lims = "exit 134"
 #guard chk "unsigned long long u = 7; return (int)((u - 8) >> 60) + (int)(u * u);" lims = "exit 64"
 -- `-` (§6.5.3.3p3)
 #guard chk "return (int)-min;" lims = "exit 134"

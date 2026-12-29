@@ -100,11 +100,14 @@ theorem rv_moved (hc : CtxR chk used gs ctx ctx') {f : AllocId → AllocId} {m m
       refine ⟨?_, h4 _ _ _ rfl⟩
       cases hW with
       | val => exact fun v hv => by rw [kindOf_call]; exact hv.ko
+      | tst hkc => exact fun v hv => by rw [← hkc, kindOf_call]; exact hv.ko
       | drop => trivial
     · exact (rv_push hc hr he h hW (fun t g as e => hcall ⟨t, g, as, e⟩) hs).moved hW.isRet hk
   cases h with
   | val h => exact key h .val
   | drop h => exact key h .drop
+  | tstN hk h => exact key h (.tst hk)
+  | tst h hf hu hg => exact (push_tst hc hr he h hf hu hg hs).moved trivial hk
   | unused h h0 =>
     by_cases hu : ∃ lk op ck post l r, e = .assignOp lk op ck post l r ∧ (wide .ilp32 lk || wide .ilp32 ck) = true
     · obtain ⟨lk, op, ck, post, l, r, rfl, hw⟩ := hu
@@ -131,20 +134,22 @@ theorem truth_step {m m1 : Mem} {v : Value} {g : Bool → State} {s1 : State}
   obtain rfl := truth_mem h1
   exact ⟨rfl, b, h1, rfl⟩
 
+omit hL in
+theorem tstW_ret {c : Expr} : (tstW chk c).Ret := trivial
+
 /-- A frame that waits for a condition (§6.8.4.1p2, §6.8.5p4). -/
 theorem cond_moved (hc : CtxR chk used gs ctx ctx') {f : AllocId → AllocId} {m m' m1 : Mem} (hr : RR f m m') {env' :
     Env} {c : Expr}
-    (hu : ∀ g ∈ callees (testE .ilp32 chk c), g ∈ used) {v w : Value} (hko : KO (kindOf c) v) (hv : VR f
-        m.allocs.length v w)
+    (hu : ∀ g ∈ callees (testE .ilp32 chk c), g ∈ used) {v w : Value} (hv : TV chk c f m.allocs.length v w)
     {φ φ' : Frame} {k k' : Cont} {g g' : Bool → State} {s1 : State}
     (hs : step ctx (.retRv v (φ :: k)) = (do let b ← truth v; pure (g b)))
     (hs' : ∀ w, step ctx' (.retRv w (φ' :: k')) = (do let b ← truth w; pure (g' b)))
     (hn : ∀ f1 m1' b, RR f1 m m1' → Ext f m f1 m → ST f1 m m1' (g b) (g' b))
     (h : step ctx (.retRv v (φ :: k)) m = .ok (s1, m1)) :
-    Moved chk used gs ctx ctx' f (.retRv v (φ :: k), m) (s1, m1) (.retRv w (scalarFr ctx' env' c ++ φ' :: k'), m') := by
+    Moved chk used gs ctx ctx' f (.retRv v (φ :: k), m) (s1, m1) (.retRv w (tstFr chk ctx' env' c ++ φ' :: k'), m') := by
   rw [hs] at h
   obtain ⟨rfl, b, h1, rfl⟩ := truth_step h
-  obtain ⟨-, h2⟩ := thru_scalar (env := env') hc (ko_iff.1 hko) h1 hu ⟨f, hv, hr, .refl f _⟩
+  obtain ⟨-, h2⟩ := thru_test (env := env') hc hv hr h1 hu
   obtain ⟨w', m1', h3, h4, f1, h5, h6⟩ := h2 (φ' :: k')
   refine ⟨g' b, m1', f1, .inl (h3.then (.one ?_)), h5, h6, hn f1 m1' b h5 h6⟩
   rw [hs']; simp only [bind, StateT.bind, Except.bind, h4]; rfl
@@ -206,39 +211,35 @@ theorem ret_moved (hc : CtxR chk used gs ctx ctx') {f : AllocId → AllocId} {m 
     cases h with
     | val hko hv => cases hs; exact .same hr (.one rfl) (.out ⟨_, rfl, hv⟩ (fun _ _ => rfl) hk)
   | iteF he hu ha hb hk =>
-    cases h with
-    | val hko hv =>
-      refine cond_moved hc hr hu hko hv (g := fun b => .stmt _ (if b then _ else _) none _)
+    obtain ⟨_, _, rfl, rfl, hv⟩ := tst_ret h
+    · refine cond_moved hc hr hu hv (g := fun b => .stmt _ (if b then _ else _) none _)
         (g' := fun b => .stmt _ (if b then _ else _) none _) rfl (fun _ => rfl) (fun f1 m1' b _ hx => ?_) hs
       cases b
       · exact .stmt (tgt := none) (he.at hx) hb none_lab (hk.ext hx)
       · exact .stmt (tgt := none) (he.at hx) ha none_lab (hk.ext hx)
   | whileCondF he hst hk =>
-    cases h with
-    | val hko hv =>
-      obtain ⟨b1, e1, hcd, hb⟩ := hst.while
+    obtain ⟨_, _, rfl, rfl, hv⟩ := tst_ret h
+    · obtain ⟨b1, e1, hcd, hb⟩ := hst.while
       cases e1
-      refine cond_moved hc hr hcd.use hko hv (g := fun b => if b then .stmt _ _ none _ else .out .normal _)
+      refine cond_moved hc hr hcd.use hv (g := fun b => if b then .stmt _ _ none _ else .out .normal _)
         (g' := fun b => if b then .stmt _ _ none _ else .out .normal _) rfl (fun _ => rfl) (fun f1 m1' b _ hx => ?_) hs
       cases b
       · exact .out rfl nofun (hk.ext hx)
       · exact .stmt (tgt := none) (he.at hx) hb none_lab (.whileF (he.at hx) hst (hk.ext hx))
   | doWhileCondF he hst hk =>
-    cases h with
-    | val hko hv =>
-      obtain ⟨b1, e1, hcd, hb⟩ := hst.doWhile
+    obtain ⟨_, _, rfl, rfl, hv⟩ := tst_ret h
+    · obtain ⟨b1, e1, hcd, hb⟩ := hst.doWhile
       cases e1
-      refine cond_moved hc hr hcd.use hko hv (g := fun b => if b then .stmt _ _ none _ else .out .normal _)
+      refine cond_moved hc hr hcd.use hv (g := fun b => if b then .stmt _ _ none _ else .out .normal _)
         (g' := fun b => if b then .stmt _ _ none _ else .out .normal _) rfl (fun _ => rfl) (fun f1 m1' b _ hx => ?_) hs
       cases b
       · exact .out rfl nofun (hk.ext hx)
       · exact .stmt (tgt := none) (he.at hx) hst none_lab (hk.ext hx)
   | forCondF he hst hk =>
-    cases h with
-    | val hko hv =>
-      obtain ⟨b1, e1, hcd, -, hb⟩ := hst.for
+    obtain ⟨_, _, rfl, rfl, hv⟩ := tst_ret h
+    · obtain ⟨b1, e1, hcd, -, hb⟩ := hst.for
       cases e1
-      refine cond_moved hc hr (hcd _ rfl).use hko hv (g := fun b => if b then .stmt _ _ none _ else .out .normal _)
+      refine cond_moved hc hr (hcd _ rfl).use hv (g := fun b => if b then .stmt _ _ none _ else .out .normal _)
         (g' := fun b => if b then .stmt _ _ none _ else .out .normal _) rfl (fun _ => rfl) (fun f1 m1' b _ hx => ?_) hs
       cases b
       · exact .out rfl nofun (hk.ext hx)
@@ -377,8 +378,8 @@ theorem out_moved (hc : CtxR chk used gs ctx ctx') {f : AllocId → AllocId} {m 
       cases hs
       obtain ⟨b1, e1, hcd, hb⟩ := hst.doWhile
       cases e1
-      refine .same hr ((Go.one rfl).trans (push_scalar hc hcd.use)) (.next (by exact trivial) (.doWhileCondF he hst
-          hk) (.rv0 he (.val hcd.ok)))
+      refine .same hr ((Go.one rfl).trans (push_test hc hcd.use)) (.next tstW_ret (.doWhileCondF he hst
+          hk) (.rv0 he hcd.exp))
     | ret v => cases v <;> (first | obtain rfl := h | obtain ⟨w, rfl, hv⟩ := h) <;> cases hs <;>
         first | exact .same hr (.one rfl) (.out rfl hrv hk) | exact .same hr (.one rfl) (.out ⟨w, rfl, hv⟩ hrv hk)
     | _ => obtain rfl := h; cases hs; exact .same hr (.one rfl) (.out rfl nofun hk)
@@ -421,6 +422,10 @@ theorem out_moved (hc : CtxR chk used gs ctx ctx') {f : AllocId → AllocId} {m 
     · cases W with
       | val κ => exact .next (by exact trivial) (hk.ext h7) (.ret (.val (hw v h2) h5))
       | drop => exact .next (by exact trivial) (hk.ext h7) (.ret .drop)
+      | tst b c =>
+        cases b with
+        | false => exact .next (by exact trivial) (hk.ext h7) (.ret (.tstN (hw v h2) h5))
+        | true => exact hw.elim
       | main =>
         cases hk with
         | nil =>
@@ -520,8 +525,8 @@ theorem stmt_moved (hc : CtxR chk used gs ctx ctx') {f : AllocId → AllocId} {m
     cases tgt with
     | none =>
       cases hs
-      exact .same hr ((Go.one rfl).trans (push_scalar hc hcd.use)) (.next (by exact trivial) (.iteF he hcd.use ha hb
-          (.catchF he h0 hk)) (.rv0 he (.val hcd.ok)))
+      exact .same hr ((Go.one rfl).trans (push_test hc hcd.use)) (.next tstW_ret (.iteF he hcd.use ha hb
+          (.catchF he h0 hk)) (.rv0 he hcd.exp))
     | some l =>
       cases hs
       have hl2 := (ht l rfl).2
@@ -540,8 +545,8 @@ theorem stmt_moved (hc : CtxR chk used gs ctx ctx') {f : AllocId → AllocId} {m
     cases tgt with
     | none =>
       cases hs
-      exact .same hr ((Go.one rfl).trans (push_scalar hc hcd.use)) (.next (by exact trivial) (.whileCondF he h0 hk)
-          (.rv0 he (.val hcd.ok)))
+      exact .same hr ((Go.one rfl).trans (push_test hc hcd.use)) (.next tstW_ret (.whileCondF he h0 hk)
+          (.rv0 he hcd.exp))
     | some l =>
       cases hs
       exact .same hr (.one rfl) (.stmt (tgt := some l) he hb (lab_part ht (by simpa [Stmt.hasLabel] using (ht l
@@ -559,8 +564,8 @@ theorem stmt_moved (hc : CtxR chk used gs ctx ctx') {f : AllocId → AllocId} {m
     by_cases hcase : tgt = none ∧ ∃ c', c = some c'
     · obtain ⟨rfl, c', rfl⟩ := hcase
       cases hs
-      exact .same hr ((Go.one rfl).trans (push_scalar hc (hcd _ rfl).use)) (.next (by exact trivial) (.forCondF he h0
-          hk) (.rv0 he (.val (hcd _ rfl).ok)))
+      exact .same hr ((Go.one rfl).trans (push_test hc (hcd _ rfl).use)) (.next tstW_ret (.forCondF he h0
+          hk) (.rv0 he (hcd _ rfl).exp))
     · have hs : (pure (.stmt env b tgt (.forF env c st b :: k)) : Act State) m = .ok (s1, m1) := by
         cases tgt with
         | some l => cases c <;> exact hs
@@ -677,6 +682,7 @@ theorem all_moved (hc : CtxR chk used gs ctx ctx') {f : AllocId → AllocId} {m 
     | mid _ h =>
       obtain ⟨t1, m1', f1, h1, h2, h3, h4⟩ := h.1 s1 m1 hs
       exact ⟨t1, m1', f1, .inl h1, h2, h3, .next hw (hk.ext h3) (.ret h4)⟩
+    | hold h => exact (h.pushed hr hs).moved hw hk
     | rv0 he h => exact rv_moved hc hr he h hk hs
     | rv he h hf => exact rv_moved hc hr he h (.fr (by cases h <;> trivial) hw hf hk) hs
     | lv he h hlw hf =>
@@ -743,8 +749,21 @@ theorem all_traps {f : AllocId → AllocId} {m m' : Mem} (hr : RR f m m') {s t :
         cases hk with
         | fr _ _ hf hk => exact (hf f m m' k _ _ _ (.refl f m) hr .drop).2 hchk ⟨_, _, _, rfl, ht⟩
         | _ => revert ht; exact noTrap (by cases v <;> rfl)
+      | @tst c _ _ _ h =>
+        cases hs
+        generalize hW : Wait.tst true c = W0 at hk
+        cases hk with
+        | fr _ _ hf hk => subst hW; exact (hf f m m' k _ _ _ (.refl f m) hr (.tst h)).2 hchk ⟨_, _, _, rfl, ht⟩
+        | _ => revert ht; exact noTrap rfl
+      | @tstN c _ _ hko hv =>
+        cases hs
+        generalize hW : Wait.tst false c = W0 at hk
+        cases hk with
+        | fr _ _ hf hk => subst hW; exact (hf f m m' k _ _ _ (.refl f m) hr (.tstN hko hv)).2 hchk ⟨_, _, _, rfl, ht⟩
+        | _ => revert ht; exact noTrap (by cases v <;> rfl)
       | _ => cases hs
     | mid _ h => subst hs; exact h.2 hchk ⟨_, _, _, rfl, ht⟩
+    | hold h => subst hs; cases h with | mk _ h _ _ => exact absurd ⟨_, _, _, rfl, ht⟩ (h hchk)
     | _ => cases hs
 
 omit hL in
@@ -794,7 +813,7 @@ theorem next_ne {f : AllocId → AllocId} {m m' : Mem} {s t : State} (h : ST f m
     cases h with
     | ret h =>
       cases h with
-      | val | drop => exact .inr ⟨fun v e => h1 (ret_inj e), fun _ w e => h2 (ret_inj e)⟩
+      | val | drop | tst | tstN => exact .inr ⟨fun v e => h1 (ret_inj e), fun _ w e => h2 (ret_inj e)⟩
       | _ => exact .inr ⟨nofun, fun _ => nofun⟩
     | mid hs h =>
       obtain ⟨v, φ, rfl⟩ := hs
@@ -804,6 +823,7 @@ theorem next_ne {f : AllocId → AllocId} {m m' : Mem} {s t : State} (h : ST f m
       subst e
       cases go_end h3
       cases h4 <;> exact h2 rfl
+    | hold h => cases h with | mk h _ _ _ => exact .inr ⟨h, fun _ => nofun⟩
     | _ => exact .inr ⟨nofun, fun _ => nofun⟩
   | _ => exact .inr ⟨nofun, fun _ => nofun⟩
 
