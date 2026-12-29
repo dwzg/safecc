@@ -65,7 +65,7 @@ another type is found by the bytes only.
 ## What the semantics says
 
 1. **The type.** The type of a function with an ellipsis has one more
-   parameter than the declaration names, of the type `Elab.argsTy`
+   parameter than the declaration names, of the type `argsTy`
    (`lellipsis`, used by `lprotoDecl` for declarations and by `lparamsV` for
    definitions). `argsTy` is a pointer to `void` with the qualifier
    `restrict`, which the compiler gives no type of the source (it drops the

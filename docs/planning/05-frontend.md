@@ -573,7 +573,7 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
        `va_end` does nothing.
      - A function with an ellipsis and at most seven named parameters has
        a parameter `.args` for the address of the block, of a type
-       (`Elab.argsTy`) that is the last parameter of its function type and
+       (`argsTy`) that is the last parameter of its function type and
        of no type of the source. In a call that names it, `Ast.nameUnit`
        puts the arguments after the named ones together as one
        (`Ast.Expr.trailing`), and declares the block, one slot for each,

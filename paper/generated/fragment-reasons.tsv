@@ -28,6 +28,8 @@ tests/Run/call_member.c	lunit	expr:member-base-type	27	statement: mk(1, 1).year 
 tests/Run/call_pointer_member.c	inside	inside	0	
 tests/Run/call_value_order.c	inside	inside	0	
 tests/Run/cast_place.c	inside	inside	0	
+tests/Run/compat_many_params.c	lunit	fun:more-than-8-params	2	
+tests/Run/compat_params.c	lunit	file:typedef	5	typedef int sum:0:0
 tests/Run/compound_call.c	lunit	file:volatile	28	static volatile struct  {..} vb
 tests/Run/compound_literal_items.c	inside	inside	0	
 tests/Run/compound_literal_jumps.c	inside	inside	0	
@@ -167,6 +169,10 @@ tests/Run/reject/case_nonconst.c	elab	elab	0	line 2: in function 'main': the exp
 tests/Run/reject/case_outside.c	elab	elab	0	line 2: in function 'main': a case label outside a switch statement (C17 6.8.1p2) | lunit0: unit:body-constraint line 0
 tests/Run/reject/case_twice.c	elab	elab	0	line 2: in function 'main': the case value 1 appears twice (C17 6.8.4.2p3) | lunit0: stmt:switch-case-twice line 2
 tests/Run/reject/cast_struct.c	elab	elab	0	line 3: in function 'main': a cast from int to struct s (C17 6.5.4p2) | lunit0: expr:cast-types line 3
+tests/Run/reject/compat_composite_later.c	elab	elab	0	line 2: in function 'main': argument 1: the pointer types int[4] * and int[3] * are not compatible (C17 6.5.16.1p1) | lunit0: file:typedef line 2
+tests/Run/reject/compat_composite.c	elab	elab	0	line 2: in function 'main': argument 1: the pointer types int[4] * and int[3] * are not compatible (C17 6.5.16.1p1) | lunit0: file:typedef line 2
+tests/Run/reject/compat_param_dims.c	elab	elab	0	line 2: 'f' is declared with the types int(int[3] *) and int(int[4] *) (C17 6.7p4) | lunit0: file:prototype-redeclared line 2
+tests/Run/reject/compat_proto.c	elab	elab	0	line 2: 'f' is declared with the types int(int() *) and int(int(char) *) (C17 6.7p4) | lunit0: file:prototype line 2
 tests/Run/reject/cond_types.c	elab	elab	0	line 3: in function 'main': the operands of ?: have the types struct s and int (C17 6.5.15p3) | lunit0: expr:conditional-types line 3
 tests/Run/reject/conflicting.c	elab	elab	0	line 3: 'x' is declared with the types int and long (C17 6.7p4) | lunit0: file:redeclaration line 3
 tests/Run/reject/continue_outside.c	elab	elab	0	line 2: in function 'main': a continue statement outside a loop (C17 6.8.6.2p1) | lunit0: unit:body-constraint line 0
@@ -780,6 +786,7 @@ tests/Run/ub/dangling.c	inside	inside	0
 tests/Run/ub/divmin.c	inside	inside	0	
 tests/Run/ub/divzero.c	inside	inside	0	
 tests/Run/ub/function_address.c	inside	inside	0	
+tests/Run/ub/funtype_dims.c	lunit	decl:declarator-form	7	int q
 tests/Run/ub/funtype_many.c	lunit	fun:more-than-8-params	3	
 tests/Run/ub/funtype_variadic.c	lunit	decl:object-type	4	p : <type>*
 tests/Run/ub/funtype.c	inside	inside	0	

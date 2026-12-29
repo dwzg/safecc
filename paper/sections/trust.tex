@@ -256,9 +256,11 @@ again. \mutantsCaught{} of \mutantsAll{} mutants were caught,
 among them integer subtraction with its operands swapped, the integer conversion on
 assignment dropped, a structure member placed one byte late, a bit-field
 store one bit short, \lean{&&} and \lean{||} swapped, and floating
-subtraction with its operands swapped. One survives, and the tests catch it: it leaves the types
+subtraction with its operands swapped. Two survive, and the tests catch both. One leaves the types
 that a parameter list declares out of scope in the body of the function, and no parameter list in the
-fragment declares a type. Three others survived when we first ran them, on 2026-12-26. Two of them put faults back that the
+fragment declares a type. The other forgets what a second declaration of a function adds to the types of its
+parameters, such as the size of an array pointed to (§6.2.7p3). The compiler then accepts calls it must reject,
+and no theorem says which programs it rejects. Three others survived when we first ran them, on 2026-12-26. Two of them put faults back that the
 compiler had until that day: a volatile
 pointer that is loaded twice for one read, and an assignment to a volatile bit-field that loses a store to its
 neighbour. The third accesses a volatile bit-field in too few bytes. Volatile pointers and bit-fields were outside the

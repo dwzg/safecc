@@ -156,7 +156,7 @@ def exprCat (dm : DataModel) (σ : PEnv) : Ast.Expr → String × String
       if r == .void then ("expr:call-void-in-value-context", f)
       else if !scalarTy r then ("expr:call-returns-aggregate", f ++ " : " ++ ctyStr r)
       -- a call of a variadic function that `Ast.nameUnit` leaves alone
-      else if ts.getLast? == some Elab.argsTy && !args.any isTrailing then ("expr:call-variadic", f)
+      else if ts.getLast? == some argsTy && !args.any isTrailing then ("expr:call-variadic", f)
       else if args.length != ts.length then ("expr:call-arity", f)
       -- a parameter that points to a type not complete at the call (`callCl`)
       else if !ts.all (objTy σ.tags) then
