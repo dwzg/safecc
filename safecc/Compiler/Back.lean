@@ -2,6 +2,7 @@
 import safecc.Compiler.SelStart
 import safecc.Compiler.AllocProof
 import safecc.Compiler.SimplifyProof
+import safecc.Compiler.CoalesceProof
 import safecc.Compiler.CallConvProof
 import safecc.Compiler.EraseProof
 import safecc.Compiler.StackProof
@@ -40,13 +41,14 @@ def Front (A : LTS) (a : A.S) (B : LTS) (b : B.S) : Prop :=
   B.Safe b ∧ (∀ v tr, A.Terminates a v tr ↔ B.Terminates b v tr) ∧
     (A.Diverges a ↔ B.Diverges b) ∧ ∀ tr, A.Observes a tr ↔ B.Observes b tr
 
-/-- Passes 4 and 4b: from the graphs to the selection language, simplified. -/
+/-- Passes 4, 4b and 4c: from the graphs to the selection language,
+simplified. -/
 def toSel (t : safecc.Target) (cp : Cfg.Program) : Sel.Program :=
-  Simplify.trProg t.xlen t.dataModel (Select.trProg t cp)
+  Coalesce.trProg (Simplify.trProg t.xlen t.dataModel (Select.trProg t cp))
 
 /-- The context the program of `toSel` runs in. -/
 def selCtx (t : safecc.Target) (ctx : Ctx Cfg.Graph) : Ctx Sel.Graph :=
-  SimplifyProof.tctx t.xlen t.dataModel (SelCorrect.sctx ctx t.xlen)
+  CoalesceProof.tctx (SimplifyProof.tctx t.xlen t.dataModel (SelCorrect.sctx ctx t.xlen))
 
 /-- `Pipeline.toSel_correct` for the graphs of any front (`Front`). -/
 theorem toSel_correct {A : LTS} {a : A.S}
@@ -66,8 +68,9 @@ theorem toSel_correct {A : LTS} {a : A.S}
   obtain ⟨s1, t1, d1, o1⟩ := hfront
   obtain ⟨h2, s2, t2, d2, o2⟩ := SelStart.sel_correct ht hsup h s1
   obtain ⟨h3, s3, t3, d3, o3⟩ := SimplifyProof.simplify_correct ht h2 s2
-  exact ⟨h3, s3, fun v tr => ((t1 v tr).trans (t2 v tr)).trans (t3 v tr), (d1.trans d2).trans d3,
-    fun tr => ((o1 tr).trans (o2 tr)).trans (o3 tr)⟩
+  obtain ⟨h4, s4, t4, d4, o4⟩ := CoalesceProof.coalesce_correct h3 s3
+  exact ⟨h4, s4, fun v tr => (((t1 v tr).trans (t2 v tr)).trans (t3 v tr)).trans (t4 v tr),
+    ((d1.trans d2).trans d3).trans d4, fun tr => (((o1 tr).trans (o2 tr)).trans (o3 tr)).trans (o4 tr)⟩
 
 /-- Passes 4 and 5: to the location language. Fails if the allocation of
 some function does not pass its check. -/

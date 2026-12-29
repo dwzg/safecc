@@ -459,15 +459,58 @@ theorem simp_call (F : Facts) (o : Op) (h : SelSim.Op.isCall o = false) :
 /-! ## What is known after an operation -/
 
 theorem Hold.kill {F : Facts} {r : Regs} (h : Hold X F r) (d : Temp) (w : Val) :
-    Hold X (kill d F) (r.set d w) := by
-  intro p hp
-  obtain ⟨hp, hc⟩ := List.mem_filter.1 hp
-  simp only [Bool.and_eq_true, bne_iff_ne, ne_eq, Bool.not_eq_true'] at hc
-  obtain ⟨h1, h2⟩ := hc
-  have := h p hp
+    Hold X (Simplify.kill d F) (r.set d w) := by
+  intro q hq
+  obtain ⟨p, hp, hk⟩ := List.mem_filterMap.1 hq
+  have hm := h p hp
+  unfold keep at hk
+  split at hk
+  · cases hk
+  rename_i hne
+  have e1 : r.set d w p.1 = r p.1 := by simp [Regs.set, hne]
+  split at hk
+  · split at hk
+    · obtain ⟨e, he, rfl⟩ := Option.map_eq_some_iff.1 hk
+      have := extOf_ok h (s := e.1) (w := e.2) he
+      simp only [Means, e1]; exact this
+    · cases hk
+  · rename_i hu
+    cases hk
+    obtain ⟨t, x⟩ := q
+    dsimp only at e1 hm hu
+    cases x with
+    | cst n => simp only [Means, e1]; exact hm
+    | ext s w' => simp only [Means, e1]; exact hm
+    | same b =>
+      have e2 : r.set d w b = r b := by simp [Regs.set, show b ≠ d by simpa [Rhs.uses] using hu]
+      simp only [Means, e1, e2]; exact hm
+    | off b c =>
+      have e2 : r.set d w b = r b := by simp [Regs.set, show b ≠ d by simpa [Rhs.uses] using hu]
+      simp only [Means, e1, e2]; exact hm
+
+/-- A fact that follows from others holds where they do. -/
+theorem implied_ok {F : Facts} {r : Regs} (h : Hold X F r) {p : Temp × Rhs} (hi : implied X F p = true) :
+    Means X r p.1 p.2 := by
+  unfold implied at hi
+  rcases Bool.or_eq_true_iff.1 hi with hc | hi
+  · exact h p (List.contains_iff_mem.1 hc)
   obtain ⟨t, x⟩ := p
-  cases x <;> simp only [Rhs.uses, beq_eq_false_iff_ne, ne_eq] at h2 <;>
-    simpa [Means, Regs.set, h1, h2] using this
+  cases x with
+  | ext s w =>
+    dsimp only at hi
+    rcases Bool.or_eq_true_iff.1 hi with he | hi
+    · exact extOf_ok h (beq_iff_eq.1 he)
+    · split at hi
+      · rename_i n hn
+        obtain ⟨h1, h2⟩ := cstOf_ok h hn
+        simp only [fitsExt, beq_iff_eq] at hi
+        simp only [Means, h1, extV_int, Nat.mod_eq_of_lt h2, hi]
+      · cases hi
+  | same b =>
+    have := beq_iff_eq.1 hi
+    simp only [Means]
+    rw [← src_ok h t, ← src_ok h b, this]
+  | _ => cases hi
 
 theorem loadVal_mem {B : Type} {ctx : Ctx B} {t : CType} {p : Pointer} {m m' : Mem} {v : Value}
     (h : loadVal ctx t p m = .ok (v, m')) : m' = m := by
@@ -580,13 +623,6 @@ theorem newFact_ok {ctx : Ctx Graph} (hX : Sel.xlen ctx = X) (hdm : DMOK ctx.dm 
     rw [li_ok hX hn] at h
     cases h
     exact ⟨by simp [Regs.set], hn⟩
-  | mv d' a =>
-    cases hd
-    simp only [newFact] at hp
-    split at hp <;> cases hp
-    rename_i hn
-    cases (pure_ok h).1
-    simp [Means, Regs.set, hn]
   | alui o d' a c =>
     cases hd
     cases o <;> first | (cases hp; done) | skip
@@ -627,11 +663,65 @@ theorem newFact_ok {ctx : Ctx Graph} (hX : Sel.xlen ctx = X) (hdm : DMOK ctx.dm 
     exact load_ext hdm hk (Nat.le_of_not_lt hw) h2
   | _ => cases hp
 
+/-- What is known after a copy. -/
+theorem afterMove_ok {F : Facts} {r : Regs} (h : Hold X F r) {d a : Temp} (hne : a ≠ d) :
+    Hold X (afterMove F d a) (r.set d (r a)) := by
+  have hd : r.set d (r a) d = r a := by simp [Regs.set]
+  have ho : ∀ b, b ≠ d → r.set d (r a) b = r b := fun b hb => by simp [Regs.set, hb]
+  unfold afterMove
+  split
+  · intro q hq
+    rcases List.mem_append.1 hq with hq | hq
+    · rcases List.mem_cons.1 hq with rfl | hq
+      · show r.set d (r a) a = r.set d (r a) d
+        rw [ho a hne, hd]
+      · split at hq
+        · rename_i e he
+          cases List.mem_singleton.1 hq
+          show extV X e.1 e.2 (r.set d (r a) d) = some (r.set d (r a) d)
+          rw [hd]; exact extOf_ok h he
+        · rename_i b c _ hl
+          split at hq
+          · cases hq
+          · rename_i hb
+            cases List.mem_singleton.1 hq
+            have := h.get hl
+            simp only [Means, hd, ho b hb]
+            exact this
+        · cases hq
+    · exact h.kill d (r a) q (List.mem_filter.1 hq).1
+  · intro q hq
+    rcases List.mem_cons.1 hq with rfl | hq
+    · show r.set d (r a) d = r.set d (r a) a
+      rw [ho a hne, hd]
+    · exact h.kill d (r a) q hq
+
 theorem after_ok {ctx : Ctx Graph} (hX : Sel.xlen ctx = X) (hdm : DMOK ctx.dm X) {F : Facts} {o : Op} {s : Nat}
     {env : Env} {r : Regs} {m m' : Mem} {v : Option Val} (h : Hold X F r)
     (he : o.eval ctx env r m = .ok (v, m')) : Hold X (after X ctx.dm F (.op o s)) (Sel.setDest r o.dest v) := by
-  unfold after
-  simp only
+  by_cases hmv : ∃ d a, o = .mv d a
+  · obtain ⟨d, a, rfl⟩ := hmv
+    obtain ⟨rfl, -⟩ := pure_ok he
+    simp only [after]
+    split
+    · rename_i e
+      subst e
+      have : Sel.setDest r (Op.mv a a).dest (some (r a)) = r := by
+        funext t
+        show (if t = a then r a else r t) = r t
+        split
+        · rename_i e; rw [e]
+        · rfl
+      rw [this]; exact h
+    · rename_i hne
+      exact fun q hq => afterMove_ok h hne q (List.mem_of_mem_take hq)
+  have ha : after X ctx.dm F (.op o s) = match o.dest with
+      | none => F
+      | some d => match newFact X ctx.dm o with
+        | some p => (p :: Simplify.kill d F).take maxFacts
+        | none => Simplify.kill d F := by
+    cases o <;> first | rfl | exact (hmv ⟨_, _, rfl⟩).elim
+  rw [ha]
   cases hd : o.dest with
   | none => exact h
   | some d =>
@@ -651,13 +741,13 @@ theorem after_ok {ctx : Ctx Graph} (hX : Sel.xlen ctx = X) (hdm : DMOK ctx.dm X)
 
 /-- An instruction `i` of the source at a node with the facts `F n` and the
 one of the target there: the simplified one, or nothing if that only writes
-a temporary that is not needed. `L` says which temporaries are. -/
+a temporary that is not needed, or copies one to itself. `L` says which temporaries are. -/
 structure Node (X : Nat) (dm : DataModel) (F : Nat → Facts) (L : Nat → Temp → Prop) (n : Nat) (i i' : Instr) : Prop where
-  facts : ∀ s ∈ Allocate.Instr.succs i, F s = [] ∨ F s = after X dm (F n) (simpI X (F n) i)
+  facts : ∀ s ∈ Allocate.Instr.succs i, ∀ r, Hold X (after X dm (F n) (simpI X (F n) i)) r → Hold X (F s) r
   code : (i' = simpI X (F n) i ∧ (∀ u ∈ Allocate.Instr.uses i', L n u) ∧
       ∀ s ∈ Allocate.Instr.succs i, ∀ t, L s t → Allocate.Instr.dest i ≠ some t → L n t) ∨
-    ∃ o s d, simpI X (F n) i = .op o s ∧ i' = .jump 0 s ∧ Simplify.pure o = true ∧ o.dest = some d ∧ ¬ L s d ∧
-      ∀ t, L s t → L n t
+    ∃ o s d, simpI X (F n) i = .op o s ∧ i' = .jump 0 s ∧ Simplify.pure o = true ∧ o.dest = some d ∧
+      (L s d → o = .mv d d) ∧ ∀ t, L s t → L n t
 
 /-- A body and its simplified form. -/
 structure Rel (X : Nat) (dm : DataModel) (g g' : Graph) (F : Nat → Facts) (L : Nat → Temp → Prop) : Prop where
@@ -672,20 +762,24 @@ theorem simpI_dest (F : Facts) (i : Instr) : Allocate.Instr.dest (simpI X F i) =
   cases i <;> first | rfl | exact simp_dest F _
 
 theorem checkedFacts_ok (g : Graph) : (checkedFacts X dm g).getD g.entry [] = [] ∧
-    ∀ n i, g.code[n]? = some i → ∀ s ∈ Allocate.Instr.succs i, (checkedFacts X dm g).getD s [] = [] ∨
-      (checkedFacts X dm g).getD s [] =
-        after X dm ((checkedFacts X dm g).getD n []) (simpI X ((checkedFacts X dm g).getD n []) i) := by
+    ∀ n i, g.code[n]? = some i → ∀ s ∈ Allocate.Instr.succs i, ∀ r,
+      Hold X (after X dm ((checkedFacts X dm g).getD n []) (simpI X ((checkedFacts X dm g).getD n []) i)) r →
+        Hold X ((checkedFacts X dm g).getD s []) r := by
   unfold checkedFacts
   dsimp only
   split
   · rename_i h
     simp only [factsOk, Bool.and_eq_true, List.all_eq_true, List.mem_range, List.isEmpty_iff] at h
-    refine ⟨h.1, fun n i hi s hs => ?_⟩
+    refine ⟨h.1, fun n i hi s hs r hr => ?_⟩
     have := h.2 n (Array.getElem?_eq_some_iff.1 hi).1
     rw [hi] at this
     have := List.all_eq_true.1 this s hs
-    simpa only [Bool.or_eq_true, List.isEmpty_iff, beq_iff_eq] using this
-  · exact ⟨rfl, fun _ _ _ _ _ => .inl rfl⟩
+    simp only [Bool.or_eq_true, List.isEmpty_iff, beq_iff_eq] at this
+    rcases this with e | e | e
+    · rw [e]; exact .nil
+    · rw [e]; exact hr
+    · exact fun p hp => implied_ok hr (List.all_eq_true.1 e p hp)
+  · exact ⟨rfl, fun _ _ _ _ _ _ _ => .nil⟩
 
 /-- What the checks of the pass give. -/
 theorem rel_trBody (g : Graph) : ∃ F L, Rel X dm g (trBody X dm g) F L := by
@@ -716,16 +810,26 @@ theorem rel_trBody (g : Graph) : ∃ F L, Rel X dm g (trBody X dm g) F L := by
       simp only [hd, ↓reduceIte] at hsub
       cases j with
       | op o s =>
-        simp only [dead, Bool.and_eq_true] at hd
-        obtain ⟨hp, hd⟩ := hd
-        cases hdo : o.dest with
-        | none => rw [hdo] at hd; cases hd
-        | some d =>
-          rw [hdo] at hd
-          simp only [Bool.not_eq_true'] at hd
-          refine ⟨o, s, d, rfl, rfl, hp, hdo, fun h => ?_, fun t ht => ?_⟩
-          · have := Allocate.mem_liveOut (i := .op o s) (List.mem_singleton_self s) h
-            rw [hd] at this; cases this
+        have hd : Simplify.pure o = true ∧ ∃ d, o.dest = some d ∧
+            (TSet.mem (Allocate.liveOut (needed g1) (.op o s)) d = true → o = .mv d d) := by
+          cases o with
+          | mv d a =>
+            simp only [dead, Bool.or_eq_true, beq_iff_eq, Bool.not_eq_true'] at hd
+            refine ⟨rfl, d, rfl, fun h => ?_⟩
+            rcases hd with rfl | hd
+            · rfl
+            · rw [hd] at h; cases h
+          | _ =>
+            simp only [dead, Bool.and_eq_true] at hd
+            obtain ⟨hp, hd⟩ := hd
+            first
+              | (cases hp; done)
+              | exact ⟨hp, _, rfl, fun h => by
+                  simp only [Sel.Op.dest, Bool.not_eq_true'] at hd
+                  rw [hd] at h; cases h⟩
+        obtain ⟨hp, d, hdo, hd⟩ := hd
+        · refine ⟨o, s, d, rfl, rfl, hp, hdo, fun h => ?_, fun t ht => ?_⟩
+          · exact hd (Allocate.mem_liveOut (i := .op o s) (List.mem_singleton_self s) h)
           · exact TSet.subset_mem hsub (Allocate.mem_liveOut (i := .op o s) (List.mem_singleton_self s) ht)
       | _ => cases hd
     · rename_i hd
@@ -793,13 +897,12 @@ theorem step_run (hX : Sel.xlen ctx = X) (hdm : DMOK ctx.dm X) {a : Sel.Activati
   -- the successors of an instruction that writes nothing
   have hF : ∀ s ∈ Allocate.Instr.succs i, Allocate.Instr.dest i = none → Hold X (F s) a.regs := by
     intro s hs hd
-    rcases hn.facts s hs with e | e <;> rw [e]
-    · exact .nil
+    refine hn.facts s hs _ ?_
     · have : after X ctx.dm (F a.pc) (simpI X (F a.pc) i) = F a.pc := by
         have hd' := simpI_dest (X := X) (F a.pc) i
         rw [hd] at hd'
         cases i with
-        | op o s => simp only [simpI, Allocate.Instr.dest] at hd'; simp only [simpI, after, hd']
+        | op o s => simp only [simpI, Allocate.Instr.dest] at hd'; simp only [simpI]; unfold after; split <;> simp_all [Sel.Op.dest]
         | _ => rfl
       rw [this]; exact hold
   have hsrc := src_ok hold
@@ -914,9 +1017,7 @@ theorem step_run (hX : Sel.xlen ctx = X) (hdm : DMOK ctx.dm X) {a : Sel.Activati
         · simp only [Sel.step, hc, simpI, simp, tact_regs, hf, hargs]
           exact bind_ok_of h1 rfl
         · intro v
-          rcases hn.facts s (List.mem_singleton_self s) with e | e
-          · simp only [e]; exact .nil
-          · simp only [e]; exact hold.kill d v
+          exact hn.facts s (List.mem_singleton_self s) _ (hold.kill d v)
         · intro t ht hne
           exact agree t (hl s (List.mem_singleton_self s) t ht fun e => hne (Option.some.inj e).symm)
       · have hnc : SelSim.Op.isCall o = false := by
@@ -936,11 +1037,9 @@ theorem step_run (hX : Sel.xlen ctx = X) (hdm : DMOK ctx.dm X) {a : Sel.Activati
           show ((simp X (F a.pc) o).eval ctx a.env r' m).bind _ = _
           rw [eval_congr hu', hsimp]
           rfl
-        · rcases hn.facts s (List.mem_singleton_self s) with e | e
-          · simp only [e]; exact .nil
-          · have := after_ok (s := s) hX hdm hold hsimp
-            rw [simp_dest] at this
-            simp only [e]; exact this
+        · have := after_ok (s := s) hX hdm hold hsimp
+          rw [simp_dest] at this
+          exact hn.facts s (List.mem_singleton_self s) _ this
         · intro t ht
           have hag := fun h => agree t (hl s (List.mem_singleton_self s) t ht h)
           simp only [Allocate.Instr.dest] at hag
@@ -978,15 +1077,20 @@ theorem step_run (hX : Sel.xlen ctx = X) (hdm : DMOK ctx.dm X) {a : Sel.Activati
       refine ⟨.run (tact X ctx.dm { a with pc := s1, regs := Sel.setDest a.regs o1.dest p.1 } r') stk', ?_,
         .run rel ?_ ?_ hst⟩
       · simp only [Sel.step, hc, Cfg.closeScopes, hm]; rfl
-      · rcases hn.facts s1 (List.mem_singleton_self s1) with e | e
-        · simp only [e]; exact .nil
-        · have := after_ok (s := s1) hX hdm hold hsimp
-          rw [simp_dest] at this
-          simp only [e]; exact this
+      · have := after_ok (s := s1) hX hdm hold hsimp
+        rw [simp_dest] at this
+        exact hn.facts s1 (List.mem_singleton_self s1) _ this
       · intro t ht
         show Sel.setDest a.regs o1.dest p.1 t = r' t
         rw [hd]
-        have hne : t ≠ d := fun e => hnl (e ▸ ht)
+        by_cases hne : t = d
+        · -- a copy to itself
+          have e := hnl (hne ▸ ht)
+          rw [e] at hsimp
+          obtain ⟨h1, -⟩ := pure_ok hsimp
+          rw [← h1]
+          show (if t = d then a.regs d else a.regs t) = _
+          rw [ite_eq_left hne, ← hne]; exact agree t (hl t ht)
         cases p.1 with
         | none => exact agree t (hl t ht)
         | some w =>

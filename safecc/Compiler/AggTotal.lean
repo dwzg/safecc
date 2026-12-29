@@ -760,6 +760,32 @@ theorem simplify_plain (X : Nat) (dm : safecc.C.DataModel) (g : Sel.Graph) (h : 
     · exact h1 _ hj
   · exact h1
 
+/-- Pass 4c neither. -/
+theorem coalesce_plain (g : Sel.Graph) (h : ∀ i ∈ g.code, PlainI i) :
+    ∀ i ∈ (Coalesce.trBody g).code, PlainI i := by
+  unfold Coalesce.trBody
+  dsimp only
+  split
+  · intro i hi
+    obtain ⟨n, hn, rfl⟩ := Array.mem_mapIdx.1 hi
+    have hj := h _ (Array.getElem_mem hn)
+    generalize g.code[n] = j at hj ⊢
+    cases j with
+    | op o s =>
+      simp only [Coalesce.trInstr]
+      split
+      · exact nofun
+      split
+      · intro o' s' e
+        cases e
+        have := hj o s rfl
+        cases o with
+        | call d fty f args => cases fty <;> exact this
+        | _ => exact this
+      · exact hj
+    | _ => exact hj
+  · exact h
+
 /-! ## The theorem -/
 
 /-- Whether a function of a program of control-flow graphs puts no struct
@@ -788,7 +814,7 @@ theorem agg_total {t : safecc.Target} {cp : Cfg.Program} {ap : Sel.Program} {kp 
       unfold Allocate.trProg at hloc
       split at hloc <;> cases hloc
       intro f hf
-      simp only [Kit.mapProg, Back.toSel, Simplify.trProg, SelStart.trProg_eq, List.map_map, List.mem_map] at hf hok
+      simp only [Kit.mapProg, Back.toSel, Coalesce.trProg, Simplify.trProg, SelStart.trProg_eq, List.map_map, List.mem_map] at hf hok
       obtain ⟨f0, hf0, rfl⟩ := hf
       have h0 := hp f0 hf0
       simp only [plainCfg, Bool.and_eq_true, Bool.not_eq_true'] at h0
@@ -797,8 +823,8 @@ theorem agg_total {t : safecc.Target} {cp : Cfg.Program} {ap : Sel.Program} {kp 
       simp only [Function.comp_apply, Kit.mapFun, Allocate.trBody, Allocate.rename,
         Array.mem_map] at hi
       obtain ⟨j, hj, rfl⟩ := hi
-      refine rename_plain _ (simplify_plain _ _ _ (fun j hj => selBuild_plain _ _ _ _ _ f0.body.code.toList 0 ?_ j
-        (by simpa [Select.trBody] using hj)) j hj)
+      refine rename_plain _ (coalesce_plain _ (simplify_plain _ _ _ (fun j hj => selBuild_plain _ _ _ _ _ f0.body.code.toList 0 ?_ j
+        (by simpa [Select.trBody] using hj))) j hj)
       intro k hk j m e
       subst e
       obtain ⟨n, hn, e⟩ := Array.getElem_of_mem (Array.mem_toList_iff.1 hk)

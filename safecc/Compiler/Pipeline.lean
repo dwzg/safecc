@@ -27,8 +27,10 @@ three theorems compose the same way. Pass 4 (`Select`) selects RISC-V
 operations; its theorem holds for programs it supports (`Select.supported`)
 and composes too. Pass 4b (`Simplify`) uses what is known of temporaries
 and leaves out what is not needed; its theorem has no condition, as it goes
-on without an analysis whose result fails its check. Pass 5 (`Allocate`) gives temporaries locations; its
-theorem holds when its validator accepts every function, which the
+on without an analysis whose result fails its check. Pass 4c (`Coalesce`)
+lets operations write their results where a copy after them puts them; its
+theorem has no condition either. Pass 5 (`Allocate`) gives temporaries
+locations; its theorem holds when its validator accepts every function, which the
 compiler checks. Pass 6 (`CallConv`) applies the calling convention; its
 theorem holds when it accepts every function (no call with more than eight
 arguments, only allocatable locations), which it checks too. Pass 7

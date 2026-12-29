@@ -1413,8 +1413,8 @@ kind backend
 what a copy still stands for its source after the source has been written
 suites unit run random
 edit safecc/Compiler/Simplify.lean
--def kill (d : Temp) (F : Facts) : Facts := F.filter fun p => p.1 != d && !p.2.uses d
-+def kill (d : Temp) (F : Facts) : Facts := F.filter fun p => p.1 != d
+-  else if p.2.uses d then
++  else if false then
 
 mutant simplify-sign
 kind backend
@@ -1433,3 +1433,27 @@ edit safecc/Compiler/Simplify.lean
 -  | .toInt .. | .store .. | .vload .. | .vstore .. | .call .. => false
 +  | .li .. | .mv .. | .alu .. | .alui .. | .ext .. | .la .. | .lfun .. | .toPtr .. | .load .. | .vload .. => true
 +  | .toInt .. | .store .. | .vstore .. | .call .. => false
+
+mutant simplify-join
+kind backend
+what a constant on one of two paths that join is taken for extended as the value on the other is
+suites unit run random
+edit safecc/Compiler/Simplify.lean
+-        (match cstOf F p.1 with | some n => fitsExt X n (s, w) | none => false)
++        (match cstOf F p.1 with | some _ => true | none => false)
+
+mutant coalesce-live
+kind backend
+what a temporary whose copy is left out may be needed after it
+suites unit run random
+edit safecc/Compiler/Coalesce.lean
+-    x' == x && t' == t && t != x && !(live.getD n 0).mem x && !(live.getD s 0).mem t
++    x' == x && t' == t && t != x && !(live.getD n 0).mem x && live.size != s
+
+mutant coalesce-writes
+kind backend
+what an operation before a copy writes the variable, whatever it wrote before
+suites unit run random
+edit safecc/Compiler/Coalesce.lean
+-  | .op o _ => o.dest == some t
++  | .op o _ => o.dest.isSome || o.dest == some t

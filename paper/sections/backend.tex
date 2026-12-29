@@ -60,7 +60,9 @@ project, without reading any verified compiler's code
   so the proof has one step for one step. The facts it uses and the
   temporaries it takes to be needed come from analyses that are not proved;
   their results are checked, and where a check fails the pass goes on
-  without them. It is the only optimisation.
+  without them. A second pass (\emph{Coalesce}) lets an operation write its
+  result straight to the variable to which a copy would take it, with a check of the
+  same kind. These two are the only optimisations.
 \item \emph{Allocate}: temporaries to locations, by graph colouring. The
   allocator is not proved; a proved validator checks its result, and a
   rejection fails the compile. The idea is from \citet{rideau2010cc}.

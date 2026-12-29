@@ -265,10 +265,20 @@ compiler's proofs were consulted.
 Copy and constant propagation and the removal of assignments that are not
 used are textbook data-flow analyses; the method is Kildall's, "A unified
 approach to global program optimization" (POPL 1973). Checking the result of an analysis in place
-of proving the analysis is the idea of the entry of pass 5. The facts, the
-rule that they go only to nodes with one predecessor, the checks, the
+of proving the analysis is the idea of the entry of pass 5. The facts, what
+stays of them where paths join, the checks, the
 relation and the proof were designed for this project from the semantics of
 the selection language; no other compiler's optimiser or proof was
+consulted.
+- **Added:** 2026-12-29.
+
+## Pass 4c: results written where they go (`safecc/Compiler/Coalesce.lean`, `safecc/Compiler/CoalesceProof.lean`)
+
+That a copy goes if both sides can share a place is the coalescing of
+Chaitin, "Register allocation and spilling via graph colouring" (SIGPLAN
+1982), which pass 5 does for whole temporaries. The rule of this pass, its
+check, the relation and the proof were designed for this project from the
+semantics of the selection language; no other compiler's code or proof was
 consulted.
 - **Added:** 2026-12-29.
 

@@ -66,7 +66,8 @@ and the limits found while writing this paper.
 The compiler hardly optimises, and we measured little of this. One number shows the worst case that we know:
 a program of the third held-out corpus that computes with \lean{double} takes about 6~times as long under QEMU as
 the code of GCC without optimisation and with GCC's functions for floating types on RV64, and about 40~times as long on
-RV32, where our functions compute with 64-bit integers, in pairs of words.
+RV32, where our functions compute with 64-bit integers, in pairs of words. These are rough numbers: under QEMU, the time of
+one program changed by up to a factor of 1.7 with the addresses of its code alone.
 
 \paragraph{The machine.}
 \begin{itemize}

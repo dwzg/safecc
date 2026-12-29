@@ -90,6 +90,7 @@ too.
 | 3 | **Registerise**: scalar locals whose address is never taken become temporaries. Runs on the flat language, between passes 1 and 2. | contents only |
 | 4 | **Select**: RISC-V operations and addressing modes. | unchanged |
 | 4b | **Simplify**: copies, constants, offsets and results that are not used, on the language of pass 4. | unchanged |
+| 4c | **Coalesce**: results written straight to the variable that a copy after them would put them in. | unchanged |
 | 5 | **Allocate**: registers and spill slots, checked by a validator (Rideau and Leroy, "Validating Register Allocation and Spilling", CC 2010). | unchanged |
 | 6 | **CallConv**: the psABI calling convention: one register file, arguments and results in `a0`–`a7`, callee-saved registers saved in stack slots. | unchanged |
 | 7 | **Erase**: flat memory of bytes; pointers become addresses; loads and stores only checked to lie in some object. Objects stay where the allocation oracle puts them. | contents only |
@@ -99,8 +100,8 @@ too.
 
 Passes 1, 2 and 4 are proved directly. Pass 5 is checked per compilation
 by a verified validator (translation validation); a failed check stops the
-compiler. Pass 4b checks what its analyses find in the same way, but goes on
-without it where a check fails.
+compiler. Passes 4b and 4c check what their analyses find in the same way,
+but go on without it where a check fails.
 
 ## Pass 1: Flatten
 
@@ -328,10 +329,16 @@ computed the address of a member on its own. Pass 4b
   calls, stores and `toInt` (which exposes an allocation) stay.
 - **The graph keeps its shape**: one step for one step, with equal memory.
 - **Facts** are equations of a temporary with a constant, with another
-  temporary (and an offset), or with its own extension. They go along an edge
-  only to a node with no other predecessor, so one walk finds them. At most 24
-  are kept. The proof uses only `factsOk`: the entry has none, and the facts
-  of each node are those after each predecessor, or none.
+  temporary (and an offset), or with its own extension. At most 24 are kept.
+  Where paths join stay the facts that follow from those of every
+  predecessor (`implied`), or what is left of them (`weaker`): a variable
+  that is 0 before a loop and counts up in it is no constant, but always
+  extended from the width of its type. A worklist finds them, first as if
+  only the paths seen were there. The proof uses only `factsOk`: the entry has
+  none, and the facts of each node follow from those after each predecessor.
+- **Copies.** After `x := t`, uses read the one with the larger number, the
+  variable; so `t` is not needed any more, and pass 4c can remove the copy.
+  When the source of a copy is written, the copy stays extended as it was.
 - **Needed temporaries** are the least solution of the liveness inequalities
   in which an operation that is left out needs nothing; `needOk` checks them.
 - **Simulation** (`SimplifyProof`). The facts hold in the registers of the
@@ -347,8 +354,37 @@ computed the address of a member on its own. Pass 4b
   The compile time is the same.
 - **Open.** Parameters stay in memory (pass 3 keeps only variables of blocks in
   temporaries); the address of a variable is `sp` plus an offset only from pass
-  8 on, so it is still computed apart; facts are lost where paths join; blocks
-  without objects in memory still move `sp`.
+  8 on, so it is still computed apart; blocks without objects in memory still
+  move `sp`; a conversion to a 64-bit integer (`toInt`) stays, as the value
+  could be a pointer; on RV64 the extension from 32 bits is two shifts, where
+  `addiw` is one instruction.
+
+## Pass 4c: Coalesce
+
+An assignment `x = e` computes `e` in a temporary `t` and copies it to the
+temporary `x`. Pass 5 would give both the same register if it could, but `t`
+serves many expressions of the function and gets one location for all of
+them. Pass 4c (`safecc.Compiler.Coalesce`) goes from the selection language to
+itself once more: where every path to a copy `x := t` comes, by jumps only,
+from an operation that writes `t`, and `t` is not needed after the copy, these
+operations write `x`, and the copy becomes `jump 0`.
+
+- **Check.** The copies are chosen by a walk (`choose`), which is not proved.
+  `check` asks of the entry that it has no pair, of a node with one that it is
+  the copy or a jump to a node with the same pair and that `x` is not needed
+  before it, nor `t` after the copy, and of every other node before one with a
+  pair that it writes `t`. The sets of live temporaries are those of pass 5,
+  checked by `liveOk`. A function that fails stays as it is.
+- **Simulation** (`CoalesceProof`): one step for one step, with equal memory.
+  The live temporaries have the same values in both programs, but at a node
+  with the pair `(t, x)` the target has in `x` what the source has in `t`.
+- **Effect** of this pass and of the facts at joins (2026-12-29), in
+  instructions executed: 4 % fewer for additions of doubles on RV32, 9 % for
+  divisions, 25 % for a loop over an array and 43 % for a loop of 64-bit
+  integer arithmetic on RV64, 6 % and 8 % for `tests/Heldout3/33_sci_nbody.c`
+  on RV32 and RV64. Times under QEMU say little about such changes: the last
+  program takes from 3.4 to 5.9 s for a tenth of its steps, with the same
+  instructions, depending on where unused code before it moves it.
 
 ## Pass 5: Allocate
 
