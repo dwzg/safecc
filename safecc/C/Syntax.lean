@@ -224,6 +224,9 @@ abbrev FunDef := Fun Stmt
 /-- The C type of a function definition. -/
 def Fun.type {B : Type} (f : Fun B) : CType := .function f.ret (f.params.map (·.2)) false
 
+/-- A function may be called through its own type (§6.5.2.2p9). -/
+@[simp] theorem callable_type {B : Type} (f : Fun B) : callable f.type f.type = true := callable_refl ..
+
 /-- A constant initialiser item for an object with static storage duration
 (§6.7.9p4): a scalar written at a byte offset. -/
 inductive InitItem where

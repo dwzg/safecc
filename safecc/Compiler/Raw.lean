@@ -37,7 +37,7 @@ the memory and the values.
 
 namespace safecc.Compiler.Raw
 
-open safecc.C (Ident CType IntKind Pointer Ctx Fun Slot Placement Event Stop Fault Platform
+open safecc.C (callable Ident CType IntKind Pointer Ctx Fun Slot Placement Event Stop Fault Platform
   AllocId startProgram mainType DataModel)
 open safecc.C.Interp (inDevice deviceBits)
 open Sel (Graph Program FunDef Op Instr ofInt)
@@ -514,8 +514,8 @@ def step : State → Act State
     if fv.isWord then do
       let fd ← lookupFun ctx (fv.bits (xlen ctx))
       if Abi.nArgRegs < fd.params.length then stuck "raw: more than eight arguments"
-      -- §6.5.2.2p9: the called function's type must be the call's
-      if fd.type != fty then stuck "raw: call through another function type"
+      -- §6.5.2.2p9: the called function's type must be compatible with the call's
+      if !callable fd.type fty then stuck "raw: call through another function type"
       let vs := (List.range fd.params.length).map fun i => regs (Abi.argReg i)
       let b ← bindParams ctx fd.params vs
       pure (.run { fd, params := b.2, pc := fd.body.entry, env := b.1, scopes := [],

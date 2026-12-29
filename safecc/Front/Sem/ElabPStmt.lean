@@ -932,7 +932,7 @@ theorem elabEffV (hs : PSane dm) (hc : ctx.dm = dm) : ∀ (e : Ast.Expr) (n : Na
         | pointer q t =>
           rw [hvt] at tA tB wa
           simp only [tA, tB, isFloat, Bool.or_self, Bool.false_and, Bool.false_eq_true, ↓reduceIte,
-            compatible_ptr wa] at h1
+            compatible_ptr wa, compositeTy_self] at h1
           have hT : ∀ b : Bool, (if b then (StateT.pure (CType.pointer
               { const := q.const || q.const, volatile := q.volatile || q.volatile } t) : E CType)
               else StateT.pure (CType.pointer

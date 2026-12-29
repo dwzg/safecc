@@ -1809,7 +1809,7 @@ there were, none of which has changed. A parameter of pointer type points
 to an object there was before, and to as many as its count says where it
 is declared with `__counted_by` (`CntPre`, `Var.count`). -/
 theorem bindParams_spec (hpos : ∀ k, 0 < ctx.dm.sizeOf k) (hptr : 0 < ctx.dm.sizeofPointer)
-    {fty : CType}
+    {fty fdty : CType} (hty : callable fdty fty = true)
     {params : List (Ident × CType)} {args : List Value} {ps : List Var} (Θ : Typing) {m : Mem}
     (cs : List (Ident × Ident)) (os : List Ident)
     (hd : declVars ctx.dm ctx.tenv true params = .ok ps) (hnd : (params.map (·.1)).Nodup)
@@ -1819,7 +1819,7 @@ theorem bindParams_spec (hpos : ∀ k, 0 < ctx.dm.sizeOf k) (hptr : 0 < ctx.dm.s
     (hos : ∀ x t, (x, t) ∈ params → os.contains x = true →
       (∃ q U, t = .pointer q U ∧ q.const = false ∧ isFn U = false) ∧ cs.lookup x = none)
     (hlim : m.limit ≤ 2 ^ (8 * ctx.dm.sizeofPointer)) :
-    OkA (bindParams ctx fty fty params args m) (fun r m' => ∃ Θ' : Typing,
+    OkA (bindParams ctx fty fdty params args m) (fun r m' => ∃ Θ' : Typing,
       (∀ i, i < m.allocs.length → Θ' i = Θ i) ∧
       Vars ctx.dm ctx.tenv Θ' m.allocs.length m' ((ps.map (Var.count cs)).map (Var.outify os)) r.1 ∧
       OpAt Θ' os r.1 params args ∧ Θ'.fn = fnOf params args ∧ Θ'.adr = none ∧
@@ -1829,7 +1829,7 @@ theorem bindParams_spec (hpos : ∀ k, 0 < ctx.dm.sizeOf k) (hptr : 0 < ctx.dm.s
       (Hid m → Hid m') ∧ ∀ e ∈ params.zip args, Stored ctx.dm r.1 m' e) := by
   obtain ⟨rfl, hpt⟩ := declVars_params hd
   unfold bindParams
-  simp only [bne_self_eq_false, Bool.false_eq_true, hlen, false_or, ↓reduceIte]
+  simp only [hty, Bool.not_true, bne_self_eq_false, Bool.false_eq_true, hlen, false_or, ↓reduceIte]
   refine OkA.bind (allocObjects_fresh (Γ := []) (tl := []) (Θ := Θ) (n := m.allocs.length) hpos hptr
     (fun d hd => ?_) trivial (Nat.le_refl _) hlim) ?_
   · exact (hpt d hd).2
@@ -1930,7 +1930,7 @@ theorem enterFun_spec (hpos : ∀ k, 0 < ctx.dm.sizeOf k) (hptr : 0 < ctx.dm.siz
     exact hcnt.of_eq (fun j _ => by rw [hm1]) fun _ _ => rfl
   refine OkA.bind (lookupFun_spec hp hf ha hb) ?_
   rintro _ m1 ⟨rfl, hm1, hl1⟩
-  refine OkA.bind (bindParams_spec hpos hptr Θ _ os hd hnd hlen (hargs1 m1 hm1) (hcnt1 m1 hm1)
+  refine OkA.bind (bindParams_spec hpos hptr (callable_type _) Θ _ os hd hnd hlen (hargs1 m1 hm1) (hcnt1 m1 hm1)
     hos (by rw [hl1]; exact hlim)) ?_
   rintro r m2 ⟨Θ', h0, h1, hop, hfn, hadr, h2, h3, h4, h5, h6, h7, h8⟩
   rw [hm1] at h0 h1 h2 h3 h5 h6

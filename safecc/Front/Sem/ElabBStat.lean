@@ -191,6 +191,30 @@ theorem declareObj_new {x : String} {c : Ident} {ty : QType} {ini : Option (List
   obtain ⟨rfl, rfl⟩ := h
   exact ⟨rfl, rfl⟩
 
+/-- The composite type of a type and that type with the size of the array
+that it leaves out (§6.2.7p3). -/
+theorem compositeTy_sized {t T : CType} (h : T = t ∨ ∃ e N, t = .array e 0 ∧ T = .array e N) :
+    compositeTy t T = if isIncompleteArray t then T else t := by
+  rcases h with rfl | ⟨e, N, rfl, rfl⟩
+  · simp [compositeTy_self]
+  · simp [compositeTy, compositeTy_self, isIncompleteArray]
+
+/-- The composite type of types that are compatible in the fragment
+(§6.2.7p3): only the size of the array may differ. -/
+theorem compositeTy_lcompat {t u : CType} (h : lcompat t u = true) :
+    compositeTy t u = if isIncompleteArray t then u else t := by
+  unfold lcompat at h
+  split at h
+  · rename_i e n e' n'
+    simp only [Bool.and_eq_true, decide_eq_true_eq, Bool.or_eq_true, beq_iff_eq] at h
+    obtain ⟨rfl, h⟩ := h
+    cases n with
+    | zero => simp [compositeTy, compositeTy_self, isIncompleteArray]
+    | succ n => simp [compositeTy, compositeTy_self, isIncompleteArray]
+  · simp only [decide_eq_true_eq] at h
+    subst h
+    simp [compositeTy_self]
+
 /-- A declaration of an object declared before in the translation unit
 (§6.2.2p2): its declarations have compatible types (§6.7p4), at most
 one has an initializer (§6.9p5), and the object has the composite type
@@ -199,6 +223,7 @@ declaration is a tentative definition (§6.9.2p2). -/
 theorem declareObj_gen {x : String} {c : Ident} {ty : QType} {ini : Option (List InitItem)}
     {tent : Bool} {s s' : Elab.St} {T : QType} {i : Nat} {o : GlobalObj} (hi : s.funIdx c = none)
     (ho : s.objIdx c = some i) (hoi : s.objs[i]! = o)
+    (hcm : compositeTy o.ty.ty ty.ty = if isIncompleteArray o.ty.ty then ty.ty else o.ty.ty)
     (h : declareObj x c ty ini tent s = .ok (T, s')) :
     (o.init.isSome && ini.isSome) = false ∧
     T = (if isIncompleteArray o.ty.ty then ty else o.ty) ∧
@@ -219,7 +244,15 @@ theorem declareObj_gen {x : String} {c : Ident} {ty : QType} {ini : Option (List
       simp only [StateT.bind, StateT.set, StateT.pure, bind, Except.bind, pure, Except.pure,
         Except.ok.injEq, Prod.mk.injEq] at h
       obtain ⟨rfl, rfl⟩ := h
-      refine ⟨by simpa using hd, rfl, by simp [Array.set!_eq_setIfInBounds]⟩
+      have hcv : o.ty.const = ty.const ∧ o.ty.volatile = ty.volatile := by
+        revert hc
+        cases o.ty.const <;> cases ty.const <;> cases o.ty.volatile <;> cases ty.volatile <;> simp
+      have hq : { o.ty with ty := compositeTy o.ty.ty ty.ty } = if isIncompleteArray o.ty.ty then ty else o.ty := by
+        rw [hcm]; split
+        · show QType.mk ty.ty o.ty.const o.ty.volatile = ty
+          rw [hcv.1, hcv.2]
+        · rfl
+      refine ⟨by simpa using hd, hq, by simp [Array.set!_eq_setIfInBounds, hq]⟩
 
 /-- A declaration with a declarator elaborates its declaration
 specifiers (§6.7p1). -/
@@ -738,7 +771,7 @@ theorem statDecl_state (hs : PSane dm) (hc : ctx.dm = dm) {σ2 : PEnv} {S s2 : E
         simp [this i hi']
     obtain ⟨-, hT2, rfl⟩ := declareObj_gen hfi hoi (o := gobj (statName x S.tagCount) ⟨t, c.const, c.volatile⟩ none
       true S.unit (S.links.any fun l => l.2.1 == statName x S.tagCount && l.2.2))
-      (by rw [hobj]; simp [statMid]) h10
+      (by rw [hobj]; simp [statMid]) (by subst hT; have h := compositeTy_sized (ldim_cases (dm := dm) (σ2.ecsIn x) σ2.tags σ2.bits t (some (unbraceAt t i0))); exact h) h10
     have hT2' : T2 = ⟨ty', c.const, c.volatile⟩ := by
       rw [hT2]
       show (if isIncompleteArray t = true then _ else _) = _

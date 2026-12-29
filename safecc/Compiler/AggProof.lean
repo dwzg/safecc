@@ -22,7 +22,7 @@ prefixes (§5.1.2.3p6).
 
 namespace safecc.Compiler.AggProof
 
-open safecc.C (Ident CType Ctx Slot Placement AllocId Mem Pointer Platform startProgram mainType)
+open safecc.C (callable sameSlot sameSlots sameSlot_ptr sameSlot_eq sameSlots_length Ident CType Ctx Slot Placement AllocId Mem Pointer Platform startProgram mainType)
 open Agg (Kind KMap)
 open StackProof (rbind_def rbind_ok rbind_of rpure_ok lookupFun_of run_one safe_step
   stk_eventsGrow start_stack sp_def low_le_init)
@@ -43,6 +43,41 @@ theorem lookupFun_tctx {a : Nat} {M M1 : Raw.Mem} {f : Stk.FunDef}
   simp only [tctx, List.find?_map, Function.comp_def]
   exact congrArg (Option.map _) hl
 
+/-- A type that may stand for another has its representation (§6.2.5p28). -/
+theorem kindOf_same {t u : CType} (h : sameSlot t u = true) : Agg.kindOf sz t = Agg.kindOf sz u := by
+  by_cases hp : ∃ q a, u = .pointer q a
+  · obtain ⟨q, a, rfl⟩ := hp
+    obtain ⟨q', a', rfl⟩ := sameSlot_ptr h
+    rfl
+  · rw [sameSlot_eq h fun q a e => hp ⟨q, a, e⟩]
+
+theorem getElem?_same : ∀ {ps qs : List CType}, sameSlots ps qs = true → ∀ i : Nat,
+    (ps[i]? = none ∧ qs[i]? = none) ∨ ∃ t u, ps[i]? = some t ∧ qs[i]? = some u ∧ sameSlot t u = true
+  | [], [], _, _ => .inl ⟨rfl, rfl⟩
+  | t :: _, u :: _, h, i => by
+    simp only [sameSlots, Bool.and_eq_true] at h
+    cases i with
+    | zero => exact .inr ⟨t, u, rfl, rfl, h.1⟩
+    | succ i => simpa using getElem?_same h.2 i
+  | [], _ :: _, h, _ | _ :: _, [], h, _ => by simp [sameSlots] at h
+
+theorem isComposite_same {t u : CType} (h : sameSlot t u = true) : Agg.isComposite t = Agg.isComposite u := by
+  by_cases hp : ∃ q a, u = .pointer q a
+  · obtain ⟨q, a, rfl⟩ := hp
+    obtain ⟨q', a', rfl⟩ := sameSlot_ptr h
+    rfl
+  · rw [sameSlot_eq h fun q a e => hp ⟨q, a, e⟩]
+
+/-- So the registers hold the same kinds at the entry of the function. -/
+theorem entryKinds_same {ps qs : List CType} (h : sameSlots ps qs = true) (N : Nat) :
+    Agg.entryKinds sz dk N ps = Agg.entryKinds sz dk N qs := by
+  unfold Agg.entryKinds
+  rw [sameSlots_length h]
+  refine List.map_congr_left fun l _ => ?_
+  rcases getElem?_same h (l - 10) with ⟨h1, h2⟩ | ⟨t, u, h1, h2, h3⟩
+  · rw [h1, h2]
+  · simp only [h1, h2, isComposite_same h3, kindOf_same (sz := sz) h3]
+
 /-- The step from a call (§6.5.2.2p9): the callee's entry kinds hold. -/
 theorem step_call (hctx : ∀ e ∈ ctx.funcs, Ok sz dk Z ctx.mainName e.2)
     {r : CType} {ps : List CType} {va : Bool} {fv fv' : Raw.Val} {R RT : Raw.Regs}
@@ -59,16 +94,17 @@ theorem step_call (hctx : ∀ e ∈ ctx.funcs, Ok sz dk Z ctx.mainName e.2)
   simp only [hw, ↓reduceIte] at h
   obtain ⟨fd, M1, h1, h2⟩ := rbind_ok h
   obtain ⟨rfl, ⟨e, he, rfl⟩, ht⟩ := lookupFun_tctx (sz := sz) (dk := dk) (al := al) (Z := Z) (top := top) B h1
-  have hty : (e.2.type != .function r ps va) = false := by
-    cases e' : (e.2.type != .function r ps va)
+  have hty : (!callable e.2.type (.function r ps va)) = false := by
+    cases e' : (!callable e.2.type (.function r ps va))
     · rfl
     · simp only [e', ↓reduceIte] at h2; cases h2
   simp only [hty, Bool.false_eq_true, ↓reduceIte] at h2
   obtain ⟨rfl, rfl⟩ := rpure_ok h2
   have hok := hctx e he
-  have htyeq : e.2.type = .function r ps va := by simpa using hty
-  simp only [safecc.C.Fun.type, CType.function.injEq] at htyeq
-  obtain ⟨rfl, rfl, -⟩ := htyeq
+  have hcl : callable e.2.type (.function r ps va) = true := by simpa using hty
+  simp only [safecc.C.Fun.type, callable, Bool.and_eq_true] at hcl
+  rw [← kindOf_same hcl.1.1] at hSK
+  rw [← entryKinds_same hcl.1.2 32] at hR
   obtain ⟨K0, hK0, hle0⟩ := hok.entry
   unfold Post
   dsimp only [Stk.step]

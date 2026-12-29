@@ -189,7 +189,7 @@ def enterF (fty : CType) (fv : Value) (args : List Value) : F M (FunDef × Env �
       match ctx.funcs.lookup id, O.base m id with
       | some f, some b =>
         if b == p.addr && decide (O.frames m + ctx.platform.frame f.name ≤ ctx.platform.frameRoom) &&
-            (f.type == fty) && (f.params.length == args.length) then
+            callable f.type fty && (f.params.length == args.length) then
           seq (allocF O ctx f.params ([], [])) (fun r => seq (argsF O ctx n0 r.1 (f.params.zip args)) fun _ => ret (f, r.1, r.2))
             (O.setFrames m (O.frames m + ctx.platform.frame f.name))
         else none

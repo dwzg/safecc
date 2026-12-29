@@ -585,32 +585,36 @@ def promoteArg (dm : DataModel) : CType → CType
   | .float .float => .float .double
   | t => t
 
-/-- Whether a type is its own promotion (`promoteArg`), in every data
-model here: not a type of lower rank than `int`, and not `float`. -/
-def selfPromoting : CType → Bool
-  | .int .bool | .int .char | .int .schar | .int .uchar | .int .short | .int .ushort => false
-  | .float .float => false
-  | _ => true
-
-/-- Whether a function type with the parameters `ps` is compatible with
-one without a prototype (§6.7.6.3p15): no ellipsis, and parameters that
-are their own promotions. -/
-def protoFitsNone (ps : List CType) (variadic : Bool) : Bool :=
-  !variadic && ps.all fun t => selfPromoting t && t != argsTy
-
-/-- Whether two types are compatible (§6.2.7), as far as the core types
-tell: the same type, arrays of compatible elements one of which has no
-known size, or function types one of which has no prototype
-(§6.7.6.3p15). -/
-def compatible : CType → CType → Bool
-  | .array a n, .array b m => (n == m || n == 0 || m == 0) && compatible a b
-  | .pointer q a, .pointer r b => q == r && compatible a b
+mutual
+/-- The composite type of two compatible types (§6.2.7p3): an array has the
+size that one of them says, a function the parameters of the type with a
+prototype, and what the types are derived from is composite in turn. -/
+def compositeTy : CType → CType → CType
+  | .array a n, .array b m => .array (compositeTy a b) (if n == 0 then m else n)
+  | .pointer q a, .pointer _ b => .pointer q (compositeTy a b)
   | .function r ps v, .function r' ps' v' =>
-    compatible r r' &&
-      (if ps.isEmpty && v then (ps'.isEmpty && v') || protoFitsNone ps' v'
-       else if ps'.isEmpty && v' then protoFitsNone ps v
-       else ps == ps' && v == v')
-  | a, b => a == b
+    if ps.isEmpty && v then .function (compositeTy r r') ps' v'
+    else if ps'.isEmpty && v' then .function (compositeTy r r') ps v
+    else .function (compositeTy r r') (compositeTys ps ps') v
+  | a, _ => a
+
+/-- The composite types of the parameters (§6.2.7p3). -/
+def compositeTys : List CType → List CType → List CType
+  | a :: as, b :: bs => compositeTy a b :: compositeTys as bs
+  | as, _ => as
+end
+
+mutual
+theorem compositeTy_self : ∀ t : CType, compositeTy t t = t
+  | .void | .int _ | .float _ | .composite .. => by simp [compositeTy]
+  | .array t n => by simp [compositeTy, compositeTy_self t]
+  | .pointer _ t => by simp [compositeTy, compositeTy_self t]
+  | .function r ps v => by simp [compositeTy, compositeTy_self r, compositeTys_self ps]
+
+theorem compositeTys_self : ∀ ts : List CType, compositeTys ts ts = ts
+  | [] => by simp [compositeTys]
+  | t :: ts => by simp [compositeTys, compositeTy_self t, compositeTys_self ts]
+end
 
 /-- Conversion as if by assignment to an object of type `dst`
 (§6.5.16.1p1–p2), of an expression that is not an lvalue. -/
@@ -1024,10 +1028,28 @@ def regParams (ps : List CType) (variadic : Bool) : Nat :=
 /-- Whether a function takes a block of arguments. -/
 def hasBlock (ps : List CType) (variadic : Bool) : Bool := variadic || ps.length > 8
 
+mutual
+/-- A type without the sizes of the arrays that are pointed to in it, and
+without the prototypes that a type without one may be compatible with: the
+same for all types that are compatible with it (§6.2.7p1). -/
+def loose : CType → CType
+  | .pointer q t => .pointer q (match loose t with
+    | .array e _ => .array e 0
+    | .function r ps v => if protoFitsNone ps v then noProto r else .function r ps v
+    | u => u)
+  | .array t n => .array (loose t) n
+  | .function r ps v => .function (loose r) (looses ps) v
+  | t => t
+
+def looses : List CType → List CType
+  | [] => []
+  | t :: ts => loose t :: looses ts
+end
+
 /-- The type of the parameter that points to the block of arguments: for a
 function with a variable number of them and at most seven parameters
 `argsTy`, and otherwise a pointer to a structure without content whose tag, which no program can
-write, gives the types of the parameters in the block and says whether
+write, gives the types of the parameters in the block (`loose`) and says whether
 more arguments follow. So functions whose types are not compatible keep
 types that differ in the core language, and a call through a pointer of
 the wrong type stays the undefined behaviour that the interpreter reports
@@ -1035,7 +1057,7 @@ the wrong type stays the undefined behaviour that the interpreter reports
 def blockPtr (ps : List CType) (variadic : Bool) : CType :=
   if variadic && ps.length ≤ 7 then argsTy else
   .pointer {} (.composite .struct
-    (".args(" ++ ", ".intercalate ((ps.drop 7).map toString ++ if variadic then ["..."] else [])
+    (".args(" ++ ", ".intercalate ((ps.drop 7).map (toString ∘ loose) ++ if variadic then ["..."] else [])
       ++ ")"))
 
 /-- The type of the core function for a function type of the source. -/

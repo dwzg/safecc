@@ -587,7 +587,7 @@ type `fty` (§6.5.2.2p9), allocate the parameters and store the arguments
 def bindParams (ctx : Ctx B) (fty fdty : CType) (params : List (Ident × CType))
     (args : List Value) : Act (Env × List AllocId) := do
   -- §6.5.2.2p9: the called function's type must be compatible
-  if fdty != fty ∨ params.length != args.length then throw (.ub .callMismatch)
+  if !callable fdty fty ∨ params.length != args.length then throw (.ub .callMismatch)
   let (env, ids) ← allocObjects ctx [] params
   for ((x, t), v) in params.zip args do
     match env.lookup x with

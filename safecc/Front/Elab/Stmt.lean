@@ -107,18 +107,18 @@ def funCompatible (t : CType) (told : Option (List CType)) (u : CType)
   -- types of its parameters
   let fits (proto : CType) (old : Option (List CType)) : Bool :=
     match proto, old with
-    | .function _ ps v, some qs => !v && ps == qs
+    | .function _ ps v, some qs => !v && compatibles ps qs
     | .function _ ps v, none => protoFitsNone ps v
     | _, _ => false
   let ret : CType → CType
     | .function r _ _ => r
     | t => t
-  if ret t != ret u then false
+  if !compatible (ret t) (ret u) then false
   else match isNoProto t, isNoProto u with
     | true, true => true
     | true, false => fits u told
     | false, true => fits t uold
-    | false, false => t == u
+    | false, false => compatible t u
 
 /-- Declare the function `x` with the type `ty` (§6.7.6.3), or define it;
 `c` is its name in the core program, and `old` gives the promoted types
@@ -139,8 +139,8 @@ def declareFun (x : String) (c : Ident) (ty : CType) (define : Bool)
     if !funCompatible f.ty f.old ty old then
       err s!"'{x}' is declared with the types {f.ty} and {ty} (C17 6.7p4)"
     if f.defined && define then err s!"the function '{x}' is defined twice (C17 6.9p3)"
-    -- the composite type (§6.2.7p3) is the one with the prototype
-    let ty' := if isNoProto f.ty then ty else f.ty
+    -- the composite type (§6.2.7p3), with a prototype if one has it
+    let ty' := compositeTy f.ty ty
     -- the declarations that say which parameters count which say the same
     if !f.counts.isEmpty && !counts.isEmpty && f.counts != counts then
       err s!"'{x}' is declared with __counted_by for other parameters than before"
@@ -173,8 +173,8 @@ def declareObj (x : String) (name : Ident) (ty : QType) (init : Option (List Ini
     if !compatible o.ty.ty ty.ty || o.ty.const != ty.const || o.ty.volatile != ty.volatile then
       err s!"'{x}' is declared with the types {o.ty.ty} and {ty.ty} (C17 6.7p4)"
     if o.init.isSome && init.isSome then err s!"the object '{x}' is defined twice (C17 6.9p5)"
-    -- the composite type (§6.2.7p3): the size of the array, if one declaration has it
-    let ty' := if isIncompleteArray o.ty.ty then ty else o.ty
+    -- the composite type (§6.2.7p3)
+    let ty' := { o.ty with ty := compositeTy o.ty.ty ty.ty }
     let o' := { o with ty := ty', init := init <|> o.init, tentative := o.tentative || tentative }
     set { s with objs := s.objs.set! i o' }
     return ty'

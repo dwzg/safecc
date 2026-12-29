@@ -120,7 +120,47 @@ theorem EnvR.lookup {f : AllocId → AllocId} {n : Nat} {x : Ident} : ∀ {env e
 /-- A function of the core program that only has the place of one of the
 lowering: no program calls it, since its type has the structure of the
 lowering in it. -/
-def Dummy (fd : FunDef) : Prop := tyOk fd.type = false
+def Dummy (fd : FunDef) : Prop := fd.type = .function .void [.pointer {} (.pointer {} S)] false
+
+theorem tyOk_slotS {t : CType} (h : sameSlot (.pointer {} (.pointer {} S)) t = true) : tyOk t = false := by
+  cases t with
+  | pointer q t =>
+    simp only [sameSlot, Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq] at h
+    obtain ⟨-, h⟩ := h
+    rcases h with rfl | h
+    · rfl
+    · cases t with
+      | pointer q t =>
+        simp only [compatible, Bool.and_eq_true] at h
+        obtain ⟨-, h⟩ := h
+        cases t with
+        | composite k tg =>
+          simp only [S, compatible, beq_iff_eq, CType.composite.injEq] at h
+          obtain ⟨rfl, rfl⟩ := h
+          rfl
+        | _ => simp [S, compatible] at h
+      | _ => simp [compatible] at h
+  | _ => simp [sameSlot] at h
+
+/-- A type through which a dummy may be called has the structure in it too
+(§6.5.2.2p9). -/
+theorem Dummy.tyOk {fd : FunDef} (hd : Dummy fd) {fty : CType} (h : callable fd.type fty = true) : tyOk fty = false := by
+  rw [hd] at h
+  cases fty <;> simp only [callable, Bool.false_eq_true] at h
+  rename_i r ps v
+  simp only [Bool.and_eq_true] at h
+  obtain ⟨⟨-, h⟩, -⟩ := h
+  cases ps with
+  | nil => simp [sameSlots] at h
+  | cons t ts =>
+    simp only [sameSlots, Bool.and_eq_true] at h
+    have h := h.1
+    have : Wide.tyOk t = false := tyOk_slotS h
+    simp [Wide.tyOk, tysOk, this]
+
+/-- The value has the type `t` if it has one that may stand for it. -/
+theorem KT.same {t u : CType} (h : sameSlot t u = true) {v : Value} : KT t v ↔ KT u v := by
+  cases v <;> simp only [KT, ne_eq, sameSlot_int h]
 
 /-- The context of the core program and that of the lowered one. `used` are
 the names of the functions of `Core.funs` that the lowered program calls,

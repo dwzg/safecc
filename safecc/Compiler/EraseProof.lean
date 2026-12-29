@@ -23,7 +23,7 @@ simulation (`FwdSim`):
 
 namespace safecc.Compiler.Erase
 
-open safecc.C (Ident IntKind CType Value Pointer Env Ctx Act AllocId Mem Platform DataModel
+open safecc.C (callable callable_int Ident IntKind CType Value Pointer Env Ctx Act AllocId Mem Platform DataModel
   mainType startProgram)
 open safecc.C.Interp
 open SelSim (bind_ok pure_ok AddrsOK DMOK)
@@ -194,13 +194,13 @@ theorem leaveFun_int {B : Type} {ctx : Ctx B} {fd : safecc.C.Fun B} {ids : List 
 /-- A call checks the type of the function. -/
 theorem bindParams_type {B : Type} {ctx : Ctx B} {fty fdty : CType}
     {ps : List (Ident × CType)} {args : List Value} {m m' : Mem} {r : Env × List AllocId}
-    (h : bindParams ctx fty fdty ps args m = .ok (r, m')) : fdty = fty := by
+    (h : bindParams ctx fty fdty ps args m = .ok (r, m')) : callable fdty fty = true := by
   unfold bindParams at h
   split at h
   · obtain ⟨_, _, h1, _⟩ := bind_ok h
     cases h1
   · rename_i hc
-    simp only [ne_eq, bne_iff_ne, not_or, Decidable.not_not] at hc
+    simp only [not_or, Bool.not_eq_true', Bool.not_eq_false] at hc
     exact hc.1
 
 theorem ofValue_plain {v : Value} (h : v.Plain) : (Sel.ofValue X v).Plain := by
@@ -353,11 +353,11 @@ theorem step_call {fty : CType} {fv : Sel.Val} {FV : Raw.Val} {regs : Sel.Regs} 
     · simp only [hn, ↓reduceIte]
       exact Sim.stuck_bind
     · simp only [hn, ↓reduceIte]
-      by_cases ht : fd.type ≠ fty
+      by_cases ht : ¬ callable fd.type fty = true
       · intro m M c m' _ _ hx
         obtain ⟨b, m1, h1, -⟩ := bind_ok hx
         exact absurd (bindParams_type h1) ht
-      have hb' : (fd.type != fty) = false := by
+      have hb' : (!callable fd.type fty) = false := by
         rw [Decidable.not_not] at ht; simp [ht]
       simp only [hb', Bool.false_eq_true, ↓reduceIte]
       refine Sim.bind (Sim.post (bindParams_sim ctx fty fd.type fd.params (by simp)
@@ -368,9 +368,8 @@ theorem step_call {fty : CType} {fv : Sel.Val} {FV : Raw.Val} {regs : Sel.Regs} 
         fun _ h => nomatch h⟩ hr hs, ?_⟩
       cases stk with
       | nil =>
-        have h := hty.trans hb
-        unfold safecc.C.Fun.type mainType at h
-        injection h
+        rw [hb] at hty
+        exact callable_int hty
       | cons b s => exact hb
   | _ => exact Sim.stuck_bind
 

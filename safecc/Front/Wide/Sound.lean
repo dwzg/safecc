@@ -1146,7 +1146,7 @@ theorem enter_sound (hT : TC ctx) {fd : FunDef} {p : Pointer} {id : AllocId} (hp
   -- the parameters are allocated and get the arguments
   have hm1 := (Rep.start (ctx := ctx) hlim).setFrames (m.frames + ctx.platform.frame fd.name)
   generalize ({ m with frames := m.frames + ctx.platform.frame fd.name } : Mem) = m1 at *
-  have htys' : (fd.type != fd.type ∨ fd.params.length != vs.length) ↔ False := by simp [hal]
+  have htys' : (!callable fd.type fd.type ∨ fd.params.length != vs.length) ↔ False := by simp [hal]
   rcases allocs_sound hT fd.params [] [] [] m1 hm1 hpt with h' | ⟨es, ids, m2, g1, g2, g3, g4⟩
   · refine .inl ?_
     have h'' : allocObjects ctx [] fd.params m1 = .error .outOfMemory := h'

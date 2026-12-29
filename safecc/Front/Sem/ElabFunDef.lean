@@ -1254,16 +1254,13 @@ theorem any_setIfInBounds {α : Type} (p : α → Bool) (a : Array α) (i : Nat)
     · subst_vars; rw [hv hj]; exact hpj
     · exact hpj
 
-/-- The declaration of a function with a prototype: the type is the one
-the declarator gives, which is the composite type with that of an
-earlier compatible declaration with a prototype (§6.2.7p3, p4,
-§6.7.6.3p15); only the declarations of functions change, and the names
-of the functions stay. -/
+/-- The declaration of a function with a prototype: only the declarations
+of functions change, and the names of the functions stay. -/
 theorem declareFun_ok {x : String} {c : Ident} {ret : CType} {tys : List CType} {s s' : Elab.St}
     {t : CType} {cs : List (Nat × Nat)}
     (h : declareFun x c (.function ret tys false) true none true false false cs s =
       .ok (t, s')) :
-    t = .function ret tys false ∧ ∃ fs, s' = { s with funSigs := fs } ∧
+    ∃ fs, s' = { s with funSigs := fs } ∧
       ∀ n, s.funSigs.any (·.name == n) = true → fs.any (·.name == n) = true := by
   unfold declareFun at h
   simp only [bind, StateT.bind, Except.bind, get, getThe, MonadStateOf.get, StateT.get, pure,
@@ -1274,7 +1271,7 @@ theorem declareFun_ok {x : String} {c : Ident} {ret : CType} {tys : List CType} 
   · simp only [set, MonadStateOf.set
       ] at h
     obtain ⟨rfl, rfl⟩ := h
-    refine ⟨rfl, _, rfl, fun n hn => ?_⟩
+    refine ⟨_, rfl, fun n hn => ?_⟩
     simp only [Array.any_push, hn, Bool.true_or]
   · have hi : i < s.funSigs.size := by
       unfold Elab.St.funIdx at hf
@@ -1288,15 +1285,7 @@ theorem declareFun_ok {x : String} {c : Ident} {ret : CType} {tys : List CType} 
     esimp h
     obtain ⟨rfl, rfl⟩ := h
     simp only [Bool.not_eq_true'] at hc
-    refine ⟨?_, _, rfl, fun n hn => ?_⟩
-    · split
-      · rfl
-      · rename_i hn
-        unfold funCompatible at hc
-        have hn' : isNoProto s.funSigs[i]!.ty = false := by simpa using hn
-        have hp : isNoProto (CType.function ret tys false) = false := by cases tys <;> rfl
-        simp only [hn', hp] at hc
-        split at hc <;> simp at hc <;> exact hc.2
+    refine ⟨_, rfl, fun n hn => ?_⟩
     · rw [any_setIfInBounds _ _ _ _ (fun _ => ?_)]
       · exact hn
       · simp [hi]
@@ -1668,6 +1657,9 @@ theorem elabFun_ok (hs : PSane dm) (hfp : FnPtrElab) {specs : List Ast.Spec} {d 
     (ht : TagsOk σ0.stags s0) (htd : TdOk σ0.tds s0.ids) (hsh : TdShape σ0.tds) (hdm : s0.dm = dm)
     (hic : IceAgrees dm (PEnv.ofEcs σ0.ecs) s0) (hte : s0.tenv = σ0.tags)
     (hpos : ∀ ci ∈ σ0.tags, 0 < ci.size)
+    (hft : ∀ c s' cn T s'', linkName x (lstg specs) true s0 = .ok (c, s') →
+      declareFun x c (.function ret (params.map (·.2)) false) true none true false false cn s' = .ok (T, s'') →
+      T = .function ret (params.map (·.2)) false)
     (he : elabFun specs d [] body s0 = .ok ((), s1)) :
     ∃ c fd, s1.funs.back? = some fd ∧ fd.name = c ∧ fd.ret = ret ∧
       fd.params.map (·.2) = params.map (·.2) ∧ (fd.params.map (·.1)).Nodup ∧
@@ -1695,7 +1687,7 @@ theorem elabFun_ok (hs : PSane dm) (hfp : FnPtrElab) {specs : List Ast.Spec} {d 
   simp only [bind, StateT.bind, Except.bind] at he
   obtain ⟨⟨info, sa⟩, h1, he⟩ := bind_ok.1 he
   obtain ⟨rfl, rfl, hstg⟩ := elabSpecs_retS hb0 ht htd h1
-  generalize lstg specs = stg at hstg he
+  generalize lstg specs = stg at hstg he hft
   rcases hstg with rfl | rfl
   all_goals
     simp only [hid] at he
@@ -1740,7 +1732,8 @@ theorem elabFun_ok (hs : PSane dm) (hfp : FnPtrElab) {specs : List Ast.Spec} {d 
         · simp [StateT.bind, StateT.get, StateT.lift, bind, Except.bind, pure, Except.pure] at he
         esimp he
         obtain ⟨⟨T, se⟩, h5, he⟩ := bind_ok.1 he
-        obtain ⟨rfl, fs, rfl, hfs⟩ := declareFun_ok h5
+        cases hft _ _ _ _ _ h4 h5
+        obtain ⟨fs, rfl, hfs⟩ := declareFun_ok h5
         simp only [bindId_eq] at he
         obtain ⟨⟨⟨r6, sc6⟩, sF⟩, h6, he⟩ := bind_ok.1 he
         obtain ⟨⟨u8, sG⟩, -, he⟩ := bind_ok.1 he

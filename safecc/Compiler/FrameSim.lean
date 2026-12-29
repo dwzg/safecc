@@ -12,7 +12,7 @@ target (`frameSim`).
 
 namespace safecc.Compiler.FrameProof
 
-open safecc.C (Ident CType Ctx)
+open safecc.C (callable Ident CType Ctx)
 open Sel (Op)
 open Stk (Instr Graph Place)
 open Cfg (Node)
@@ -60,8 +60,8 @@ theorem sim_call (H : Hyp ctx r BE FB top) {fty : CType} {fv fv' : Raw.Val} {R R
   simp only [hw, ↓reduceIte] at h
   obtain ⟨fd, M1, h1, h2⟩ := rbind_ok h
   obtain ⟨rfl, ⟨e, he, rfl⟩, hfits, ht⟩ := lookupFun_fctx (r := r) (FB := FB) F h1
-  have hty : (e.2.type != fty) = false := by
-    cases e' : (e.2.type != fty)
+  have hty : (!callable e.2.type fty) = false := by
+    cases e' : (!callable e.2.type fty)
     · rfl
     · simp only [e', ↓reduceIte] at h2; cases h2
   simp only [hty, Bool.false_eq_true, ↓reduceIte] at h2

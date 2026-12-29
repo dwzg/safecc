@@ -583,8 +583,10 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
        has these calls (docs/planning/12-variadic.md).
      - In other functions with a block, the pointer to it points to a
        structure without content
-       whose tag gives the types of the parameters in the block. So two
-       functions whose types are not compatible keep different types in
+       whose tag gives the types of the parameters in the block, without
+       the sizes of arrays that are pointed to (`loose`: compatible types
+       give the same tag, and so do types that differ in such a size
+       only). So other functions whose types are not compatible keep different types in
        the core language, and the interpreter reports a call through a
        pointer of the wrong type (§6.5.2.2p9) as before.
      - This is not the calling convention of the psABI: it cannot be

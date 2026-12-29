@@ -42,7 +42,7 @@ are fixed at start-up.
 
 namespace safecc.Compiler.Stk
 
-open safecc.C (Ident CType Ctx Fun Prog Platform Placement Stop Fault startProgram)
+open safecc.C (callable Ident CType Ctx Fun Prog Platform Placement Stop Fault startProgram)
 open Sel (Op)
 open Flat (Temp)
 open Raw (Val Regs Act Mem stuck)
@@ -270,8 +270,8 @@ def step : State → Act State
     -- the called expression is a pointer (§6.5.2.2p1), so a word
     if fv.isWord then do
       let fd ← Raw.lookupFun ctx (fv.bits (Raw.xlen ctx))
-      -- §6.5.2.2p9: the called function's type must be the call's
-      if fd.type != fty then stuck "stk: call through another function type"
+      -- §6.5.2.2p9: the called function's type must be compatible with the call's
+      if !callable fd.type fty then stuck "stk: call through another function type"
       pure (.run { fd, pc := fd.body.entry, slots := Regs.init } regs stk)
     else stuck "stk: callee is not a word"
   | .ret regs (a :: stk) => pure (.run a regs stk)

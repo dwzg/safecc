@@ -14,7 +14,7 @@ the steps of the prologue.
 
 namespace safecc.Compiler.StackProof
 
-open safecc.C (Ident CType Ctx Slot Placement AllocId Fun)
+open safecc.C (callable Ident CType Ctx Slot Placement AllocId Fun)
 open Sel (Op Instr Graph)
 open Stack (Lay)
 
@@ -220,8 +220,8 @@ theorem step_call {bs : List Blk} {stk : List Raw.Activation} {STK : List Stk.Ac
     obtain ⟨_, _, h3, _⟩ := rbind_ok h2
     cases h3
   simp only [hn, ↓reduceIte] at h2
-  have hty : (f.type != fty) = false := by
-    cases e' : (f.type != fty)
+  have hty : (!callable f.type fty) = false := by
+    cases e' : (!callable f.type fty)
     · rfl
     · simp only [e', ↓reduceIte] at h2
       cases h2

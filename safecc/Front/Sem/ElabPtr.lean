@@ -2116,39 +2116,17 @@ theorem derefEV_eq {p : EV} {q : Quals} {t : CType} (hp : p.t = .pointer q t)
 
 theorem pdKind_eq : ptrdiffKind dm = pdKind dm := rfl
 
-theorem compatible_refl : ∀ t : CType, objTy σ.tags t = true → compatible t t = true
-  | .int _, _ => by simp [compatible]
-  | .pointer q t, h => by
-    rcases objTy_ptr.1 h with (rfl | h2) | ⟨-, h2⟩
-    · simp [compatible]
-    · simp [compatible, compatible_refl t h2]
-    · obtain ⟨r, ps, rfl, -, hr, -⟩ := fnTy_fun h2
-      have : compatible r r = true := by
-        rcases hr with rfl | hr
-        · rfl
-        · exact compatible_refl r hr.2
-      simp [compatible, this]
-  | .array t n, h => by
-    simp only [objTy, Bool.and_eq_true] at h
-    simp [compatible, compatible_refl t h.2]
-  | .composite .., _ | .float _, _ => by simp [compatible]
-  | .void, h | .function .., h => by simp [objTy] at h
-
 /-- The type a pointer of the fragment points to, an object type or
 `void` (§6.2.5p19, p20), is compatible with itself (§6.2.7p1). -/
-theorem compatible_ptee {t : CType} (h : (t == .void || objTy σ.tags t) = true) :
-    compatible t t = true := by
-  simp only [Bool.or_eq_true, beq_iff_eq] at h
-  rcases h with rfl | h
-  · rfl
-  · exact compatible_refl t h
+theorem compatible_ptee {t : CType} (_ : (t == .void || objTy σ.tags t) = true) :
+    compatible t t = true :=
+  compatible_refl t
 
 /-- The type a pointer of the fragment points to is compatible with
 itself (§6.2.7p1). -/
-theorem compatible_ptr {q : Quals} {t : CType} (h : objTy σ.tags (.pointer q t) = true) :
-    compatible t t = true := by
-  have := compatible_refl _ h
-  simpa [compatible] using this
+theorem compatible_ptr {q : Quals} {t : CType} (_ : objTy σ.tags (.pointer q t) = true) :
+    compatible t t = true :=
+  compatible_refl t
 
 /-- The type a pointer of the fragment points to is not a function type. -/
 theorem ptee_isFunc {t : CType} (h : (t == .void || objTy σ.tags t) = true) : isFunc t = false := by
@@ -3317,7 +3295,7 @@ theorem elab_ptr (hs : PSane dm) (hc : ctx.dm = dm) :
           obtain ⟨hot, rfl⟩ := ht
           obtain ⟨sz, hsz, -⟩ := objTy_size hs σ.tags ha.pos ta hot
           dsimp only at he
-          simp only [tA, tB, compatible_refl ta hot, Bool.not_true, Bool.false_eq_true, ite_false,
+          simp only [tA, tB, compatible_refl ta, Bool.not_true, Bool.false_eq_true, ite_false,
             elemOf, objTy_isComplete hs hot sb1 (ha.keep hk), bind, StateT.bind, Except.bind, pure,
             StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq, ha.dm, pdKind_eq] at he
           obtain ⟨rfl, rfl⟩ := he

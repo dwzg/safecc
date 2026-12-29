@@ -230,6 +230,16 @@ def RetW (r : CType) : Wait → Prop
   | .main => r = I
   | _ => False
 
+theorem RetW.same {r r' : CType} (h : sameSlot r r' = true) {W : Wait} (hw : RetW r' W) : RetW r W := by
+  cases W with
+  | val κ => exact fun v hv => hw v ((KT.same h).1 hv)
+  | tst b c =>
+    cases b with
+    | false => exact fun v hv => hw v ((KT.same h).1 hv)
+    | true => exact hw
+  | main => exact (sameSlot_int h .int).2 hw
+  | _ => exact hw
+
 /-- What the continuation of a call of the type `fty` waits for, and the types of the parameters. -/
 structure CallW (fty : CType) (ps : List CType) (W : Wait) : Prop where
   ty : tyOk fty = true

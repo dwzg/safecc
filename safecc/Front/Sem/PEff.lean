@@ -751,7 +751,7 @@ type (`linitIOkQ`, §6.5.2.5p2, §6.7.9), with the classifications `qtyTab`
 of the expressions of the list. The arguments of a call after those for the
 parameters of the function (`Ast.Expr.trailing`, §6.5.2.2p7) are one
 argument, for the parameter that the implementation gives a function that
-takes them (`Elab.argsTy`): there are none, or each may be passed so
+takes them (`argsTy`): there are none, or each may be passed so
 (`qtyTrail`) and the object that keeps them, which `Ast.nameUnit` declares,
 has an element for each, and no more than `ptrdiff_t` counts. A generic
 selection (§6.5.1.1) has the type of the expression of the association that it
@@ -774,7 +774,7 @@ def qty : Ast.Expr → Option Cl
       -- `va_start` (§7.16.1.4): where the arguments are that are for no
       -- parameter of the function
       match σ.ids Elab.argsName with
-      | some (.obj t _ _) => if t = Elab.argsTy then some (.rv (.pointer {} (.int .ullong))) else none
+      | some (.obj t _ _) => if t = argsTy then some (.rv (.pointer {} (.int .ullong))) else none
       | _ => none
     else match σ.ids x with
       | some (.obj t c _) => if objTy σ.tags t && volTy t c then some (.lv t c) else none
@@ -1075,11 +1075,11 @@ def qty : Ast.Expr → Option Cl
   -- the arguments of a call after the named ones (§6.5.2.2p7): the pointer
   -- to the object that keeps them
   | .trailing x as =>
-    if as.isEmpty then some (.rv Elab.argsTy)
+    if as.isEmpty then some (.rv argsTy)
     else match σ.ids x with
       | some (.obj (.array (.int .ullong) n) _ _) =>
         if decide (as.length ≤ n ∧ (n : Int) ≤ dm.maxValue (pdKind dm)) && qtyTrail as then
-          some (.rv Elab.argsTy)
+          some (.rv argsTy)
         else none
       | _ => none
   -- a generic selection (§6.5.1.1p2–p4)
@@ -1171,14 +1171,14 @@ to the parameters of the types `ps`: as many, each of which may be
 assigned to an object of the type of its parameter (§6.5.2.2p2, p7,
 §6.5.16.1p1): an integer to an integer, a pointer to a pointer of its
 type. The arguments for no parameter, as one argument (`Ast.Expr.trailing`),
-are for the parameter of the type `Elab.argsTy`, and no other argument is. With `o`
+are for the parameter of the type `argsTy`, and no other argument is. With `o`
 the function is called without a prototype (`Ast.oldFn`), and the promoted types have
 to agree (`Elab.oldFits`): another call is undefined (§6.5.2.2p6). -/
 def qtyArgs (o : Bool) : List Ast.Expr → List CType → Bool
   | [], [] => true
   | a :: as, t :: ts =>
     argOk (qty a) (nullConst dm σ a) (voidNull dm σ a == some true) t &&
-      (isTrailing a == (t == Elab.argsTy)) &&
+      (isTrailing a == (t == argsTy)) &&
       (!o || Elab.oldFits t (((qty a).map Cl.vt).getD .void)) && qtyArgs o as ts
   | _, _ => false
 
@@ -1193,7 +1193,7 @@ end
 /-- The classification of the name that `va_start` uses: that of a value of
 the type `va_list` (§7.16p3). -/
 theorem qty_reserved {x : String} (hr : reserved x = true) {c : Cl} (h : qty dm σ (.ident x) = some c) :
-    c = .rv (.pointer {} (.int .ullong)) ∧ ∃ q p, σ.ids Elab.argsName = some (.obj Elab.argsTy q p) := by
+    c = .rv (.pointer {} (.int .ullong)) ∧ ∃ q p, σ.ids Elab.argsName = some (.obj argsTy q p) := by
   simp only [qty, hr, ↓reduceIte] at h
   split at h
   · rename_i t q p hi

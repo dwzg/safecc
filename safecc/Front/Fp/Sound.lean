@@ -981,7 +981,7 @@ theorem call_enter {fd : FunDef} {g : Ident} {p : Pointer} {id : AllocId}
   -- the parameters are allocated and get the arguments
   have hm1 := hm.setFrames (m.frames + ctx.platform.frame fd.name)
   generalize hm1' : ({ m with frames := m.frames + ctx.platform.frame fd.name } : Mem) = m1 at *
-  have htys' : (fd.type != fd.type ∨ fd.params.length != (args.map (conc ρ)).length) ↔ False := by
+  have htys' : (!callable fd.type fd.type ∨ fd.params.length != (args.map (conc ρ)).length) ↔ False := by
     simp [hal]
   rcases allocs_sound (nO := O.length) fd.params [] [] [] 0 ρ O m1 hm1 hsz (by intro _ _ h; simp at h) rfl
     with h' | ⟨env, ids, ps, m2, g1, g2, g3, g4, g5⟩

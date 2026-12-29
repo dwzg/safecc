@@ -1105,7 +1105,7 @@ def elabExpr : Nat → Ast.Expr → E EV
         let q : Quals := { const := qa.const || qb.const, volatile := qa.volatile || qb.volatile }
         let t ← (if a.nullVoid then pure (.pointer q tb)
           else if b.nullVoid then pure (.pointer q ta)
-          else if compatible ta tb then pure (.pointer q ta)
+          else if compatible ta tb then pure (.pointer q (compositeTy ta tb))
           else if (ta == .void && !isFunc tb) || (tb == .void && !isFunc ta) then
             pure (.pointer q .void)
           else err s!"the operands of ?: have the pointer types {a.t} and {b.t} (C17 6.5.15p3)"

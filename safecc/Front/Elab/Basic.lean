@@ -578,16 +578,8 @@ def autoName (x : String) : String :=
 /-- The name of the last parameter that the implementation gives a function
 that takes a variable number of arguments (§6.7.6.3p9): it points to the
 arguments after those for the parameters the function declares
-(`argsTy`). No identifier of the source is that name (§6.4.2.1p1). -/
+(`safecc.C.argsTy`). No identifier of the source is that name (§6.4.2.1p1). -/
 def argsName : String := ".args"
-
-/-- The type of that parameter. The function type that a declarator with
-`, ...` gives (§6.7.6.3p5) has it as the type of a last parameter: so it
-differs from every function type with other parameters or without the
-ellipsis (§6.7.6.3p15). It is a pointer to `void` with the qualifier
-`restrict`, which the elaborator gives no type of the source: a program
-cannot name the type. -/
-def argsTy : CType := .pointer { restrict := true } .void
 
 /-- Whether an argument of the type `vt` is right for a parameter of the type `p` of a
 function that is called without a prototype (§6.5.2.2p6): the types are the same after

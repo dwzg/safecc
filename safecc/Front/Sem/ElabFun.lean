@@ -357,7 +357,8 @@ theorem lenter_core (hs : PSane dm) (hc : ctx.dm = dm) {f : LFun} {fd : FunDef} 
   rw [hpt] at hstores
   have hlen : fd.params.length = (List.zipWith toVal f.tys vs).length := by
     simp [hlf, hvl, LFun.tys]
-  ev_simp [enterFun, bindParams, asPtr, hlook, hty', hlen, allocObjects_eq, h1]
+  have hcl : callable (Elab.coreFunType f.ret f.tys false) (Elab.coreFunType f.ret f.tys false) = true := callable_refl ..
+  ev_simp [enterFun, bindParams, asPtr, hlook, hty', hcl, hlen, allocObjects_eq, h1]
   erw [hstores]
 
 /-- A core function whose body agrees with the body of the function `f`,

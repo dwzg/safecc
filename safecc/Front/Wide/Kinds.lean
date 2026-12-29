@@ -236,9 +236,9 @@ theorem assignOpVal_kind {lk ck : IntKind} {op : DataModel.ArithOp} {post : Bool
   · rfl
   · exact ho
 
-/-- The function that is called has the type of the call. -/
+/-- The function that is called has a type compatible with that of the call (§6.5.2.2p9). -/
 theorem enterFun_type {fty : CType} {fv : Value} {vs : List Value} {m m1 : Mem} {r : FunDef × Env × List AllocId}
-    (h : enterFun ctx fty fv vs m = .ok (r, m1)) : fty = r.1.type ∧ ∃ id, ctx.funcs.lookup id = some r.1 := by
+    (h : enterFun ctx fty fv vs m = .ok (r, m1)) : callable r.1.type fty = true ∧ ∃ id, ctx.funcs.lookup id = some r.1 := by
   unfold enterFun at h
   obtain ⟨p, m3, h3, h1⟩ := bind_ok h
   obtain ⟨fd, m2, h4, h2⟩ := bind_ok h1
@@ -246,8 +246,8 @@ theorem enterFun_type {fty : CType} {fv : Value} {vs : List Value} {m m1 : Mem} 
   cases h6
   refine ⟨?_, ?_⟩
   · unfold bindParams at h5
-    by_cases he : fd.type = fty
-    · exact he.symm
+    by_cases he : callable fd.type fty = true
+    · exact he
     · rw [ite_eq_left (.inl (by simpa using he))] at h5; cases h5
   · unfold lookupFun at h4
     cases hp : p.prov with
@@ -486,15 +486,17 @@ theorem src_step (hf : ∀ id fd, ctx.funcs.lookup id = some fd → Dummy fd ∨
     obtain ⟨r, m2, h1, h3⟩ := bindM_ok h
     obtain ⟨o, m3, h2, h4⟩ := bindM_ok h3
     clear h h3
-    obtain ⟨rfl, id, hid⟩ := enterFun_type (act_ok h1)
+    obtain ⟨hfe, id, hid⟩ := enterFun_type (act_ok h1)
     rcases hf id _ hid with hd | hok
     · exfalso
-      unfold Dummy at hd
-      rw [hd] at hty
+      rw [hd.tyOk hfe] at hty
       cases hty
     · have hs : okS .ilp32 ctx.tenv (r.1.ret != .void) r.1.body = true := by
         simp only [okFn, Bool.and_eq_true] at hok; exact hok.1.2
-      exact ⟨_, _, _, rfl, leaveFun_kind hok (fun v hv => by simpa using ih.exec hs h2 v hv) (act_ok h4)⟩
+      have hk := leaveFun_kind hok (fun v hv => by simpa using ih.exec hs h2 v hv) (act_ok h4)
+      cases fty with
+      | function r' ps va => exact ⟨_, _, _, rfl, (KT.same (callable_ret hfe)).1 hk⟩
+      | _ => simp [Fun.type, callable] at hfe
   exec := fun {rv env s tgt m m1 o} hok h v hv => by
     subst hv
     -- a `goto` handler runs the statement again

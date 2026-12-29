@@ -218,7 +218,7 @@ def qmap (r : FMem → Except Err (SV × FMem × BFoot)) (g : FMem → SV → Ex
 
 /-- `Sem.vaStartRun`, on an `FMem`. -/
 def vaStartRun (p : Pointer) : FMem → Except Err (SV × FMem × BFoot) :=
-  qmap (fun m => qconv dm σ (some (.lv Elab.argsTy {})) (.ptr p, m, {}))
+  qmap (fun m => qconv dm σ (some (.lv argsTy {})) (.ptr p, m, {}))
     fun m1 v => pconv dm σ.tags (.int .ullong) m1 v
 
 /-- `Sem.qmapM`, on an `FMem`. -/

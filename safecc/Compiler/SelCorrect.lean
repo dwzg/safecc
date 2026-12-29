@@ -14,7 +14,7 @@ selected for it (`SelSim.chain`, `SelSim.sel_instr`).
 
 namespace safecc.Compiler.SelCorrect
 
-open safecc.C (Ident IntKind CType Value Pointer Env Ctx Act AllocId Mem DataModel Fun
+open safecc.C (callable callable_int Ident IntKind CType Value Pointer Env Ctx Act AllocId Mem DataModel Fun
   mainType startProgram Platform)
 open safecc.C.Interp
 open Flat (Temp Temps)
@@ -621,12 +621,12 @@ theorem leaveFun_int {B : Type} {ctx : Ctx B} {fd : Fun B} {ids : List AllocId}
 
 theorem bindParams_type {B : Type} {ctx : Ctx B} {fty fdty : CType}
     {ps : List (Ident × CType)} {vs : List Value} {m m' : Mem} {r : Env × List AllocId}
-    (h : bindParams ctx fty fdty ps vs m = .ok (r, m')) : fdty = fty := by
+    (h : bindParams ctx fty fdty ps vs m = .ok (r, m')) : callable fdty fty = true := by
   unfold bindParams at h
   split at h
   · obtain ⟨_, _, h1, _⟩ := bind_ok h; cases h1
   · rename_i hc
-    simp only [bne_iff_ne, ne_eq, not_or, Decidable.not_not] at hc
+    simp only [not_or, Bool.not_eq_true', Bool.not_eq_false] at hc
     exact hc.1
 
 
@@ -844,8 +844,7 @@ theorem step_call (hc : CtxOK ctx X) {fty : CType} {fv : Value} {w : Val} {vs : 
     exact bind_ok_of (bindParams_sel hc.dm hvs hps h4) rfl
   · have := bindParams_type h4
     rw [e] at this
-    unfold Fun.type mainType at this
-    injection this
+    exact callable_int this
 
 theorem step_ret {v : Value} {w : Val} {stk : Cfg.Stack} {stk' : Sel.Stack}
     (hv : VM ctx.dm X v w) (hst : RS ctx X stk stk')

@@ -349,17 +349,39 @@ theorem storeArgs_core (env : Env) : ∀ (ps : List (Ident × CType)) (args : Li
       | done _ => exact .refl _
       | yield _ => exact storeArgs_core env ps args h.2
 
+omit C in
+/-- `coreTy` keeps types compatible (§6.2.7p1). -/
+theorem coreTy_map : TypeMap coreTy where
+  ptr _ _ := rfl
+  arr _ _ := rfl
+  fn r ps v := by rw [coreTy, coreTys_map]
+  self t h := by
+    cases t with
+    | float k => cases k <;> simp_all [coreTy, selfPromoting]
+    | _ => first | exact h | rfl
+  args t h := by
+    cases t with
+    | pointer q t =>
+      simp only [coreTy, argsTy, CType.pointer.injEq] at h ⊢
+      refine ⟨h.1, ?_⟩
+      cases t with
+      | void => rfl
+      | float k => cases k <;> simp [coreTy] at h
+      | _ => simp [coreTy] at h
+    | float k => cases k <;> simp [coreTy, argsTy] at h
+    | _ => simp [coreTy, argsTy] at h
+
 theorem bindParams_core (fty fdty : CType) (ps : List (Ident × CType)) (args : List Value)
     (h : ps.all (fun d => tyOk ld d.2) = true) :
     Le (bindParams ctx fty fdty ps args)
       (bindParams (coreCtx ctx) (coreTy fty) (coreTy fdty) (ps.map fun d => (d.1, coreTy d.2)) args) := by
   unfold bindParams
-  by_cases hc : fdty != fty ∨ ps.length != args.length
+  by_cases hc : !callable fdty fty ∨ ps.length != args.length
   · intro m r hr
     rw [ite_eq_left hc] at hr; cases hr
-  · have hc' : ¬(coreTy fdty != coreTy fty ∨ (ps.map fun d => (d.1, coreTy d.2)).length != args.length) := by
-      simp only [bne_iff_ne, ne_eq, not_or, Decidable.not_not] at hc ⊢
-      exact ⟨by rw [hc.1], by rw [List.length_map]; exact hc.2⟩
+  · have hc' : ¬(!callable (coreTy fdty) (coreTy fty) ∨ (ps.map fun d => (d.1, coreTy d.2)).length != args.length) := by
+      simp only [Bool.not_eq_true', bne_iff_ne, ne_eq, not_or, Bool.not_eq_false, Decidable.not_not] at hc ⊢
+      exact ⟨callable_map coreTy_map hc.1, by rw [List.length_map]; exact hc.2⟩
     rw [ite_eq_right hc, ite_eq_right hc']
     refine .bind (allocObjects_core C [] ps h) fun r => ?_
     exact .bind (storeArgs_core C r.1 ps args h) fun _ => .refl _

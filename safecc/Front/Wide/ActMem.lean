@@ -368,6 +368,35 @@ def Fits : List CType → List Value → Prop
   | t :: ts, v :: vs => Fit t v ∧ Fits ts vs
   | _, _ => True
 
+theorem Fits.same : ∀ {ps ps' : List CType} {vs : List Value}, sameSlots ps ps' = true → Fits ps' vs → Fits ps vs
+  | [], _, _, _, _ => trivial
+  | _ :: _, _, [], _, _ => trivial
+  | t :: ts, u :: us, v :: vs, h, hf => by
+    simp only [sameSlots, Bool.and_eq_true] at h
+    exact ⟨fun k k' x ht hv => hf.1 k k' x ((sameSlot_int h.1 k).1 ht) hv, Fits.same h.2 hf.2⟩
+  | _ :: _, [], _ :: _, h, _ => by simp [sameSlots] at h
+
+/-- The structure for the wide integers keeps types compatible (§6.2.7p1). -/
+theorem ty_map : TypeMap (ty .ilp32) where
+  ptr _ _ := rfl
+  arr _ _ := rfl
+  fn := ty_fun
+  self t h := by
+    cases t with
+    | int k => cases k <;> first | exact h | rfl
+    | _ => first | exact h | rfl
+  args t h := by
+    cases t with
+    | pointer q t =>
+      simp only [ty, argsTy, CType.pointer.injEq] at h ⊢
+      refine ⟨h.1, ?_⟩
+      cases t with
+      | void => rfl
+      | int k => simp only [ty, S] at h; exfalso; have h := h.2; split at h <;> cases h
+      | _ => simp [ty] at h
+    | int k => simp only [ty, S, argsTy] at h; exfalso; split at h <;> cases h
+    | _ => simp [ty, argsTy] at h
+
 /-- The arguments are stored in the parameters (§6.9.1p10). -/
 theorem storeArgs_rel (hc : CtxR chk used gs ctx ctx') {env env' : Env} :
     ∀ (ps : List (Ident × CType)) (vs ws : List Value) {f : AllocId → AllocId} {m m' m1 : Mem} {u : PUnit},
@@ -428,7 +457,7 @@ in its parameters. -/
 theorem enterFun_rel (hc : CtxR chk used gs ctx ctx') {fty : CType} (hfty : tyOk fty = true) {fv fw : Value} {vs ws : List Value}
     (hfit : ∀ r ps v, fty = .function r ps v → Fits ps vs) {f : AllocId → AllocId} {m m' m1 : Mem}
     (hr : RR f m m') (hfv : VR f m.allocs.length fv fw) (hvs : VRs f m.allocs.length vs ws) {r : FunDef × Env × List AllocId} (h : enterFun ctx fty fv vs m = .ok (r, m1)) :
-    fty = r.1.type ∧ okFn .ilp32 ctx.tenv ctx.mainName r.1 = true ∧
+    callable r.1.type fty = true ∧ okFn .ilp32 ctx.tenv ctx.mainName r.1 = true ∧
       (∀ g ∈ Fp.calleesS (fn .ilp32 chk r.1).body, g ∈ used) ∧ (∀ g ∈ gensS .ilp32 r.1.body, g ∈ gs) ∧
       Does L (enterFun ctx' (ty .ilp32 fty) fw ws) m' fun r' m1' => r'.1 = fn .ilp32 chk r.1 ∧
         Allocs (ctx := ctx) (ctx' := ctx') f m r.2 m1 r'.2 m1' := by
@@ -470,17 +499,16 @@ theorem enterFun_rel (hc : CtxR chk used gs ctx ctx') {fty : CType} (hfty : tyOk
   -- its type is the one of the call
   have hbp := h5
   unfold bindParams at hbp
-  have htyp : ¬ ((fd.type != fty) = true ∨ (fd.params.length != vs.length) = true) := by
+  have htyp : ¬ ((!callable fd.type fty) = true ∨ (fd.params.length != vs.length) = true) := by
     intro hh; rw [ite_eq_left hh] at hbp; cases hbp
-  have hfe : fty = fd.type := by
-    by_cases he : fd.type = fty
-    · exact he.symm
+  have hfe : callable fd.type fty = true := by
+    by_cases he : callable fd.type fty = true
+    · exact he
     · exact absurd (.inl (by simpa using he)) htyp
   rcases hc.funcs id fd hfu with hdum | ⟨hok, hfu', hcal, hgen⟩
   · -- no program calls a dummy
     exfalso
-    unfold Dummy at hdum
-    rw [hfe, hdum] at hfty
+    rw [hdum.tyOk hfe] at hfty
     cases hfty
   refine ⟨hfe, hok, hcal, hgen, ?_⟩
   have hpar : fd.params.all (fun d => tyOk d.2 && objOk .ilp32 ctx.tenv d.2) = true := by
@@ -514,17 +542,23 @@ theorem enterFun_rel (hc : CtxR chk used gs ctx ctx') {fty : CType} (hfty : tyOk
     rw [ite_eq_left (by rw [hab.base, hbase, hq.addr]; simp)]
     simp only [StateT.bind, bind, Except.bind, hpush']; rfl
   have hlen : ws.length = vs.length := hvs.length
-  have hbp' : ¬ (((fn .ilp32 chk fd).type != ty .ilp32 fty) = true ∨
+  have hbp' : ¬ ((!callable (fn .ilp32 chk fd).type (ty .ilp32 fty)) = true ∨
       ((fn .ilp32 chk fd).params.length != ws.length) = true) := by
-    rw [fn_type, hfe, hlen]
-    simp only [fn, List.length_map, bne_self_eq_false, Bool.false_eq_true, false_or]
+    rw [fn_type, callable_map ty_map hfe, hlen]
+    simp only [fn, List.length_map, Bool.not_true, Bool.false_eq_true, false_or]
     intro hh; exact htyp (.inr hh)
   have hr1 := hr.setFrames (m3.frames + ctx.platform.frame fd.name) (m'.frames + ctx'.platform.frame (fn .ilp32 chk fd).name)
     (by rw [hc.frame, hname, show m'.frames = m3.frames from hr.mr.frames]) (by omega)
   have e0 : ∀ (c : Ctx Stmt) ds, allocObjects c [] ds = ds.foldlM (allocStep c) ([], []) := fun _ _ => rfl
   rw [e0] at h7
   have g1 := allocObjects_rel (L := L) hc fd.params ([], []) ([], []) hr1 hpar' trivial rfl (by simp) h7
-  have hfits : Fits (fd.params.map (·.2)) vs := hfit fd.ret _ false (by rw [hfe]; rfl)
+  have hfits : Fits (fd.params.map (·.2)) vs := by
+    cases fty with
+    | function r ps v =>
+      have h := hfe
+      simp only [Fun.type, callable, Bool.and_eq_true] at h
+      exact (hfit r ps v rfl).same h.1.2
+    | _ => simp [Fun.type, callable] at hfe
   -- the frame is not one of the allocations
   have hext0 : Ext f m3 f { m3 with frames := m3.frames + ctx.platform.frame fd.name } :=
     ⟨⟨fun _ a ha => ⟨a, ha, rfl, rfl⟩, fun _ a b h h' => (Grow.refl _).old _ a b h h', rfl, rfl, rfl⟩, fun _ _ => rfl⟩

@@ -391,7 +391,8 @@ theorem elabDecl_fileG {sz : Ast.Expr → Option Int} {sts : String → Option (
     (ho : s.objIdx x = none) (hint : s.links.any (fun l => l.2.1 == x && l.2.2) = false)
     (hsi : ∀ th i0 r s9, init = some (unbraceAt t i0) →
       staticInit { ty := t, const := c.const, volatile := c.volatile } i0 (objMid s x t c th st) = .ok (r, s9) →
-      s9.objs = (objMid s x t c th st).objs ∧ s9.funSigs = s.funSigs ∧ s9.unit = s.unit)
+      s9.objs = (objMid s x t c th st).objs ∧ s9.funSigs = s.funSigs ∧ s9.unit = s.unit ∧
+        compositeTy t r.2 = if isIncompleteArray t then r.2 else t)
     (h : elabDecl (.decl specs ds) s0 = .ok (out, s')) :
     ∃ th s2, s' = setAl x a s2 ∧ match init with
     | none => s2 = objTent s x t c th (!ext) st
@@ -430,7 +431,7 @@ theorem elabDecl_fileG {sz : Ast.Expr → Option Int} {sts : String → Option (
       simp only [objMid, newObj, gobj, hint']
     simp only [hB] at h9
     refine ⟨i0, items, ty', s9, hu, h9, ?_⟩
-    obtain ⟨e1, e2, e3⟩ := hsi th i0 _ s9 (by rw [hu]) h9
+    obtain ⟨e1, e2, e3, e4⟩ := hsi th i0 _ s9 (by rw [hu]) h9
     have hoi : s9.objIdx x = some s.objs.size := by
       unfold Elab.St.objIdx
       rw [e1, e3]
@@ -439,8 +440,9 @@ theorem elabDecl_fileG {sz : Ast.Expr → Option Int} {sts : String → Option (
       rw [Array.findIdx?_push, ho]
       simp
     obtain ⟨-, hT, rfl⟩ := declareObj_gen (o := newObj x t c none false s.unit st)
+      (ty := { ty := ty', const := c.const, volatile := c.volatile })
       (by unfold Elab.St.funIdx at hfi ⊢; rw [e2, e3]; exact hfi) hoi
-      (by rw [e1]; simp [objMid]) h10
+      (by rw [e1]; simp [objMid]) e4 h10
     have hT' : T2 = { ty := (if isIncompleteArray t then ty' else t), const := c.const, volatile := c.volatile } := by
       rw [hT]; by_cases hit : isIncompleteArray t <;> simp [newObj, hit]
     subst hT'
@@ -1539,7 +1541,8 @@ theorem UInv.stepGen (hs : PSane dm) {ptrs : String → Pointer} {FS pre : List 
       (fun _ _ _ _ _ _ _ _ h => by cases h) σ.fst h.storeOk σ.pf h.devOk).tenv
       (h.pagrees (ctx := dummyCtx dm ptrs FS OS σ.tags) (call' := noCall) (TExt.refl _)
         (noCall_callsAt dummy_ptrs) dummy_globals σ.sigs
-      (fun _ _ _ _ _ _ _ _ h => by cases h) σ.fst h.storeOk σ.pf h.devOk).pos he
+      (fun _ _ _ _ _ _ _ _ h => by cases h) σ.fst h.storeOk σ.pf h.devOk).pos
+      (fun c s' cn T s'' h4 h5 => by obtain ⟨rfl, rfl⟩ := hln c s' h4; exact (hdf cn T s'' h5).1) he
   rw [e1, Array.back?_push] at hb
   cases hb
   have hcx : c = x := hn.symm.trans e0
@@ -1865,9 +1868,9 @@ theorem declareFun_oldC {x : String} {c : Ident} {ty : CType} {dfn : Bool} {s s'
   · exact absurd h err_bind_ok
   esimp h
   obtain ⟨rfl, rfl⟩ := h
-  refine ⟨by simp only [hty, hp, Bool.false_eq_true, ↓reduceIte], _, rfl, ?_⟩
+  refine ⟨by rw [hty, compositeTy_self], _, rfl, ?_⟩
   rw [sigKey_set, Array.toList_setIfInBounds, List.map_set]
-  simp [sigKey, updSig, hty, hp]
+  simp [sigKey, updSig, hty, compositeTy_self]
 
 section
 variable {ptrs : String → Pointer} {FS pre : List (String × LFun)} {OS : List LObj} {opre : List (LObj × Bool)}
@@ -2184,6 +2187,23 @@ theorem lcomposite_init (T0 t T : CType)
     · simp only [lcomposite, h0, ↓reduceIte, ha]
     · simp only [lcomposite, h0, ↓reduceIte, Bool.false_eq_true]
 
+/-- A type that is compatible with an array whose size the initializer says is
+compatible with the declared one (§6.7.6.2p6, §6.7.9p22). -/
+theorem lcompat_unsized {T0 t T : CType} (h : lcompat T0 T = true) (hT : T = t ∨ ∃ e N, t = .array e 0 ∧ T = .array e N) :
+    lcompat T0 t = true := by
+  rcases hT with rfl | ⟨e, N, rfl, rfl⟩
+  · exact h
+  · cases T0 <;> simp_all [lcompat]
+
+theorem lcompat_sized {T0 t T : CType} (h : lcompat T0 T = true) (hT : T = t ∨ ∃ e N, t = .array e 0 ∧ T = .array e N) :
+    lcompat (lcomposite T0 t) T = true := by
+  unfold lcomposite
+  split
+  · rcases hT with rfl | ⟨e, N, rfl, rfl⟩
+    · cases T <;> simp [lcompat]
+    · simp [lcompat]
+  · exact h
+
 /-- A declaration of the fragment declares no function (§6.7.6.3). -/
 theorem ldecl_notFunc {sz : Ast.Expr → Option Int} {st : String → Option (CompositeKind × String)}
     {td : String → Option (CType × Qual)} {d : Ast.Decl}
@@ -2343,12 +2363,13 @@ theorem UInv.objG (hs : PSane dm) {σ : PEnv} {s0 s s' : Elab.St} {specs specs' 
     exact (hmid th).static hs (by rw [PEnv.bind_obj_ecs]; exact hTd) hot hio' hst' h9
   have hsi : ∀ th i0 r s9, init = some (unbraceAt t i0) →
       staticInit { ty := t, const := c.const, volatile := c.volatile } i0 (objMid s x t c th st) = .ok (r, s9) →
-      s9.objs = (objMid s x t c th st).objs ∧ s9.funSigs = s.funSigs ∧ s9.unit = s.unit := by
+      s9.objs = (objMid s x t c th st).objs ∧ s9.funSigs = s.funSigs ∧ s9.unit = s.unit ∧
+        compositeTy t r.2 = if isIncompleteArray t then r.2 else t := by
     intro th i0 r s9 hi h9
-    obtain ⟨-, s1, refs, k, rfl⟩ := hstat th i0 r.1 r.2 s9 hi h9
+    obtain ⟨hr2, s1, refs, k, rfl⟩ := hstat th i0 r.1 r.2 s9 hi h9
     have kp := k.prog
     simp only [progOf, Prod.mk.injEq] at kp
-    exact ⟨kp.1, kp.2.1, kp.2.2.2.2.2.2.1⟩
+    exact ⟨kp.1, kp.2.1, kp.2.2.2.2.2.2.1, compositeTy_sized (by rw [hr2, ← hTd]; exact ldim_cases ..)⟩
   obtain ⟨th, s2, rfl, hth⟩ := elabDecl_fileG (sizeOk_lsizeT hs.sane h.toUScope.sz) hd hsp (fun e => (hst e).1)
     h.ft.tagsOk h.tdef hone0 hft hl h.multi hfi hob hint0
     hsi he
@@ -2777,13 +2798,16 @@ theorem UInv.redeclG (hs : PSane dm) {σ : PEnv} {s0 s s' : Elab.St}
   have hfi' : ({ s with links := s.links, threads := th } : Elab.St).funIdx x = none := hfi
   have hoi' : ({ s with links := s.links, threads := th } : Elab.St).objIdx x = some i := hoi
   have hoi!' : ({ s with links := s.links, threads := th } : Elab.St).objs[i]! = s.objs[i] := hoi!
-  generalize hTd : ldim dm (σ.ecsIn x) σ.tags σ.bits t init = T at hcp hok hio hsto ⊢
+  have hsz := ldim_cases (dm := dm) (σ.ecsIn x) σ.tags σ.bits t init
+  generalize hTd : ldim dm (σ.ecsIn x) σ.tags σ.bits t init = T at hcp hok hio hsto hsz ⊢
+  have hct : lcompat s.objs[i].ty.ty t = true := by
+    rw [hoki.2.1, ← hT0]; exact lcompat_unsized hcp hsz
   cases init with
   | none =>
     have hTt : T = t := hTd.symm
     subst hTt
     obtain ⟨T', s6, h6, rfl⟩ := hth
-    obtain ⟨-, hT', rfl⟩ := declareObj_gen hfi' hoi' hoi!' h6
+    obtain ⟨-, hT', rfl⟩ := declareObj_gen hfi' hoi' hoi!' (compositeTy_lcompat hct) h6
     rw [hTe] at hT'
     subst hT'
     have he' : (ostg ext st != some "extern") = !ext := by
@@ -2811,7 +2835,7 @@ theorem UInv.redeclG (hs : PSane dm) {σ : PEnv} {s0 s s' : Elab.St}
       · have hpi := hst.1
         rw [hqi] at hpi
         cases hpi
-    obtain ⟨-, hT1, rfl⟩ := declareObj_gen hfi' hoi' hoi!' h6
+    obtain ⟨-, hT1, rfl⟩ := declareObj_gen hfi' hoi' hoi!' (compositeTy_lcompat hct) h6
     rw [hTe] at hT1
     subst hT1
     have hot : objTy σ.tags T = true := by
@@ -2852,7 +2876,7 @@ theorem UInv.redeclG (hs : PSane dm) {σ : PEnv} {s0 s s' : Elab.St}
     obtain ⟨-, hT2, rfl⟩ := declareObj_gen hfi9 hoi9 (by
       show s1.objs[i]! = g1
       rw [kob]
-      simp [Array.set!_eq_setIfInBounds, hi]) h10
+      simp [Array.set!_eq_setIfInBounds, hi]) (compositeTy_lcompat (by rw [hg1]; exact lcompat_sized hcp hsz)) h10
     have hT2' : T2 = { ty := lcomposite T0 T, const := c.const, volatile := c.volatile } := by
       rw [hT2]
       have := lcomposite_init T0 t T (by
@@ -3593,7 +3617,7 @@ theorem UInv.extAgain (hs : PSane dm) {σ : PEnv} {s s' : Elab.St} {dcl : Ast.De
       ({ s with links := lk, threads := th } : Elab.St).objIdx x = some i := fun _ => hi
   have hoi5 : ∀ lk : List (String × Ident × Bool),
       ({ s with links := lk, threads := th } : Elab.St).objs[i]! = s.objs[i] := fun _ => hoi
-  obtain ⟨-, hT, rfl⟩ := declareObj_gen (hfi5 _) (ho5 _) (hoi5 _) h6
+  obtain ⟨-, hT, rfl⟩ := declareObj_gen (hfi5 _) (ho5 _) (hoi5 _) (by rw [hty, hpt, compositeTy_self]; simp) h6
   have hT' : T = { ty := t, const := c.const, volatile := c.volatile } := by
     rw [hT, hty, hpt, hpq, hpc]
     split <;> rfl

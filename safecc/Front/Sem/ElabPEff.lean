@@ -727,7 +727,7 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
               cases this
               cases hfa
           simp only [tA, tB, isFloat, isArith, Bool.or_false, Bool.false_and, Bool.false_eq_true,
-            ↓reduceIte, compatible_ptr wa, hnv nvA tA, hnv nvB tB, StateT.bind, StateT.pure, bind, Except.bind,
+            ↓reduceIte, compatible_ptr wa, compositeTy_self, hnv nvA tA, hnv nvB tB, StateT.bind, StateT.pure, bind, Except.bind,
             pure, Except.pure, Except.ok.injEq, Prod.mk.injEq, beq_self_eq_true] at he
           obtain ⟨rfl, rfl⟩ := he
           refine ⟨hk, rfl, rfl, rfl, rfl, (QR.cond evc evA.numP evB.numP).mono fun m _ w m' fp hw => ?_⟩
@@ -2454,7 +2454,7 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
           obtain ⟨hot, rfl⟩ := ht
           obtain ⟨sz, hsz, -⟩ := objTy_size hs σ.tags ha.pos ta hot
           dsimp only at he
-          simp only [tA, tB, compatible_refl ta hot, Bool.not_true, Bool.false_eq_true, ite_false,
+          simp only [tA, tB, compatible_refl ta, Bool.not_true, Bool.false_eq_true, ite_false,
             elemOf, objTy_isComplete hs hot sb1 (ha.keep hk), bind, StateT.bind, Except.bind, pure,
             StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq, ha.dm, pdKind_eq] at he
           obtain ⟨rfl, rfl⟩ := he

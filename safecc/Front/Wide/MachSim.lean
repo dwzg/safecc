@@ -717,11 +717,17 @@ theorem all_moved (hc : CtxR chk used gs ctx ctx') {f : AllocId → AllocId} {m 
     obtain ⟨⟨f1, h7, h8, h9, h10⟩, h11⟩ := h6
     simp only at h9 h10
     subst h9
+    have hrw : RetW r.1.ret W := by
+      cases hfe : fty with
+      | function r' ps' va =>
+        rw [hfe] at h2
+        exact .same (callable_ret h2) (hw.ret _ _ _ hfe).1
+      | _ => rw [hfe] at h2; simp [Fun.type, callable] at h2
     have hs : okS .ilp32 ctx.tenv (r.1.ret != .void) r.1.body = true := by
       simp only [okFn, Bool.and_eq_true] at hok; exact hok.1.2
     refine ⟨.stmt env' (stmt .ilp32 chk r.1.body) none (.retF (fn .ilp32 chk r.1) (r.2.2.map f1) :: k1), m1', f1, .inl
         (.one ?_), h7, h8,
-      .stmt (o := none) (tgt := none) h10 ⟨⟨hs, hu, hg⟩, nofun, rfl⟩ none_lab (.retF hok h11 (hw.ret _ _ _ h2).1
+      .stmt (o := none) (tgt := none) h10 ⟨⟨hs, hu, hg⟩, nofun, rfl⟩ none_lab (.retF hok h11 hrw
           (hk.ext h8))⟩
     simp only [step, bind, StateT.bind, Except.bind, h4]; rfl
   | stmt he h ht hk => exact stmt_moved hc hr he h ht hk hs

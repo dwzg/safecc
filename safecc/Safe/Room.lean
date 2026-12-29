@@ -584,7 +584,7 @@ theorem bindParams_room {top R : Nat} {m : Mem} {r : Nat × Nat} {c : Nat} (fty 
     (hc : declCost ctx.dm ctx.tenv params = some c) (hle : c ≤ r.1) :
     AllocAt top R m r c [] (bindParams ctx fty fdty params args m) := by
   unfold bindParams
-  by_cases hmis : (fdty != fty ∨ params.length != args.length)
+  by_cases hmis : (!callable fdty fty ∨ params.length != args.length)
   · simp only [hmis]
     exact show Fault.ub UB.callMismatch ≠ .outOfMemory from fun h => by cases h
   · simp only [hmis, ↓reduceIte]

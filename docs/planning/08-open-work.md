@@ -128,11 +128,6 @@ what the body of the function gives. The steps:
   where a later initializer for the same union overrides it (§6.7.9p4;
   clang accepts it too). Its value is not used, so no wrong code results;
   the surface semantics rejects the program.
-- Two declarations of a function whose parameters have compatible types that are
-  not the same are rejected, `int f(int (*a)[]); int f(int (*a)[3]);`
-  (§6.7.6.3p15; `compatible` asks for equal types of the parameters). To accept
-  them, a call has to have the type of the definition, as the core program
-  compares the two.
 
 ## Audit findings (2026-12-21)
 

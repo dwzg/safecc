@@ -198,7 +198,7 @@ theorem declareFun_old {x : String} {c : Ident} {ty : CType} {dfn : Bool} {s s' 
   · exact absurd h err_bind_ok
   esimp h
   obtain ⟨rfl, rfl⟩ := h
-  simp only [hty, hp, Bool.false_eq_true, ↓reduceIte]
+  simp only [hty, compositeTy_self]
   exact ⟨trivial, rfl⟩
 
 end safecc.Front.Sem

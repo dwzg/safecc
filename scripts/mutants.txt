@@ -1481,3 +1481,18 @@ suites unit run random
 edit safecc/Compiler/Coalesce.lean
 -  | .op o _ => o.dest == some t
 +  | .op o _ => o.dest.isSome || o.dest == some t
+
+mutant spec-compat-dims
+kind spec
+what pointers to arrays of different known sizes are compatible (§6.7.6.2p6)
+follow the core language and the elaborator both ask `compatible`
+edit safecc/C/Types.lean
+-  | .array a n, .array b m => (n == m || n == 0 || m == 0) && compatible a b
++  | .array a _, .array b _ => compatible a b
+
+mutant composite-params
+kind elaborator
+what the composite type of two function types has the parameters of the first (§6.2.7p3)
+edit safecc/Front/Elab/Conv.lean
+-  | a :: as, b :: bs => compositeTy a b :: compositeTys as bs
++  | a :: as, _ :: bs => a :: compositeTys as bs

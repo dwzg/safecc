@@ -1320,7 +1320,7 @@ for none of its parameters, as a pointer to `unsigned long long`, the type
 `va_list` of `<stdarg.h>`. It is read from the parameter of the
 implementation, the object at `p`, that holds it (`Elab.argsName`). -/
 def vaStartRun (p : Pointer) : Mem → Except Err (SV × Mem × BFoot) :=
-  qmap (fun m => qconv dm σ (some (.lv Elab.argsTy {})) (.ptr p, m, {}))
+  qmap (fun m => qconv dm σ (some (.lv argsTy {})) (.ptr p, m, {}))
     fun m1 v => pconv dm σ.tags (.int .ullong) m1 v
 
 /-- An evaluation by `r`, then a step `g` on its value that touches no

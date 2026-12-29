@@ -587,9 +587,10 @@ different machine:
   below it. The theorem is `safecc.Compiler.StackProof.stack_correct`;
   start-up gives the invariant (`StackStart`).
 - **Calls check types.** As in the C semantics (§6.5.2.2p9), the raw and
-  stack-pointer machines check that a called function has the call's
-  function type (`Raw.State.call` carries it). The aggregates translation
-  below relies on it: the caller then knows what the callee returns.
+  stack-pointer machines check that the type of a called function is
+  compatible with the call's (`callable`; `Raw.State.call` carries the
+  call's). Only the types that pointers point to can differ, so the caller
+  knows what the callee returns: the aggregates translation below relies on it.
 - **Aggregates (`safecc.Compiler.Agg`, translated, tested and proved).**
   A second translation of the stack-pointer language into
   itself. A struct or union value in a register (`agg`) has no RISC-V

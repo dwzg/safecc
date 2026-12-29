@@ -528,7 +528,7 @@ def lprotoParams (st : String → Option (CompositeKind × String)) (td : String
 /-- The parameters of a function whose parameter type list declares `ps` and
 ends in `, ...` where `va` (§6.7.6.3p9): then the function takes a variable
 number of arguments after those for them, and the type of the function has a
-last parameter `a` for these, of the type `Elab.argsTy`, which no type of
+last parameter `a` for these, of the type `argsTy`, which no type of
 the source is. So the type differs from that of every function that takes a
 fixed number of arguments, or has other parameters (§6.7.6.3p15). At least
 one parameter comes before the ellipsis (§6.7.6p1). -/
@@ -571,11 +571,11 @@ def lprotoDecl (st : String → Option (CompositeKind × String)) (td : String �
     | some tc0 =>
       if ptrs.all pquOk && retTy (ptrDecl tc0 ptrs).1 &&
           decide (params.filterMap paramIdent).Nodup then
-        ((lprotoParams st td params).bind (lellipsis va Elab.argsTy)).map fun ts => (x, (ptrDecl tc0 ptrs).1, ts)
+        ((lprotoParams st td params).bind (lellipsis va argsTy)).map fun ts => (x, (ptrDecl tc0 ptrs).1, ts)
       else none
     | none =>
       if voidSpecs specs && ptrs.isEmpty && decide (params.filterMap paramIdent).Nodup then
-        ((lprotoParams st td params).bind (lellipsis va Elab.argsTy)).map fun ts => (x, .void, ts)
+        ((lprotoParams st td params).bind (lellipsis va argsTy)).map fun ts => (x, .void, ts)
       else none
   | _ => none
 

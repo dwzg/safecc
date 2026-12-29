@@ -667,7 +667,7 @@ theorem enterF_ok (fty : CType) (fv : Value) (args : List Value) :
   have hbp : Interp.bindParams ctx fty f.type f.params args { m with frames := m.frames + ctx.platform.frame f.name } =
       .ok (r1, m') := by
     unfold Interp.bindParams
-    have hne : ¬ ((f.type != fty) = true ∨ (f.params.length != args.length) = true) := by simp [h3, h4]
+    have hne : ¬ ((!callable f.type fty) = true ∨ (f.params.length != args.length) = true) := by simp [h3, h4]
     simp only [hne, ↓reduceIte, bind, StateT.bind, pure, StateT.pure, Except.pure, Except.bind]
     unfold Interp.allocObjects
     simp only [bind, StateT.bind, pure, StateT.pure, Except.pure, Except.bind] at a1 a2 ⊢

@@ -291,7 +291,7 @@ points to them: the object `Elab.argsName`, whose name no identifier is. -/
 def lparamsV (dm : DataModel) (ec : String → Option Int) (st : String → Option (CompositeKind × String))
     (td : String → Option (CType × Qual)) (va : Bool) (ps : List Ast.Param) :
     Option (List (String × CType × Bool)) :=
-  (lparams dm ec st td ps).bind (lellipsis va (Elab.argsName, Elab.argsTy, false))
+  (lparams dm ec st td ps).bind (lellipsis va (Elab.argsName, argsTy, false))
 
 /-- What a function definition has of its parameters `ps` (`lparams`): their
 identifiers and types, which are those of the function's type

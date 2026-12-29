@@ -1030,7 +1030,7 @@ theorem elab_vol (hs : PSane dm) (hc : ctx.dm = dm) {N : Nat} (ih : ElabBelow dm
         simp only [Option.ite_none_right_eq_some, Option.some.injEq] at ht
         obtain ⟨hot, rfl⟩ := ht
         dsimp only at he
-        simp only [tA, tB, compatible_refl ta hot, Bool.not_true, Bool.false_eq_true, ite_false,
+        simp only [tA, tB, compatible_refl ta, Bool.not_true, Bool.false_eq_true, ite_false,
           elemOf, objTy_isComplete hs hot sb1 (ha.keep hk), bind, StateT.bind, Except.bind, pure,
           StateT.pure, Except.pure] at he
         cases he

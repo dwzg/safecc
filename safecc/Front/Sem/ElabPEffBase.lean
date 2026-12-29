@@ -6317,7 +6317,7 @@ theorem condPtr_sel {a1 b1 : EV} {x y : Ast.Expr} {qa qb : Quals} {ta tb T : CTy
             else if b1.nullVoid = true then StateT.pure (CType.pointer
               { const := qa.const || qb.const, volatile := qa.volatile || qb.volatile } ta)
             else if compatible ta tb = true then StateT.pure (CType.pointer
-              { const := qa.const || qb.const, volatile := qa.volatile || qb.volatile } ta)
+              { const := qa.const || qb.const, volatile := qa.volatile || qb.volatile } (compositeTy ta tb))
             else if (ta == CType.void && !isFunc tb || tb == CType.void && !isFunc ta) = true then
               StateT.pure (CType.pointer
                 { const := qa.const || qb.const, volatile := qa.volatile || qb.volatile } CType.void)
@@ -6333,7 +6333,7 @@ theorem condPtr_sel {a1 b1 : EV} {x y : Ast.Expr} {qa qb : Quals} {ta tb T : CTy
     subst hab
     cases hT
     refine ⟨_, _, rfl, ?_⟩
-    simp [compatible_ptee wa]
+    simp [compatible_ptee wa, compositeTy_self]
   rename_i hab
   rcases hx : voidNull dm σ x with _ | (_ | _)
   · simp [hx] at hT

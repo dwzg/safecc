@@ -512,7 +512,7 @@ theorem lookup_mem {α β : Type} [BEq α] [LawfulBEq α] {a : α} {b : β} : �
     · exact List.mem_cons_of_mem _ (lookup_mem h)
 
 theorem gives_enterFun {t : CType} {fv : Value} {vs : List Value} :
-    Gives (fun r => (∃ id, (id, r.1) ∈ ctx.funcs) ∧ r.1.type = t) (enterFun ctx t fv vs) := by
+    Gives (fun r => (∃ id, (id, r.1) ∈ ctx.funcs) ∧ callable r.1.type t = true) (enterFun ctx t fv vs) := by
   unfold enterFun
   refine .then fun p => .bind (P := fun f => ∃ id, (id, f) ∈ ctx.funcs) ?_ fun f hf => ?_
   · unfold lookupFun
@@ -525,14 +525,14 @@ theorem gives_enterFun {t : CType} {fv : Value} {vs : List Value} :
         · exact .throw _
       · exact .throw _
     · exact .throw _
-  · refine .bind (P := fun _ => f.type = t) ?_ fun r hr => .pure ⟨hf, hr⟩
+  · refine .bind (P := fun _ => callable f.type t = true) ?_ fun r hr => .pure ⟨hf, hr⟩
     unfold bindParams
     dsimp only
     split
     · exact .bind (P := fun _ => False) (.throw _) fun _ h => h.elim
     · rename_i h
-      have h : f.type = t := by
-        by_cases e : f.type = t
+      have h : callable f.type t = true := by
+        by_cases e : callable f.type t = true
         · exact e
         · exact absurd (.inl (by simpa using e)) h
       exact ⟨fun _ _ _ _ => h⟩
@@ -630,8 +630,7 @@ theorem kindOf_val (hm : MainInt ctx) : ∀ (n : Nat) (env : C.Env) (e : Expr) (
         refine .bind (.act gives_enterFun) fun r hr => .then fun o => .act ?_
         obtain ⟨⟨id, h1⟩, h2⟩ := hr
         refine kind_leaveFun ?_ (hm _ h1)
-        simp only [Fun.type, CType.function.injEq] at h2
-        exact h2.1
+        exact callable_int h2
     all_goals try (cases h; rw [evalRv])
     · refine .then fun _ => .act ?_
       unfold lnotVal; exact .then fun _ => .pure kind_int

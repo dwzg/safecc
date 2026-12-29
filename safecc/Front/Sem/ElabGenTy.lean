@@ -22,6 +22,7 @@ theorem genOk_names {as : List Ast.GenericAssoc} (h : genOk σ as = true) : genN
   simp only [genOk, Bool.and_eq_true] at h
   exact h.1
 
+mutual
 /-- Two types of which each is `void`, an object type or a function type of the
 fragment are compatible only if they are the same (§6.2.7p1). -/
 theorem compatible_eq {E : TypeEnv} : ∀ {t u : CType}, (t = .void ∨ objTy E t = true ∨ fnTy E t = true) →
@@ -50,20 +51,29 @@ theorem compatible_eq {E : TypeEnv} : ∀ {t u : CType}, (t = .void ∨ objTy E 
   | .function r ps v, u, ht, hu => by
     have key : ∀ {r : CType} {ps : List CType} {v : Bool}, (.function r ps v = CType.void ∨
         objTy E (.function r ps v) = true ∨ fnTy E (.function r ps v) = true) →
-        v = false ∧ (r = .void ∨ objTy E r = true ∨ fnTy E r = true) := by
+        v = false ∧ (r = .void ∨ objTy E r = true ∨ fnTy E r = true) ∧ parTys E ps = true := by
       intro r ps v h
       simp only [reduceCtorEq, objTy, Bool.false_eq_true, false_or] at h
-      obtain ⟨r', ps', e, -, hr, -⟩ := fnTy_fun h
+      obtain ⟨r', ps', e, -, hr, hp⟩ := fnTy_fun h
       cases e
-      exact ⟨rfl, hr.imp id fun h => .inl h.2⟩
-    obtain ⟨rfl, hr⟩ := key ht
+      exact ⟨rfl, hr.imp id fun h => .inl h.2, hp⟩
+    obtain ⟨rfl, hr, hp⟩ := key ht
     cases u with
     | function r' ps' v' =>
-      obtain ⟨rfl, hr'⟩ := key hu
-      simp [compatible, compatible_eq hr hr']
+      obtain ⟨rfl, hr', hp'⟩ := key hu
+      simp [compatible, compatible_eq hr hr', compatibles_eq hp hp']
     | _ => simp [compatible]
   | .void, u, _, _ | .int _, u, _, _ | .float _, u, _, _ | .composite .., u, _, _ => by
     cases u <;> simp [compatible]
+
+theorem compatibles_eq {E : TypeEnv} : ∀ {ts us : List CType}, parTys E ts = true → parTys E us = true →
+    (compatibles ts us = true ↔ ts = us)
+  | [], [], _, _ => by simp [compatibles]
+  | t :: ts, u :: us, ht, hu => by
+    simp only [parTys, Bool.and_eq_true] at ht hu
+    simp [compatibles, compatible_eq (.inr (.inl ht.1.2)) (.inr (.inl hu.1.2)), compatibles_eq ht.2 hu.2]
+  | [], _ :: _, _, _ | _ :: _, [], _, _ => by simp [compatibles]
+end
 
 /-- The type that the elaborator has for a generic association, one of those that
 `genNames` takes. -/
