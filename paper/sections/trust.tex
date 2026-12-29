@@ -309,7 +309,8 @@ prototype, also where the program can see the difference (§6.7.6.3p14), two mor
 is rejected (a function that the unit uses taken for one that is only declared, and a pointer moved behind a
 declaration that names it), two in the newest rewrites (the size of an array taken before a later declaration
 completes it, which accepts an invalid program, and a typedef name in a type name that keeps its meaning at file
-scope though the function declares it again), a rewrite that forgets the object for the value of an
+scope though the function declares it again), the parameters of a function packed in one unit of a program with several,
+which then does not link, a rewrite that forgets the object for the value of an
 assignment to a bit-field, two wrong choices of the object that keeps an address
 during an assignment, after which a valid program has no value, two bit-fields in one byte taken for one object, which
 makes assignments to both unsequenced, an \lean{offsetof} that accepts the element after the last one of an array

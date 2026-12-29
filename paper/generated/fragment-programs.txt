@@ -36,6 +36,7 @@ tests/Run/else_nearest.c
 tests/Run/empty_lists.c
 tests/Run/empty_string_literals.c
 tests/Run/exit_negative.c
+tests/Run/extern_many_args.c
 tests/Run/extern_scopes.c
 tests/Run/flexible_array.c
 tests/Run/float_basic.c
