@@ -329,12 +329,23 @@ def incTd : CType → Qual → Bool
   | .function _ _ false, c => c == {}
   | _, _ => false
 
+/-- Whether `t` is an array type of unknown size (§6.2.5p22, §6.7.6.2p4), as that of a
+flexible array member (§6.7.2.1p18), with elements of an object type of the fragment
+(`objTy`). An lvalue of such a type is converted to a pointer to the first element
+(§6.3.2.1p3); its size is not known (§6.5.3.4p1). A parameter declared with such a type,
+which a typedef name may name, is a pointer to the elements (§6.7.6.3p7), and an initializer
+completes the type of an object (§6.7.9p22). -/
+def flexTy (E : TypeEnv) : CType → Bool
+  | .array t 0 => objTy E t
+  | _ => false
+
 /-- The types a typedef name of the fragment may name (§6.7.8p3), for the
 structure and union types `E`: object types of the fragment, and function
 types of the fragment (`fnTy`), which are not qualified
-(§6.7.3p9); and those which may become such types when a structure or union
-type is completed (`incTd`). -/
-def tdTy (E : TypeEnv) (t : CType) (c : Qual) : Bool := objTy E t || fnTy E t && c == {} || incTd t c
+(§6.7.3p9); those which may become such types when a structure or union
+type is completed (`incTd`); and array types of unknown size (`flexTy`). -/
+def tdTy (E : TypeEnv) (t : CType) (c : Qual) : Bool :=
+  objTy E t || fnTy E t && c == {} || incTd t c || flexTy E t
 
 /-- A function type is no object type (§6.2.5p1). -/
 theorem fnTy_objTy {E : TypeEnv} {t : CType} (h : fnTy E t = true) : objTy E t = false := by
@@ -395,14 +406,6 @@ def volTy : CType → Qual → Bool
 
 theorem volTy_none {t : CType} {c : Qual} (h : c.volatile = false) : volTy t c = true := by
   fun_induction volTy t c <;> simp_all
-
-/-- Whether `t` is an array type of unknown size (§6.2.5p22, §6.7.6.2p4), as that of a
-flexible array member (§6.7.2.1p18), with elements of an object type of the fragment
-(`objTy`). An lvalue of such a type is converted to a pointer to the first element
-(§6.3.2.1p3); its size is not known (§6.5.3.4p1). -/
-def flexTy (E : TypeEnv) : CType → Bool
-  | .array t 0 => objTy E t
-  | _ => false
 
 /-- The type of the value of an expression: an lvalue of array type is
 converted to a pointer to the first element (§6.3.2.1p3), another to the

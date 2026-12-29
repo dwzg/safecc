@@ -1801,10 +1801,16 @@ theorem parTys_ext {E E' : TypeEnv} (hx : TExt E E') : ∀ ts, parTys E ts = tru
     exact ⟨⟨h.1.1, objTy_ext hx t h.1.2⟩, parTys_ext hx ts h.2⟩
 end
 
+theorem flexTy_ext {E E' : TypeEnv} (hx : TExt E E') {t : CType} (h : flexTy E t = true) : flexTy E' t = true := by
+  unfold flexTy at h ⊢
+  split at h
+  · exact objTy_ext hx _ h
+  · cases h
+
 theorem tdTy_ext {E E' : TypeEnv} (hx : TExt E E') {t : CType} {c : Qual} (h : tdTy E t c = true) :
     tdTy E' t c = true := by
   simp only [tdTy, Bool.or_eq_true, Bool.and_eq_true] at h ⊢
-  exact h.imp_left fun h => h.imp (objTy_ext hx t) fun h => ⟨fnTy_ext hx t h.1, h.2⟩
+  exact h.imp (fun h => h.imp_left fun h => h.imp (objTy_ext hx t) fun h => ⟨fnTy_ext hx t h.1, h.2⟩) (flexTy_ext hx)
 
 /-- What the elaborator has of the program but for its structure and
 union types, and for its objects only which names they may have

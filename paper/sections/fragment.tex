@@ -96,7 +96,8 @@ Declarations & Block-scope objects of integer, pointer, structure or
   structures and unions with and without tags at file and block scope,
   anonymous members, bit-fields laid out as the psABI says, alignment
   specifiers of members and of objects of static storage duration, flexible
-  array members at file scope; enumerations; typedef names;
+  array members at file scope; enumerations; typedef names, also of array
+  types of unknown size;
   several declarators per declaration, through \lean{Ast.splitUnit}.\\
 Program & \lean{int main(void)} and \lean{int main(int argc, char
   **argv)}, called with \lean{argc} 0 and \lean{argv} pointing to a null

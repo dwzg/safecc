@@ -348,7 +348,7 @@ tests/Run/reject/rewrite_array_incomplete.c	elab	elab	0	line 2: an array of elem
 tests/Run/reject/rewrite_array_incomplete2.c	elab	elab	0	line 2: an array of elements of the incomplete or function type int[] (C17 6.7.6.2p1) | lunit0: file:prototype line 2
 tests/Run/reject/rewrite_array_incomplete3.c	elab	elab	0	line 2: an array of elements of the incomplete or function type struct inc (C17 6.7.6.2p1) | lunit0: file:prototype line 2
 tests/Run/reject/rewrite_array_struct.c	elab	elab	0	line 2: an array of elements of the incomplete or function type struct inc (C17 6.7.6.2p1) | lunit0: fun:more-than-8-params line 2
-tests/Run/reject/rewrite_array_typedef.c	elab	elab	0	line 2: an array of elements of the incomplete or function type int[] (C17 6.7.6.2p1) | lunit0: file:typedef line 2
+tests/Run/reject/rewrite_array_typedef.c	elab	elab	0	line 2: an array of elements of the incomplete or function type int[] (C17 6.7.6.2p1) | lunit0: file:prototype line 2
 tests/Run/reject/rewrite_array_void_p.c	elab	elab	0	line 2: an array of elements of the incomplete or function type void (C17 6.7.6.2p1) | lunit0: fundef:return-or-param-type line 2
 tests/Run/reject/rewrite_array_void.c	elab	elab	0	line 2: an array of elements of the incomplete or function type void (C17 6.7.6.2p1) | lunit0: file:prototype line 2
 tests/Run/reject/rewrite_auto_fn_typedef.c	elab	elab	0	line 2: in function 'main': the function 'f' is declared in a block with a storage-class specifier other than extern (C17 6.7.1p7) | lunit0: decl:other line 2
@@ -429,10 +429,13 @@ tests/Run/reject/thread_three.c	elab	elab	0	line 2: more than one storage-class 
 tests/Run/reject/thread_typedef.c	elab	elab	0	line 2: more than one storage-class specifier (C17 6.7.1p2) | lunit0: file:typedef line 2
 tests/Run/reject/type_name_array.c	elab	elab	0	line 2: in function 'main': a cast from int to int[2] (C17 6.5.4p2) | lunit0: expr:cast-types line 2
 tests/Run/reject/type_name_double.c	elab	elab	0	line 2: in function 'main': a cast from double to int(int) * (C17 6.5.4p4) | lunit0: expr:cast-types line 2
-tests/Run/reject/type_name_open.c	elab	elab	0	line 2: in function 'main': the type int[] is incomplete or not an object type | lunit0: file:typedef line 2
+tests/Run/reject/type_name_open.c	elab	elab	0	line 2: in function 'main': the type int[] is incomplete or not an object type | lunit0: expr:sizeof-type line 2
 tests/Run/reject/type_name_static.c	elab	elab	0	line 2: type qualifiers or 'static' in an array declarator that is not the outermost array type of a parameter (C17 6.7.6.2p1) | lunit0: file:typedef line 2
 tests/Run/reject/type_name_twice.c	elab	elab	0	line 2: in function 'main': two generic associations with compatible types: int(int) * (C17 6.5.1.1p2) | lunit0: expr:generic line 2
 tests/Run/reject/typedef_expr.c	parse	parse	0	line 3: syntax error at 'T': a type name where an expression is expected
+tests/Run/reject/typedef_open_element.c	elab	elab	0	line 1: an array of elements of the incomplete or function type int[] (C17 6.7.6.2p1) | lunit0: decl:object-type line 1
+tests/Run/reject/typedef_open_object.c	elab	elab	0	line 1: in function 'main': the object 'a' has the incomplete type int[] (C17 6.7p7) | lunit0: decl:object-type line 1
+tests/Run/reject/typedef_open_sizeof.c	elab	elab	0	line 1: in function 'main': the type int[] is incomplete or not an object type | lunit0: expr:sizeof-type line 1
 tests/Run/reject/undeclared.c	elab	elab	0	line 2: in function 'main': 'x' is not declared (C17 6.5.1p2) | lunit0: expr:identifier-not-in-scope line 2
 tests/Run/reject/va_paste.c	parse	parse	0	preprocess: ## forms __VA_ARGS__ outside a variadic macro (C17 6.10.3p5)
 tests/Run/reject/va_pragma_op.c	parse	parse	0	preprocess: __VA_ARGS__ outside a variadic macro (C17 6.10.3p5)
@@ -772,7 +775,8 @@ tests/Run/trap/ullong_rem_zero.c	inside	inside	0
 tests/Run/trap/ullong_shr_count.c	inside	inside	0	
 tests/Run/type_names_inner.c	lunit	expr:sizeof-type	7	return: sizeof(struct ops) [struct ops]
 tests/Run/type_names.c	inside	inside	0	
-tests/Run/typedef_params.c	lunit	file:typedef	10	typedef char open
+tests/Run/typedef_open.c	inside	inside	0	
+tests/Run/typedef_params.c	inside	inside	0	
 tests/Run/ub/align_int.c	inside	inside	0	
 tests/Run/ub/align.c	inside	inside	0	
 tests/Run/ub/beyond.c	inside	inside	0	

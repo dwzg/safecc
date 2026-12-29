@@ -3446,8 +3446,16 @@ def ltysOf (src : String) : Option (List CType) :=
   == some 1
 #guard coreRun "typedef const int CI; typedef struct { CI a; int b; } T;
   int main(void) { T t; t.b = 6; return t.b; }" == some 6
--- not yet of the fragment: a type of unknown size
-#guard lunitOf "typedef int A[]; int main(void) { return 0; }" == none
+-- a typedef name of an array type of unknown size (§6.7.6.2p4): a parameter
+-- is a pointer (§6.7.6.3p7), and an initializer completes the type of the
+-- object, not that of the name (§6.7.9p22)
+#guard lunitOf "typedef int A[]; int main(void) { return 0; }" == some ["main"]
+#guard coreRun "typedef int A[]; int f(A a) { return a[1]; } A g = { 1, 2 }; A h = { 3 };
+  int main(void) { A x = { 4, 5, 6 }; return f(g) + f(x) + sizeof g / sizeof *g + sizeof h / sizeof *h; }" == some 10
+-- the last member of a structure declared with it is a flexible array member
+-- (§6.7.2.1p18)
+#guard coreRun "typedef int A[]; struct S { int n; A a; };
+  int main(void) { struct S s; s.n = 3; return s.n + (sizeof s == sizeof(int)); }" == some 4
 
 -- anonymous structures and unions as members (§6.7.2.1p13, p19): their
 -- members are members of the structure or union that contains them
@@ -6061,6 +6069,12 @@ def tdParam : List (String × Int) := [
 -- of another type than that of the prototype (§6.7p4)
 #guard bothReject "typedef int o[]; int f(o a[2]) { return 0; } int main(void) { return 0; }"
 #guard bothReject "typedef int o[]; int f(o a[2]); int main(void) { return 0; }"
+-- only the last member of a structure may have such a type (§6.7.2.1p3)
+#guard bothReject "typedef int A[]; struct S { A a; int n; }; int main(void) { return 0; }"
+-- no object has the type itself (§6.7p7), and an array has no such elements (§6.7.6.2p1)
+#guard bothReject "typedef int A[]; int main(void) { A a; return 0; }"
+#guard bothReject "typedef int A[]; A a[2]; int main(void) { return 0; }"
+#guard bothReject "typedef int A[]; int main(void) { return sizeof(A); }"
 #guard bothReject "typedef int v[3]; int f(v a[2]); int f(int **a) { return 0; } int main(void) { return 0; }"
 
 /-! ### Scopes of parameters and of statements (§6.2.1p4, p7, §6.8.4p3, §6.8.5p5) -/

@@ -216,7 +216,7 @@ theorem objTy_shape {E : TypeEnv} {t : CType} (h : objTy E t = true) :
 /-- The types a typedef name of the fragment names have that shape. -/
 theorem tdTy_shape {E : TypeEnv} {t : CType} {c : Qual} (h : tdTy E t c = true) : DeclShape t c := by
   simp only [tdTy, Bool.or_eq_true, Bool.and_eq_true, Bool.not_eq_true'] at h
-  rcases h with (h | ⟨h, hc⟩) | h
+  rcases h with ((h | ⟨h, hc⟩) | h) | h
   · exact (objTy_shape h).imp_right .inl
   · obtain rfl : c = {} := by simpa using hc
     obtain ⟨r, ps, rfl, -⟩ := fnTy_fun h
@@ -227,6 +227,10 @@ theorem tdTy_shape {E : TypeEnv} {t : CType} {c : Qual} (h : tdTy E t c = true) 
     · exact .inl rfl
     · exact .inl rfl
     · exact .inr (.inr ⟨⟨_, _, rfl⟩, by simpa using h⟩)
+    · cases h
+  · unfold flexTy at h
+    split at h
+    · exact .inr (.inl ⟨_, _, rfl⟩)
     · cases h
 
 /-- The types `lbase` gives are integer, structure, union types, or those
