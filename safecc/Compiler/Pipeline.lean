@@ -25,7 +25,9 @@ that does not fail, the graphs behave exactly as the C program. Pass 3
 (`Registerise`) runs between them and keeps variables in temporaries; the
 three theorems compose the same way. Pass 4 (`Select`) selects RISC-V
 operations; its theorem holds for programs it supports (`Select.supported`)
-and composes too. Pass 5 (`Allocate`) gives temporaries locations; its
+and composes too. Pass 4b (`Simplify`) uses what is known of temporaries
+and leaves out what is not needed; its theorem has no condition, as it goes
+on without an analysis whose result fails its check. Pass 5 (`Allocate`) gives temporaries locations; its
 theorem holds when its validator accepts every function, which the
 compiler checks. Pass 6 (`CallConv`) applies the calling convention; its
 theorem holds when it accepts every function (no call with more than eight

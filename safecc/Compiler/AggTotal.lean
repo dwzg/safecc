@@ -708,6 +708,58 @@ theorem selBuild_plain (X : Nat) (dm : safecc.C.DataModel) (tenv : safecc.C.Type
     · exact h1.2 _ hj
     · exact ih _ (.inr hj)
 
+theorem simp_plain (X : Nat) (F : Simplify.Facts) {o : Op} (h : Agg.plainOp o = true) :
+    Agg.plainOp (Simplify.simp X F o) = true := by
+  have hl : ∀ d n o', Agg.plainOp o' = true → Agg.plainOp (Simplify.liOr X d n o') = true := by
+    intro d n o' h; unfold Simplify.liOr; split
+    · rfl
+    · exact h
+  have hc : ∀ o' d a n, Agg.plainOp (Simplify.aluC X F o' d a n) = true := by
+    intro o' d a n
+    unfold Simplify.aluC
+    split
+    · exact hl _ _ _ rfl
+    · cases o' <;> simp only <;> (try split) <;> rfl
+  by_cases hcall : ∃ d fty f args, o = .call d fty f args
+  · obtain ⟨d, fty, f, args, rfl⟩ := hcall
+    cases fty <;> exact h
+  cases o
+  all_goals simp only [Simplify.simp]
+  all_goals repeat' split
+  all_goals first
+    | exact h
+    | rfl
+    | exact hc ..
+    | exact hl _ _ _ rfl
+    | exact (hcall ⟨_, _, _, _, rfl⟩).elim
+    | (simpa [Agg.plainOp] using h)
+
+theorem simpI_plain (X : Nat) (F : Simplify.Facts) {i : Sel.Instr} (h : PlainI i) :
+    PlainI (Simplify.simpI X F i) := by
+  cases i with
+  | op o s => intro o' s' e; cases e; exact simp_plain X F (h o s rfl)
+  | _ => exact nofun
+
+/-- Pass 4b puts no struct value in a temporary if there was none. -/
+theorem simplify_plain (X : Nat) (dm : safecc.C.DataModel) (g : Sel.Graph) (h : ∀ i ∈ g.code, PlainI i) :
+    ∀ i ∈ (Simplify.trBody X dm g).code, PlainI i := by
+  have h1 : ∀ i ∈ Simplify.simpCode X g.code (Simplify.checkedFacts X dm g), PlainI i := by
+    intro i hi
+    obtain ⟨n, hn, rfl⟩ := Array.mem_mapIdx.1 hi
+    exact simpI_plain X _ (h _ (Array.getElem_mem hn))
+  unfold Simplify.trBody Simplify.dropDead
+  dsimp only
+  split
+  · intro i hi
+    obtain ⟨j, hj, rfl⟩ := Array.mem_map.1 hi
+    unfold Simplify.drop
+    split
+    · cases j with
+      | op => exact nofun
+      | _ => exact h1 _ hj
+    · exact h1 _ hj
+  · exact h1
+
 /-! ## The theorem -/
 
 /-- Whether a function of a program of control-flow graphs puts no struct
@@ -736,7 +788,7 @@ theorem agg_total {t : safecc.Target} {cp : Cfg.Program} {ap : Sel.Program} {kp 
       unfold Allocate.trProg at hloc
       split at hloc <;> cases hloc
       intro f hf
-      simp only [Kit.mapProg, Back.toSel, SelStart.trProg_eq, List.map_map, List.mem_map] at hf hok
+      simp only [Kit.mapProg, Back.toSel, Simplify.trProg, SelStart.trProg_eq, List.map_map, List.mem_map] at hf hok
       obtain ⟨f0, hf0, rfl⟩ := hf
       have h0 := hp f0 hf0
       simp only [plainCfg, Bool.and_eq_true, Bool.not_eq_true'] at h0
@@ -745,8 +797,8 @@ theorem agg_total {t : safecc.Target} {cp : Cfg.Program} {ap : Sel.Program} {kp 
       simp only [Function.comp_apply, Kit.mapFun, Allocate.trBody, Allocate.rename,
         Array.mem_map] at hi
       obtain ⟨j, hj, rfl⟩ := hi
-      refine rename_plain _ (selBuild_plain _ _ _ _ _ f0.body.code.toList 0 ?_ j
-        (by simpa [Select.trBody] using hj))
+      refine rename_plain _ (simplify_plain _ _ _ (fun j hj => selBuild_plain _ _ _ _ _ f0.body.code.toList 0 ?_ j
+        (by simpa [Select.trBody] using hj)) j hj)
       intro k hk j m e
       subst e
       obtain ⟨n, hn, e⟩ := Array.getElem_of_mem (Array.mem_toList_iff.1 hk)

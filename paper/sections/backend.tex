@@ -54,6 +54,13 @@ project, without reading any verified compiler's code
   integers. Its theorem holds for programs it supports
   (\lean{Select.supported}); on RV32 it refuses 64-bit integers in
   registers, which are lowered before (\cref{sec:wide}).
+  Since 2026-12-29 its code is then simplified (\emph{Simplify}): the source of a
+  copy in place of the copy, constants as immediates, offsets in loads and
+  stores, and no operation whose result is not used. The graph keeps its shape,
+  so the proof has one step for one step. The facts it uses and the
+  temporaries it takes to be needed come from analyses that are not proved;
+  their results are checked, and where a check fails the pass goes on
+  without them. It is the only optimisation.
 \item \emph{Allocate}: temporaries to locations, by graph colouring. The
   allocator is not proved; a proved validator checks its result, and a
   rejection fails the compile. The idea is from \citet{rideau2010cc}.

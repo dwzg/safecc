@@ -61,7 +61,7 @@ semantics, the core program returns too.
 
 \paragraph{The back end.} \lean{compile} runs ten passes
 (\cref{sec:backend}): from the core language to three-address code,
-control-flow graphs, temporaries in registers, RISC-V operations,
+control-flow graphs, temporaries in registers, RISC-V operations (simplified),
 locations, the calling convention, raw memory, a stack of objects, frames,
 and linked RISC-V code. It encodes the instructions and writes an ELF
 file: \exElfSize{} bytes on RV64 and \exElfSizeThirtyTwo{} on RV32 for

@@ -89,6 +89,7 @@ too.
 | 2 | **CFG**: structured control and jumps to a control-flow graph of instructions. | unchanged |
 | 3 | **Registerise**: scalar locals whose address is never taken become temporaries. Runs on the flat language, between passes 1 and 2. | contents only |
 | 4 | **Select**: RISC-V operations and addressing modes. | unchanged |
+| 4b | **Simplify**: copies, constants, offsets and results that are not used, on the language of pass 4. | unchanged |
 | 5 | **Allocate**: registers and spill slots, checked by a validator (Rideau and Leroy, "Validating Register Allocation and Spilling", CC 2010). | unchanged |
 | 6 | **CallConv**: the psABI calling convention: one register file, arguments and results in `a0`–`a7`, callee-saved registers saved in stack slots. | unchanged |
 | 7 | **Erase**: flat memory of bytes; pointers become addresses; loads and stores only checked to lie in some object. Objects stay where the allocation oracle puts them. | contents only |
@@ -98,7 +99,8 @@ too.
 
 Passes 1, 2 and 4 are proved directly. Pass 5 is checked per compilation
 by a verified validator (translation validation); a failed check stops the
-compiler. Optimisations come after the pipeline works end to end.
+compiler. Pass 4b checks what its analyses find in the same way, but goes on
+without it where a check fails.
 
 ## Pass 1: Flatten
 
@@ -308,6 +310,45 @@ program without them (`safecc.Front.Wide`, 05-frontend, stage 7).
   integers are pairs of words (`Front.forTarget`), which is not proved
   to behave as the core program does. `_Bool` complement keeps the low bit
   (`~1` is 0), not `~x ≠ 0`.
+
+## Pass 4b: Simplify
+
+Pass 4 translates one flat instruction at a time. So its code copied every
+variable to a temporary before using it, put every constant in one, and
+computed the address of a member on its own. Pass 4b
+(`safecc.Compiler.Simplify`) goes from the selection language to itself:
+
+- **Uses.** An operand that is a copy becomes its source; an operand that is
+  a constant becomes an immediate; the base and the offset of an address that
+  was computed by `alui add` go into the load or store. Operations on
+  constants are computed, and a multiplication by a power of two is a shift.
+  An extension of what is extended in the same way already is a move.
+- **Results that are not used.** An operation that only writes its
+  destination becomes `jump 0` if the result is not needed. Volatile accesses,
+  calls, stores and `toInt` (which exposes an allocation) stay.
+- **The graph keeps its shape**: one step for one step, with equal memory.
+- **Facts** are equations of a temporary with a constant, with another
+  temporary (and an offset), or with its own extension. They go along an edge
+  only to a node with no other predecessor, so one walk finds them. At most 24
+  are kept. The proof uses only `factsOk`: the entry has none, and the facts
+  of each node are those after each predecessor, or none.
+- **Needed temporaries** are the least solution of the liveness inequalities
+  in which an operation that is left out needs nothing; `needOk` checks them.
+- **Simulation** (`SimplifyProof`). The facts hold in the registers of the
+  source, and the temporaries needed at the node have the same values in both
+  programs. That an operation of the simplified form does what the original
+  does is only claimed where the original succeeds (`simp_ok`).
+- **`add` keeps its operands' places**: only its first operand may be a
+  pointer, whose provenance the sum has. A value extended from 8 bits may
+  carry the byte it was read from, so its conversion to a number stays.
+- **Effect** (2026-12-29): the executable of `tests/Heldout3/33_sci_nbody.c` is
+  21 % smaller on RV32 and 16 % on RV64. 400,000 additions of doubles take
+  0.50 s in place of 0.67 s on RV32, and loops over arrays 0.8 times as long.
+  The compile time is the same.
+- **Open.** Parameters stay in memory (pass 3 keeps only variables of blocks in
+  temporaries); the address of a variable is `sp` plus an offset only from pass
+  8 on, so it is still computed apart; facts are lost where paths join; blocks
+  without objects in memory still move `sp`.
 
 ## Pass 5: Allocate
 

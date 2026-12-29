@@ -1,6 +1,7 @@
 -- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 import safecc.Compiler.SelStart
 import safecc.Compiler.AllocProof
+import safecc.Compiler.SimplifyProof
 import safecc.Compiler.CallConvProof
 import safecc.Compiler.EraseProof
 import safecc.Compiler.StackProof
@@ -39,13 +40,13 @@ def Front (A : LTS) (a : A.S) (B : LTS) (b : B.S) : Prop :=
   B.Safe b ∧ (∀ v tr, A.Terminates a v tr ↔ B.Terminates b v tr) ∧
     (A.Diverges a ↔ B.Diverges b) ∧ ∀ tr, A.Observes a tr ↔ B.Observes b tr
 
-/-- Pass 4: from the graphs to the selection language. -/
+/-- Passes 4 and 4b: from the graphs to the selection language, simplified. -/
 def toSel (t : safecc.Target) (cp : Cfg.Program) : Sel.Program :=
-  Select.trProg t (cp)
+  Simplify.trProg t.xlen t.dataModel (Select.trProg t cp)
 
 /-- The context the program of `toSel` runs in. -/
 def selCtx (t : safecc.Target) (ctx : Ctx Cfg.Graph) : Ctx Sel.Graph :=
-  SelCorrect.sctx ctx t.xlen
+  SimplifyProof.tctx t.xlen t.dataModel (SelCorrect.sctx ctx t.xlen)
 
 /-- `Pipeline.toSel_correct` for the graphs of any front (`Front`). -/
 theorem toSel_correct {A : LTS} {a : A.S}
@@ -64,8 +65,9 @@ theorem toSel_correct {A : LTS} {a : A.S}
       (Sel.lts (selCtx t ctx)).Observes (.call mainType (.ptr p) [] [], m) tr) := by
   obtain ⟨s1, t1, d1, o1⟩ := hfront
   obtain ⟨h2, s2, t2, d2, o2⟩ := SelStart.sel_correct ht hsup h s1
-  exact ⟨h2, s2, fun v tr => (t1 v tr).trans (t2 v tr), d1.trans d2,
-    fun tr => (o1 tr).trans (o2 tr)⟩
+  obtain ⟨h3, s3, t3, d3, o3⟩ := SimplifyProof.simplify_correct ht h2 s2
+  exact ⟨h3, s3, fun v tr => ((t1 v tr).trans (t2 v tr)).trans (t3 v tr), (d1.trans d2).trans d3,
+    fun tr => ((o1 tr).trans (o2 tr)).trans (o3 tr)⟩
 
 /-- Passes 4 and 5: to the location language. Fails if the allocation of
 some function does not pass its check. -/

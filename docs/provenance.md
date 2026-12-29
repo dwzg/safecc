@@ -260,6 +260,18 @@ documented behaviour of GCC and Clang (no objects larger than
 compiler's proofs were consulted.
 - **Added:** 2026-12-11.
 
+## Pass 4b: simplification (`safecc/Compiler/Simplify.lean`, `safecc/Compiler/SimplifyProof.lean`)
+
+Copy and constant propagation and the removal of assignments that are not
+used are textbook data-flow analyses; the method is Kildall's, "A unified
+approach to global program optimization" (POPL 1973). Checking the result of an analysis in place
+of proving the analysis is the idea of the entry of pass 5. The facts, the
+rule that they go only to nodes with one predecessor, the checks, the
+relation and the proof were designed for this project from the semantics of
+the selection language; no other compiler's optimiser or proof was
+consulted.
+- **Added:** 2026-12-29.
+
 ## Pass 5: the location language, register allocation and its validator (`safecc/Compiler/Loc.lean`, `safecc/Compiler/Allocate.lean`)
 
 The register classes (caller-saved `ra`, `t0`–`t6`, `a0`–`a7`;

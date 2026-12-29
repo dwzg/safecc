@@ -1407,3 +1407,29 @@ suites unit run
 edit safecc/Front/PPExpr.lean
 -  let (e, rest) ← parseCond (8 * ts.length + 8) ts
 +  let (e, rest) ← parseCond (ts.length + 20) ts
+
+mutant simplify-kill
+kind backend
+what a copy still stands for its source after the source has been written
+suites unit run random
+edit safecc/Compiler/Simplify.lean
+-def kill (d : Temp) (F : Facts) : Facts := F.filter fun p => p.1 != d && !p.2.uses d
++def kill (d : Temp) (F : Facts) : Facts := F.filter fun p => p.1 != d
+
+mutant simplify-sign
+kind backend
+what a value extended with its sign is taken for one extended with zeros
+suites unit run random
+edit safecc/Compiler/Simplify.lean
+-    | none => if extOf F a = some (s, w) then .mv d (src F a) else .ext d (src F a) s w
++    | none => if (extOf F a).map (·.2) = some w then .mv d (src F a) else .ext d (src F a) s w
+
+mutant simplify-volatile
+kind backend
+what a volatile read whose value is not used is left out (§6.7.3p7)
+suites unit run random
+edit safecc/Compiler/Simplify.lean
+-  | .li .. | .mv .. | .alu .. | .alui .. | .ext .. | .la .. | .lfun .. | .toPtr .. | .load .. => true
+-  | .toInt .. | .store .. | .vload .. | .vstore .. | .call .. => false
++  | .li .. | .mv .. | .alu .. | .alui .. | .ext .. | .la .. | .lfun .. | .toPtr .. | .load .. | .vload .. => true
++  | .toInt .. | .store .. | .vstore .. | .call .. => false

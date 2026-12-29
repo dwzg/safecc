@@ -10,8 +10,8 @@ repository has:
 - an executable reference interpreter that detects UB;
 - an abstract machine (small-step semantics), proved equivalent to the
   interpreter, against which compiler correctness is stated;
-- ten compiler passes, from the core language to linked RISC-V
-  instructions, each proved correct by a forward simulation; their
+- ten compiler passes and a simplification, from the core language to
+  linked RISC-V instructions, each proved correct by a forward simulation; their
   theorems compose (`safecc.Compiler.Pipeline.toRv_correct`): for a
   program of the core language that does not fail, the code does not fail, halts exactly when
   the program terminates, with its exit status, and produces the
