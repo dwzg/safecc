@@ -462,4 +462,5 @@ tests/Run/wide_once.c
 tests/Run/wide_ops.c
 tests/Run/wide_shift_assign.c
 tests/Run/wide.c
+tests/Run/words_expr.c
 tests/Run/zero_runs.c

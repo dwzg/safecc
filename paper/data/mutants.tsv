@@ -10,7 +10,7 @@
 # without a mutant too) and `random` (stopped at the time limit) among the suites that caught it. The
 # script now asks for a baseline and takes a time limit for no result. Rows recorded before may have
 # the same fault in this column; no row is known to have no true catch beside it.
-#@ 26fbe63	2026-12-28
+#@ 188c1cd	2026-12-29
 # mutant	kind	proofs	where	proof s	tests	first	test s	changed
 sub-swap	elaborator	caught	safecc/Front/Sem/ElabInt.lean:elab_int	22	unit,run,random,heldout,surface	unit: safecc_tests/FpHelpers.lean:40	660	-
 conv-drop	elaborator	caught	safecc/Front/Sem/ElabAssign.lean:convertTo_int	70	unit,run,random,heldout,surface	unit: safecc_tests/Link.lean:177	505	-
@@ -163,3 +163,6 @@ spec-pointer-init	spec	caught	safecc/Front/Sem/LTab.lean:linitOkQ_eq	28	unit	uni
 spec-size-early	spec	survived	-	711	unit,run	unit: safecc_tests/Sem.lean:3106	1592	-
 spec-type-shadowed	spec	survived	-	710	run	run: source FAIL type_names_inner (gcc -O0): exit 33, the interpreter exits 18	1211	-
 spec-function-inside	spec	caught	safecc/Front/Fp/Sound.lean:call_enter	37	unit,run	unit: safecc_tests/Sem.lean:6845	1342	-
+wide-fast-carry	backend	caught	safecc/Front/Wide/Words.lean:two_op	24	unit,run,random	unit: safecc_tests/Wide.lean:71	68	-
+wide-fast-sign	backend	caught	safecc/Front/Wide/Words.lean:con_cmpWords	25	unit,run,random	unit: safecc_tests/Wide.lean:87	80	-
+wide-fast-trap	backend	caught	safecc/Front/Wide/MachHold.lean:safeOp_ok	42	unit	unit: safecc_tests/Wide.lean:205	1737	-
