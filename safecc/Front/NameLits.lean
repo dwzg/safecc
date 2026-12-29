@@ -1037,9 +1037,10 @@ of the compound literals outside them declared before (`statUnit`), the objects
 that keep values and addresses in its functions (`keepUnit`) and the
 objects of the compound literals of its functions declared in their
 blocks (`nameUnit`), after the declarations of the arrays of its string
-literals (`strDecls`). -/
-def unitDecls (tu : TransUnit) : TransUnit :=
-  strDecls tu ++ nameUnit (keepUnit (statUnit (protoUnit (packUnit (funcUnit (fwdUnit [] (storeUnit (oldUnit (typeUnit (dimUnit (laterUnit (idleUnit (hoistUnit (threadUnit (volUnit (voidUnit (parenUnit tu)))))))))))))))))
+literals (`strDecls`). `solo` says that the unit is the whole program, so that
+no other one calls its functions (`oldUnit`, `packUnit`). -/
+def unitDecls (tu : TransUnit) (solo : Bool := true) : TransUnit :=
+  strDecls tu ++ nameUnit (keepUnit (statUnit (protoUnit (packUnit solo (funcUnit (fwdUnit [] (storeUnit (oldUnit solo (typeUnit (dimUnit (laterUnit (idleUnit (hoistUnit (threadUnit (volUnit (voidUnit (parenUnit tu)))))))))))))))))
 
 /-! ## Units that the rewritings leave as they are -/
 
@@ -1055,7 +1056,7 @@ that is defined with more than eight parameters, no prototype with a parameter
 that takes more than pointer declarators or one array declarator, and no
 compound literal at file scope. -/
 def plainUnit (tu : TransUnit) : Bool :=
-  !parenAny tu && (voidFns tu).isEmpty && !needsUnits tu && !threadAny tu && (unitLinks tu).isEmpty && (idleFns tu).isEmpty && (laterMoves 0 [] [] tu).isEmpty && (openArrays tu).isEmpty && !typeAny tu && (oldFns tu).isEmpty && !storeAny tu && (manyParams tu).isEmpty && !tu.any ExtDecl.richPar && !litAny tu
+  !parenAny tu && (voidFns tu).isEmpty && !needsUnits tu && !threadAny tu && (unitLinks tu).isEmpty && (idleFns tu).isEmpty && (laterMoves 0 [] [] tu).isEmpty && (openArrays tu).isEmpty && !typeAny tu && (oldFns true tu).isEmpty && !storeAny tu && (manyParams tu).isEmpty && !tu.any ExtDecl.richPar && !litAny tu
 
 theorem funcExt_fn (l : Nat) (ss : List Spec) (d : Declarator) (kr : List Decl) (body : List BlockItem) :
     ∃ b, funcExt (.fn l ss d kr body) = .fn l ss d kr b := by

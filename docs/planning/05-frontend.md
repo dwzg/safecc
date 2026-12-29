@@ -460,13 +460,15 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
      - `oldUnit`: a definition with an identifier list gets a prototype, and
        its calls a mark (`Ast.oldCallee`), if the unit has no other use of the
        function (§6.9.1p6). With the mark the types of the arguments have to
-       be right before a conversion (`Elab.oldFits`, §6.5.2.2p6).
+       be right before a conversion (`Elab.oldFits`, §6.5.2.2p6). A function
+       that another unit can call has to have parameters whose types are
+       their own promotions; in a program of one unit there is none.
      - `storeUnit`: `register` of a scalar object whose address no `&` can
        take (`&(*p)->next` does not take that of `p`), `auto`, and
        `extern` for a function, say nothing and are left out (§6.7.1); a
        type that a typedef or a qualified object in a block defines is declared before it.
-     - `packUnit`: the last parameters of scalar type of a `static` function
-       that is only called, but for those that an operand of `&` names, are
+     - `packUnit`: the last parameters of scalar type of a function
+       that is `static`, or in a program of one unit, and that is only called, but for those that an operand of `&` names, are
        the members of a structure, the last
        parameter, and the arguments a compound literal (§6.9.1p9,
        §6.5.2.2p7), so that eight are left. A function that another unit can call, or whose name is

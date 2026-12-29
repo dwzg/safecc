@@ -6454,7 +6454,7 @@ kind: def
 universes: []
 axioms: Classical.choice, Quot.sound, propext
 type-digest: 1a6bcfcff516ee2aee419049e79b384251943d08e5444dd5a159efc4c7cefab2
-body-digest: 4504c5001ed90dd5b27cd2095c6233671840336b0ca5310d5cda8cdb7baee10d
+body-digest: 5ab2a2c77583b734f381a57bb08aba0b586727edaa62d373cf0e4d67d53871b9
 type:
     safecc.C.DataModel →
       (String → Nat) →
@@ -7496,22 +7496,22 @@ body:
 kind: def
 universes: []
 axioms: Classical.choice, Quot.sound, propext
-type-digest: 2a4bdb93700cd21e660126549800283a4f6d392a3d8fcf9084b3e3e7cb15d438
-body-digest: dd11e6654bd4ade937f23200ecf3afc9401475a8a92e16e6ce6da00260c8a3f4
+type-digest: 771fb94c0e3363dfadf7633348f09f4f0fdbfe8647f2d85d7bbfbe492b0f404c
+body-digest: dfb56afbc682f6c7f4ae28e8404d3a83432e3efa92b017f8bb7c9b209c7149f0
 type:
-    safecc.Front.Ast.TransUnit → safecc.Front.Ast.TransUnit
+    safecc.Front.Ast.TransUnit → optParam Bool Bool.true → safecc.Front.Ast.TransUnit
 body:
-    fun (tu : safecc.Front.Ast.TransUnit) =>
+    fun (tu : safecc.Front.Ast.TransUnit) (solo : Bool) =>
       instHAppendOfAppend.hAppend (safecc.Front.Ast.strDecls tu)
         (safecc.Front.Ast.nameUnit
           (safecc.Front.Ast.keepUnit
             (safecc.Front.Ast.statUnit
               (safecc.Front.Ast.protoUnit
-                (safecc.Front.Ast.packUnit
+                (safecc.Front.Ast.packUnit solo
                   (safecc.Front.Ast.funcUnit
                     (safecc.Front.Ast.fwdUnit List.nil
                       (safecc.Front.Ast.storeUnit
-                        (safecc.Front.Ast.oldUnit
+                        (safecc.Front.Ast.oldUnit solo
                           (safecc.Front.Ast.typeUnit
                             (safecc.Front.Ast.dimUnit
                               (safecc.Front.Ast.laterUnit

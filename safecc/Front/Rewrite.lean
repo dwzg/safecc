@@ -1034,7 +1034,7 @@ writes it with one, `int f(int a, char *b) {...}`, and marks its calls (`oldCall
 * *`f` as a value or an operand* has the type, so `f` occurs nowhere but in these calls and declarations.
 Other translation units may call `f` without a prototype, with promoted arguments, and their declarations of it have to
 be compatible with the promoted types (§6.7.6.3p15). So the parameters of a function that is not `static` have to have
-types that are their own promotions. -/
+types that are their own promotions, unless the program has no other unit (`solo`). -/
 
 /-- The parameters that the declarations `kr` declare for the identifier list `ids`, in the order of the list, if they
 declare these and nothing else, with no storage-class specifier but `register` and no type of their own (§6.9.1p6),
@@ -1088,8 +1088,9 @@ def Param.selfPromoted : Param → Bool
     | .qual _ | .storage _ | .su .. | .suRef .. | .enum .. | .enumRef _ => true
     | _ => false
 
-/-- The functions that `oldUnit` writes with a prototype, and their parameters. -/
-def oldFns (tu : TransUnit) : List (String × List Param) :=
+/-- The functions that `oldUnit` writes with a prototype, and their parameters. `solo` says that the unit is the whole
+program. -/
+def oldFns (solo : Bool) (tu : TransUnit) : List (String × List Param) :=
   match tu.filterMap ExtDecl.oldDef with
   | [] => []
   | fs =>
@@ -1105,7 +1106,7 @@ def oldFns (tu : TransUnit) : List (String × List Param) :=
       let before := tu.takeWhile fun e => !e.declsOld f
       let k := Known.of before
       !xs.contains f && (tu.filterMap ExtDecl.oldDef).countP (·.1 == f) == 1 &&
-      (tu.any (fun e => e.declsOld f && e.isStatic) || ps.all Param.selfPromoted) &&
+      (solo || tu.any (fun e => e.declsOld f && e.isStatic) || ps.all Param.selfPromoted) &&
       ps.all fun p =>
         let t := p.tree
         let tags := tagsTree false false treeFuel t
@@ -1126,8 +1127,8 @@ def Declarator.withPars (ps : List Param) : Declarator → Declarator
 
 /-- The translation unit with prototypes for its functions `oldFns`, and marks at their calls, if it has one declarator
 in each declaration (`extSingle`) and is not too deep (`fitsUnit`). -/
-def oldUnit (tu : TransUnit) : TransUnit :=
-  match oldFns tu with
+def oldUnit (solo : Bool) (tu : TransUnit) : TransUnit :=
+  match oldFns solo tu with
   | [] => tu
   | fs =>
     if tu.all extSingle && fitsUnit tu then tu.map fun e =>
@@ -1141,10 +1142,10 @@ def oldUnit (tu : TransUnit) : TransUnit :=
     else tu
 
 /-- A unit without such a function is its own `oldUnit`. -/
-theorem oldUnit_same {tu : TransUnit} (h : oldFns tu = []) : oldUnit tu = tu := by
+theorem oldUnit_same {solo : Bool} {tu : TransUnit} (h : oldFns solo tu = []) : oldUnit solo tu = tu := by
   rw [oldUnit, h]
 
-theorem oldUnit_multi {tu : TransUnit} (h : tu.all extSingle = false) : oldUnit tu = tu := by
+theorem oldUnit_multi {solo : Bool} {tu : TransUnit} (h : tu.all extSingle = false) : oldUnit solo tu = tu := by
   unfold oldUnit; split <;> simp [h]
 
 /-! ## Leaving out `_Thread_local` -/
@@ -1483,7 +1484,8 @@ theorem storeUnit_multi {tu : TransUnit} (h : tu.all extSingle = false) : storeU
 /-! ## Functions with more than eight parameters
 
 The core language passes at most eight arguments (`Elab.regParams`). A function
-with internal linkage and more parameters that is only called, by its name, is
+that no other unit can call, as it has internal linkage or the program has no
+other unit (`solo`), with more parameters that is only called, by its name, is
 written as one whose last parameter is a structure of all parameters but seven,
 the last ones of scalar type whose address the function does not take: for
 
@@ -1638,12 +1640,15 @@ def packExt (f : String) (k : Nat) (is : List Nat) (e : ExtDecl) : ExtDecl :=
   | e => e
 
 /-- Whether the parameters of the function `f` of the unit `tu` may be put in a
-structure: those of its definition, and the numbers of the ones that are. -/
-def packable (tu : TransUnit) (f : String) : Option (List Param × List Nat) := do
+structure: those of its definition, and the numbers of the ones that are. `solo`
+says that the unit is the whole program. The parameters of `main` stay as they
+are (§5.1.2.2.1p1). -/
+def packable (solo : Bool) (tu : TransUnit) (f : String) : Option (List Param × List Nat) := do
   let ps ← tu.findSome? fun
     | .fn l ss d kr body =>
-      -- the function has internal linkage by its definition
-      if ss.any (fun | .storage "static" => true | _ => false) then (ExtDecl.fn l ss d kr body).paramsOf f else none
+      -- no other unit calls it: it has internal linkage by its definition, or
+      -- there is none
+      if f != "main" && (solo || ss.any (fun | .storage "static" => true | _ => false)) then (ExtDecl.fn l ss d kr body).paramsOf f else none
     | .decl .. => none
   let k := ps.length
   let known := Known.of (tu.takeWhile fun e => e.name? != some f)
@@ -1704,11 +1709,11 @@ where
 
 /-- The translation unit with the parameters of the functions `fs` in structures
 (`packable`), which are defined before the first declaration of each. -/
-def packFuns : List String → TransUnit → TransUnit
+def packFuns (solo : Bool) : List String → TransUnit → TransUnit
   | [], tu => tu
   | f :: fs, tu =>
-    match packable tu f with
-    | none => packFuns fs tu
+    match packable solo tu f with
+    | none => packFuns solo fs tu
     | some (ps, is) =>
       let ms := (pickIdx is false ps).map fun
         | .mk ss d => StructDecl.field ss [.mk (d.bare.toMember (packName (d.name?.getD ""))) none]
@@ -1717,7 +1722,7 @@ def packFuns : List String → TransUnit → TransUnit
         | some (.fn l ..) | some (.decl l _) => l
         | none => 0
       let tu' := tu.map (packExt f ps.length is)
-      packFuns fs (tu'.take i ++ .decl l (.decl [.su false (some (packTag f)) ms] []) :: tu'.drop i)
+      packFuns solo fs (tu'.take i ++ .decl l (.decl [.su false (some (packTag f)) ms] []) :: tu'.drop i)
 
 /-- The functions that the unit defines with more than eight parameters. -/
 def manyParams (tu : TransUnit) : List String := tu.filterMap fun
@@ -1729,17 +1734,17 @@ def manyParams (tu : TransUnit) : List String := tu.filterMap fun
 /-- The translation unit with the parameters after the seventh of its functions
 in structures (`packFuns`), if it has one declarator in each declaration
 (`extSingle`). -/
-def packUnit (tu : TransUnit) : TransUnit :=
+def packUnit (solo : Bool) (tu : TransUnit) : TransUnit :=
   match manyParams tu with
   | [] => tu
-  | fs => if tu.all extSingle && fitsUnit tu then packFuns fs tu else tu
+  | fs => if tu.all extSingle && fitsUnit tu then packFuns solo fs tu else tu
 
 /-- A unit without a function with more than eight parameters is its own
 `packUnit`. -/
-theorem packUnit_same {tu : TransUnit} (h : manyParams tu = []) : packUnit tu = tu := by
+theorem packUnit_same {solo : Bool} {tu : TransUnit} (h : manyParams tu = []) : packUnit solo tu = tu := by
   rw [packUnit, h]
 
-theorem packUnit_multi {tu : TransUnit} (h : tu.all extSingle = false) : packUnit tu = tu := by
+theorem packUnit_multi {solo : Bool} {tu : TransUnit} (h : tu.all extSingle = false) : packUnit solo tu = tu := by
   unfold packUnit; split <;> simp [h]
 
 /-! ## Type names with function and array declarators

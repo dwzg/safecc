@@ -951,6 +951,14 @@ edit safecc/Front/Rewrite.lean
 -      if known.scalar true ss d && !as.any (namesTree (d.name?.getD "") treeFuel) then some i else none)
 +      if known.scalar true ss d then some i else none)
 
+mutant spec-pack-units
+kind spec
+what a function that another unit calls passes its last parameters in a structure (§6.2.7p2)
+follow the theorems are about programs of one unit, where nothing changes
+edit safecc/Front/Elab/Link.lean
+-        for d in Ast.unitDecls (Ast.splitUnit tu) (solo := !multi) do
++        for d in Ast.unitDecls (Ast.splitUnit tu) do
+
 mutant spec-hoist-type
 kind spec
 what the declaration in a block goes to file scope though one there gives another type (§6.2.7p4)

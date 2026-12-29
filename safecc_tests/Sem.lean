@@ -6836,7 +6836,9 @@ def everyday : List String := [
   "int main(void) { char a = 0; return _Generic(a, char: 0, int[4]: 2, default: 5); }",
   "static void h(void) { } void (*const table[2])(void) = { h, (void (*)(void))0 }; int main(void) { table[0](); return table[1] != (void (*)(void))0; }",
   "static int f(int a, const char *b) { return a + !b; } int main(void) { void (*p)(void) = (void (*)(void))f; return ((int (*)(int a, const char *b))p)(0, \"\"); }",
-  "int main(void) { int a[2][3] = {{0}}; int *p = a[0]; return (*(int (*)[3])p)[1] + (int)sizeof(int[3]) - 12; }"]
+  "int main(void) { int a[2][3] = {{0}}; int *p = a[0]; return (*(int (*)[3])p)[1] + (int)sizeof(int[3]) - 12; }",
+  "int f(a, b) int a; char b; { return a + b; } int main(void) { return f(1, 2) - 3; }",
+  "int f(int a, int b, int c, int d, int e, int g, int h, int i, char j) { return a + j; } int main(void) { return f(1, 0, 0, 0, 0, 0, 0, 0, 258) - 3; }"]
 #guard everyday.all fun src => inRun src 0
 -- an integer that is the address of a function whose address was converted to an integer designates that function again
 -- (§6.3.2.3p5, implementation-defined); another integer designates none, and the type of the call has to be that of the function (§6.5.2.2p9)
@@ -6871,8 +6873,6 @@ def everydayOut : List (String × List String) := [
   ("tags defined in expressions", [
     "struct s { int a; } *p = &(struct s){ 9 }; int main(void) { return p->a - 9; }",
     "int main(void) { return (int)sizeof(struct s { int a; }) - 4; }"]),
-  ("identifier lists", [
-    "int f(a, b) int a; char b; { return a + b; } int main(void) { return f(1, 2) - 3; }"]),
   ("`long double` and large structures for `...`", [
     "#include <stdarg.h>\nstatic int f(int n, ...) { va_list a; va_start(a, n); int x = va_arg(a, int); va_end(a); return x; } struct p { int x[9]; }; int main(void) { struct p q = {{1, 2}}; return f(1, 0, q); }",
     "#include <stdarg.h>\nstatic int f(int n, ...) { va_list a; va_start(a, n); long double x = va_arg(a, long double); va_end(a); return (int)x; } int main(void) { return f(1, 2.0L) - 2; }"]),
