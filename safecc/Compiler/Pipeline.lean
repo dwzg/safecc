@@ -43,7 +43,8 @@ registers into buffers from `gp`; its theorem holds when its check accepts
 every function. Pass 9 (`Frame`) puts the slots of every activation in its
 frame, on a stack from `tp`; its theorem holds when the platform charges
 every call its function's frame size (`Frame.sizes`), and the frames fit
-the address space. Pass 10 (`Emit`) emits RISC-V code and links it; its
+the address space. Its second part (`Fold`) puts the addresses of variables
+in the loads and stores that use them; it has no condition. Pass 10 (`Emit`) emits RISC-V code and links it; its
 theorem holds when its check accepts every function, the code links, and
 the frames and the return addresses lie above the buffers in the address
 space, and every device above them or below the memory. The machine sees only the accesses that reach a device
@@ -410,7 +411,7 @@ theorem toFrame_correct {t : safecc.Target} {prog : Program} {prog' : Sel.Progra
     let sz := Stack.sizeOf t prog''.composites
     let actx := AggProof.tctx sz (Agg.dkOf prog'') (Agg.alignOf t prog''.composites) (Agg.maxSize sz prog''.composites)
       (StackProof.tctx (Stack.sizeOf t prog'.composites) (abiCtx t ctx))
-    let fctx := FrameProof.fctx actx (Frame.room t.dataModel.sizeofPointer progA)
+    let fctx := FoldProof.fctx t progA actx
     let s0 : Stk.State × Raw.Mem := (.call mainType (.int p.addr)
       (((Raw.Regs.init.set Stk.sp (.int (Placement.sp top m.slots))).set Stk.gp (.int top)).set
         Stk.tp (.int FB)) [],

@@ -1440,7 +1440,23 @@ what a constant on one of two paths that join is taken for extended as the value
 suites unit run random
 edit safecc/Compiler/Simplify.lean
 -        (match cstOf F p.1 with | some n => fitsExt X n (s, w) | none => false)
-+        (match cstOf F p.1 with | some _ => true | none => false)
++        (match cstOf F p.1 with | some n => fitsExt X n (s, w) || n != 0 | none => false)
+
+mutant fold-base
+kind backend
+what an address is taken to be its base plus an offset after the base has been written
+suites unit run random
+edit safecc/Compiler/Fold.lean
+-def kill (d : Nat) (F : Facts) : Facts := F.filter fun p => p.1 != d && p.2.1 != d
++def kill (d : Nat) (F : Facts) : Facts := F.filter fun p => p.1 != d
+
+mutant fold-dead
+kind backend
+what an address is left out where a later instruction needs it
+suites unit run random
+edit safecc/Compiler/Fold.lean
+-  | .op (.alui .add d _ _) _ | .op (.mv d _) _ => tracked d && !out.mem d
++  | .op (.alui .add d _ _) _ | .op (.mv d _) _ => tracked d && !(out == 0 && out.mem d)
 
 mutant coalesce-live
 kind backend

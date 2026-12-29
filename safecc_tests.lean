@@ -7,6 +7,7 @@ import safecc_tests.KernelRun
 import safecc_tests.Volatile
 import safecc_tests.Placement
 import safecc_tests.Simplify
+import safecc_tests.Fold
 import safecc_tests.Allocate
 import safecc_tests.Rv
 import safecc_tests.Encode

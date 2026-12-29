@@ -7,7 +7,7 @@ import safecc.Compiler.CallConvProof
 import safecc.Compiler.EraseProof
 import safecc.Compiler.StackProof
 import safecc.Compiler.AggProof
-import safecc.Compiler.FrameStart
+import safecc.Compiler.FoldProof
 import safecc.Compiler.EmitThm
 import safecc.Compiler.EmitStart
 import safecc.Compiler.EmitElfProof
@@ -250,7 +250,7 @@ theorem toFrame_correct {A : LTS} {a : A.S}
     let sz := Stack.sizeOf t prog''.composites
     let actx := AggProof.tctx sz (Agg.dkOf prog'') (Agg.alignOf t prog''.composites) (Agg.maxSize sz prog''.composites)
       (StackProof.tctx (Stack.sizeOf t prog'.composites) (abiCtx t ctx))
-    let fctx := FrameProof.fctx actx (Frame.room t.dataModel.sizeofPointer progA)
+    let fctx := FoldProof.fctx t progA actx
     let s0 : Stk.State × Raw.Mem := (.call mainType (.int p.addr)
       (((Raw.Regs.init.set Stk.sp (.int (Placement.sp top m.slots))).set Stk.gp (.int top)).set
         Stk.tp (.int FB)) [],
@@ -263,7 +263,7 @@ theorem toFrame_correct {A : LTS} {a : A.S}
     (∀ tr, A.Observes a tr ↔
       (Stk.strictLts fctx).Observes s0 tr) := by
   obtain ⟨h1, s1, t1, d1, o1⟩ := toAgg_correct ht hsup habi hstk hagg h hfront
-  obtain ⟨h2, s2, t2, d2, o2⟩ := FrameProof.frame_correct ht hfr hpf hfb hX h1 s1
+  obtain ⟨h2, s2, t2, d2, o2⟩ := FoldProof.frames_correct ht hfr hpf hfb hX h1 s1
   exact ⟨h2, s2, fun v tr => (t1 v tr).trans (t2 v tr), d1.trans d2,
     fun tr => (o1 tr).trans (o2 tr)⟩
 

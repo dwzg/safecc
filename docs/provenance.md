@@ -446,6 +446,17 @@ status were designed for this project. Device accesses as the observable
 trace follow C17 §5.1.2.3p6 and decision 9 of `03-semantics.md`.
 - **Added:** 2026-12-11.
 
+## Pass 9b: addresses in loads and stores (`safecc/Compiler/Fold.lean`, `safecc/Compiler/FoldProof.lean`)
+
+The methods are those of the entry of pass 4b: a forward data-flow analysis
+for the sums and a backward one for the registers needed, both checked and not
+proved. Which registers a call keeps is from the RISC-V ELF psABI, "Integer
+Register Convention"; the 12-bit offsets are from the RISC-V Unprivileged
+ISA. The check of all functions for `t0` to `t3`, the relation and the proof were
+designed for this project from the semantics of the stack-pointer language; no
+other compiler's code or proof was consulted.
+- **Added:** 2026-12-29.
+
 ## Pass 10: emit (`safecc/Compiler/Emit.lean`, `EmitRel.lean` to `EmitThm.lean`)
 
 The instruction sequences follow the RISC-V Unprivileged ISA

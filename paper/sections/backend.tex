@@ -62,7 +62,7 @@ project, without reading any verified compiler's code
   their results are checked, and where a check fails the pass goes on
   without them. A second pass (\emph{Coalesce}) lets an operation write its
   result straight to the variable to which a copy would take it, with a check of the
-  same kind. These two are the only optimisations.
+  same kind. With \emph{Fold} below, these are the only optimisations.
 \item \emph{Allocate}: temporaries to locations, by graph colouring. The
   allocator is not proved; a proved validator checks its result, and a
   rejection fails the compile. The idea is from \citet{rideau2010cc}.
@@ -79,6 +79,9 @@ project, without reading any verified compiler's code
   \citet{kuznetsov2014osdi}, which keeps return addresses, spilled
   registers and the objects whose accesses are proved safe apart from the
   other objects.
+  After it (\emph{Fold}), the address of a variable, \lean{sp} plus an
+  offset, goes into the loads and stores that use it, and the addition goes where
+  its result is not needed any more; its analyses are checked like those of \emph{Simplify}.
 \item \emph{Emit}: RISC-V instructions, linked. Structures are copied by the
   widest loads and stores that the alignment of their type allows. That every
   access is aligned is proved (\cref{sec:aligned}).

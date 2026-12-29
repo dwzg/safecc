@@ -1,6 +1,7 @@
 -- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 import safecc.Compiler.Stk
 import safecc.Compiler.Allocate
+import safecc.Compiler.Fold
 import safecc.Fast
 
 /-!
@@ -288,11 +289,11 @@ theorem sizes_eq_table (t : safecc.Target) (prog : Stk.Program) :
     | true => rfl
     | false => exact ih
 
-/-- Translate a program for target `t`, or say which function the
+/-- Put the slots of a program for target `t` in frames, or say which function the
 translation does not support. The functions must have distinct names, so
 that `sizes` gives each its own frame size (§6.9p5: an external definition
 is unique). -/
-def trProg (t : safecc.Target) (prog : Stk.Program) : Except String Stk.Program :=
+def trFrames (t : safecc.Target) (prog : Stk.Program) : Except String Stk.Program :=
   let w := t.dataModel.sizeofPointer
   let r := room w prog
   if !(prog.funs.map (·.name)).Nodup then .error "frame: two functions share a name" else
@@ -301,8 +302,8 @@ def trProg (t : safecc.Target) (prog : Stk.Program) : Except String Stk.Program 
   | none => .ok { prog with funs := prog.funs.map fun f =>
       { f with body := trBody (layOf w r f) f.body } }
 
-/-- `trProg` for the compiled compiler: the names go to a hash set. -/
-def trProgFast (t : safecc.Target) (prog : Stk.Program) : Except String Stk.Program :=
+/-- `trFrames` for the compiled compiler: the names go to a hash set. -/
+def trFramesFast (t : safecc.Target) (prog : Stk.Program) : Except String Stk.Program :=
   let w := t.dataModel.sizeofPointer
   let r := room w prog
   if !distinct (prog.funs.map (·.name)) then .error "frame: two functions share a name" else
@@ -311,8 +312,13 @@ def trProgFast (t : safecc.Target) (prog : Stk.Program) : Except String Stk.Prog
   | none => .ok { prog with funs := prog.funs.map fun f =>
       { f with body := trBody (layOf w r f) f.body } }
 
-@[csimp] theorem trProg_eq_fast : @trProg = @trProgFast := by
+@[csimp] theorem trFrames_eq_fast : @trFrames = @trFramesFast := by
   funext t prog
-  simp only [trProg, trProgFast, distinct_eq]
+  simp only [trFrames, trFramesFast, distinct_eq]
+
+/-- Passes 9 and 9b: the slots in frames, then the addresses of variables in the
+loads and stores that use them (`safecc.Compiler.Fold`). -/
+def trProg (t : safecc.Target) (prog : Stk.Program) : Except String Stk.Program :=
+  (trFrames t prog).map Fold.trProg
 
 end safecc.Compiler.Frame

@@ -96,12 +96,13 @@ too.
 | 7 | **Erase**: flat memory of bytes; pointers become addresses; loads and stores only checked to lie in some object. Objects stay where the allocation oracle puts them. | contents only |
 | 8 | **Stack**: objects at the addresses of a stack-like allocation oracle, computed from a stack pointer and static offsets; aggregates out of registers. | changes |
 | 9 | **Frames**: stack slots, saved registers and return addresses in stack frames, separate from the objects' stack. | changes |
+| 9b | **Fold**: the address of a variable, `sp` plus an offset, in the loads and stores that use it. | unchanged |
 | 10 | **Emit**: RISC-V instructions, against a model of the ISA from the Sail specification. | unchanged |
 
 Passes 1, 2 and 4 are proved directly. Pass 5 is checked per compilation
 by a verified validator (translation validation); a failed check stops the
-compiler. Passes 4b and 4c check what their analyses find in the same way,
-but go on without it where a check fails.
+compiler. Passes 4b, 4c and 9b check what their analyses find in the same
+way, but go on without it where a check fails.
 
 ## Pass 1: Flatten
 
@@ -353,8 +354,7 @@ computed the address of a member on its own. Pass 4b
   0.50 s in place of 0.67 s on RV32, and loops over arrays 0.8 times as long.
   The compile time is the same.
 - **Open.** Parameters stay in memory (pass 3 keeps only variables of blocks in
-  temporaries); the address of a variable is `sp` plus an offset only from pass
-  8 on, so it is still computed apart; blocks without objects in memory still
+  temporaries); blocks without objects in memory still
   move `sp`; a conversion to a 64-bit integer (`toInt`) stays, as the value
   could be a pointer; on RV64 the extension from 32 bits is two shifts, where
   `addiw` is one instruction.
@@ -735,6 +735,35 @@ OSDI 2014): no store to an object can reach a return address.
   steps of `FrameStep` and `FrameRun`; the simulation is in `FrameSim`
   and start-up in `FrameStart`. The check also rejects two functions of
   the same name, so that `Frame.sizes` gives each its own frame size.
+
+## Pass 9b: Fold
+
+Pass 8 makes the address of a variable `sp` plus an offset, in an operation of
+its own (`alui add d sp off`), and a load or store at `d` follows. That was
+one instruction in ten to fifteen. Pass 9b (`safecc.Compiler.Fold`, called by
+`Frame.trProg`) goes from the stack-pointer language to itself:
+
+- **Uses.** The base and the offset of such a sum go into the loads, stores,
+  copies and sums that use it, if the offset fits 12 bits; a copy of the
+  address becomes the sum. The facts go along edges to nodes with one
+  predecessor only: an address is made right before its use.
+- **Results that are not needed.** The sum becomes `d := d`, for which pass 10
+  emits nothing. (`jump 0` would do in pass 4b, but here it moves `sp` by 0,
+  which needs a proof that `sp` is a word.)
+- **Registers belong to the program**, not to an activation. So a register is
+  needed at a call if the function called, or its caller after it, may read
+  it. The pass tracks only the argument registers, all of which it takes to be
+  needed at calls and returns, and `t0` to `t3`. The check asks of every
+  function that it needs none of these four at its entry and after a call; so a
+  program with one function that fails stays as it is.
+- **Simulation** (`FoldProof`): one step for one step of the strict machine,
+  with equal memory and slots. Within a function the registers needed at the
+  node are the same, between functions all but `t0` to `t3`. The strict machine
+  also asks that no register holds a struct value; so the relation says this of
+  the target's registers, also of those that are not needed.
+- **Effect** (2026-12-29), in instructions executed: 12 % fewer for additions
+  of doubles on RV32 and 10 % on RV64, 18 % and 14 % for a loop over an array, 9 %
+  and 10 % for `tests/Heldout3/33_sci_nbody.c`.
 
 ## Pass 10: Emit
 

@@ -24,14 +24,14 @@ open StackProof (start_stack startup_frames)
 
 /-! ## The translated program -/
 
-/-- The body translation of `trProg`: the layout depends on the body only. -/
+/-- The body translation of `trFrames`: the layout depends on the body only. -/
 def trB (w r : Nat) (g : Graph) : Graph := trBody ⟨r, frameSize w r g⟩ g
 
-theorem trProg_eq {t : safecc.Target} {prog prog' : Stk.Program} (h : trProg t prog = .ok prog') :
+theorem trFrames_eq {t : safecc.Target} {prog prog' : Stk.Program} (h : trFrames t prog = .ok prog') :
     (prog.funs.map (·.name)).Nodup ∧ (∀ f ∈ prog.funs, funOk f.body = true) ∧
       prog' = Kit.mapProg (trB t.dataModel.sizeofPointer (room t.dataModel.sizeofPointer prog))
         prog := by
-  unfold trProg at h
+  unfold trFrames at h
   dsimp only at h
   by_cases hn : (prog.funs.map (·.name)).Nodup
   case neg => simp only [hn, decide_false, Bool.not_false, ↓reduceIte] at h; cases h
@@ -87,10 +87,10 @@ theorem mapCtx_fctx {ctx : Ctx Graph} (r : Nat) :
 /-- The translated program starts up as the original, with the translated
 functions. -/
 theorem startProgram_frame {t : safecc.Target} {prog prog' : Stk.Program} {pf : Platform}
-    {ctx : Ctx Graph} {m : Mem} {p : Pointer} (htr : trProg t prog = .ok prog')
+    {ctx : Ctx Graph} {m : Mem} {p : Pointer} (htr : trFrames t prog = .ok prog')
     (h : startProgram t prog pf = .ok (ctx, m, p)) :
     startProgram t prog' pf = .ok (fctx ctx (room t.dataModel.sizeofPointer prog), m, p) := by
-  obtain ⟨-, -, rfl⟩ := trProg_eq htr
+  obtain ⟨-, -, rfl⟩ := trFrames_eq htr
   obtain ⟨hdm, -⟩ := SelStart.start_sel h
   rw [Kit.startProgram_map, h]
   show Except.ok (Kit.mapCtx _ ctx, m, p) = _
@@ -124,7 +124,7 @@ same exit status and trace, and otherwise produces the same trace
 prefixes. The frames must fit the address space above `FB`. -/
 theorem frame_correct {t : safecc.Target} {prog prog' : Stk.Program} {pf : Platform}
     {top FB : Nat} {ctx : Ctx Graph} {m : Mem} {p : Pointer}
-    (ht : t ∈ safecc.Target.all) (htr : trProg t prog = .ok prog')
+    (ht : t ∈ safecc.Target.all) (htr : trFrames t prog = .ok prog')
     (hpf : pf.frame = sizes t prog) (hfb : top + bufEnd prog ≤ FB)
     (hX : FB + pf.frameRoom < 2 ^ t.xlen)
     (h : startProgram t prog (Stk.stackPlatform pf top) = .ok (ctx, m, p))
@@ -159,7 +159,7 @@ theorem frame_correct {t : safecc.Target} {prog prog' : Stk.Program} {pf : Platf
           (.int (Placement.sp top m.slots))).set Stk.gp (.int top)).set Stk.tp (.int FB)) [],
           Stk.initMem m (Placement.sp top m.slots)) tr) := by
   have hstart := startProgram_frame htr h
-  obtain ⟨hnd, hok, -⟩ := trProg_eq htr
+  obtain ⟨hnd, hok, -⟩ := trFrames_eq htr
   obtain ⟨hai, -, hmem, hdm, -⟩ := start_stack h
   obtain ⟨-, -, -, hsb, -⟩ := SelStart.start_sel h
   obtain ⟨hpl, hfr⟩ := start_platform h
