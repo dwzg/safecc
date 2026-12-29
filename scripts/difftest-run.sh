@@ -757,7 +757,7 @@ fi
   echo '  do {'
   echo '  for (unsigned i = 0; i < n; i++) {'
   echo '    if (s & 1) s = s * 3 + 1; else s = s / 2 + 7;'
-  for k in $(seq 1 10000); do
+  for k in $(seq 1 16000); do
     echo "    s = s * 5 + (s >> 3) + $k; if (s % 7 == 3) s ^= $k;"
   done
   echo '  }'
