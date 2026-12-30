@@ -1,5 +1,5 @@
 -- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
-import safecc.Front.Sem.ElabBStat
+import safecc.Front.Sem.ElabBExt
 
 /-!
 # The elaborator on statements
@@ -585,6 +585,11 @@ theorem lstmtClaim_succ (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat}
               · rw [htd] at hok'
                 rcases hst : lstatItem dm σ d with _ | σ3
                 · rw [hst] at hok'
+                  rcases hxt : lextItem dm σ d with _ | σ4
+                  rotate_left
+                  · exact (itemsC_extern hs (s := { s with line := l }) hxt hok ha1 hh1 htx hB hl2 heq hq
+                      heq2).unline
+                  rw [hxt] at hok'
                   simp only [Bool.and_eq_true] at hok'
                   obtain ⟨e, msg, -, -, rfl, -⟩ := lassertOk_some hok'.1
                   exact (itemsC_assert hs (s := { s with line := l }) hok'.1 hok'.2 ha1 hh1 htx hB hl2 heq hq
@@ -741,6 +746,8 @@ theorem scopeD_noTag {σ : PEnv} {d : Ast.Decl} (h : declTag d = false) :
             rw [declTag, h3] at h
             cases h
         · split
+          · rfl
+          split
           · simp [declTag] at h
           · rfl
 

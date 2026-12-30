@@ -81,6 +81,59 @@ theorem lfields_stats : ∀ {blk : Bool} {σ σ2 : PEnv} {members : List Ast.Str
     exact h2.trans (ldefine_stats h1)
 end
 
+theorem ldefine_file0 {blk : Bool} {σ σ1 : PEnv} {u : Bool} {tag : Option String}
+    {members : List Ast.StructDecl} (h : ldefine dm blk σ u tag members = some σ1) :
+    ∃ σ0 y c σ' ms, lfields dm blk σ0 members = some (σ', ms) ∧
+      σ'.defCore dm (if u then .union else .struct) y c ms = some σ1 ∧ σ0.file = σ.file := by
+  cases tag with
+  | some x =>
+    cases blk
+    · simp only [ldefine, Bool.false_eq_true, ↓reduceIte] at h
+      split at h
+      · split at h
+        · rename_i σ' ms hf
+          exact ⟨_, _, _, σ', ms, hf, h, rfl⟩
+        · cases h
+      · cases h
+    · simp only [ldefine, ↓reduceIte] at h
+      split at h
+      · cases h
+      · split at h
+        · rename_i σ' ms hf
+          exact ⟨_, _, _, σ', ms, hf, h, rfl⟩
+        · cases h
+  | none =>
+    unfold ldefine at h
+    split at h
+    · rename_i σ' ms hf
+      exact ⟨_, _, _, σ', ms, hf, h, rfl⟩
+    · cases h
+
+mutual
+/-- A definition of a structure or union type changes no object of
+file scope (§6.7.2.3p6). -/
+theorem ldefine_file : ∀ {blk : Bool} {σ σ1 : PEnv} {u : Bool} {tag : Option String}
+    {members : List Ast.StructDecl}, ldefine dm blk σ u tag members = some σ1 → σ1.file = σ.file
+  | blk, σ, σ1, u, tag, members, h => by
+    obtain ⟨σ0, y, c, σ', ms, hf, hd, h1⟩ := ldefine_file0 h
+    obtain ⟨_, _, _, p, E, _, _, rfl⟩ := defCore_some hd
+    exact (lfields_file hf).trans h1
+
+theorem lfields_file : ∀ {blk : Bool} {σ σ2 : PEnv} {members : List Ast.StructDecl}
+    {ms : List LMem}, lfields dm blk σ members = some (σ2, ms) → σ2.file = σ.file
+  | blk, σ, σ2, [], ms, h => by
+    simp only [lfields, Option.some.injEq, Prod.mk.injEq] at h
+    obtain ⟨rfl, rfl⟩ := h
+    rfl
+  | blk, σ, σ2, d :: rest, ms, h => by
+    obtain ⟨σ1, m, ms', hs, hr, -⟩ := lfields_cons h
+    have h2 := lfields_file hr
+    obtain ⟨d', _, _, _, _, -, -, -, -, -, hd⟩ := lfstep_some hs
+    rcases hd with ⟨rfl, -⟩ | ⟨u, tag, members, pre, -, rfl, h1, -, hlt⟩
+    · exact h2
+    exact h2.trans (ldefine_file h1)
+end
+
 theorem ldefine_fst0 {blk : Bool} {σ σ1 : PEnv} {u : Bool} {tag : Option String}
     {members : List Ast.StructDecl} (h : ldefine dm blk σ u tag members = some σ1) :
     ∃ σ0 y c σ' ms, lfields dm blk σ0 members = some (σ', ms) ∧
@@ -234,6 +287,17 @@ theorem ldefineT_stats {σ σ1 : PEnv} {u : Bool} {tag : Option String}
     · split <;> rfl
     · rfl
   exact (ldefine_stats h).trans (hr _ _)
+
+theorem ldefineT_file {σ σ1 : PEnv} {u : Bool} {tag : Option String}
+    {members : List Ast.StructDecl} (h : ldefineT dm σ u tag members = some σ1) :
+    σ1.file = σ.file := by
+  have hr : ∀ k o, (σ.reopen k o).file = σ.file := by
+    intro k o
+    unfold PEnv.reopen
+    split
+    · split <;> rfl
+    · rfl
+  exact (ldefine_file h).trans (hr _ _)
 
 theorem ldefineT_fst {σ σ1 : PEnv} {u : Bool} {tag : Option String}
     {members : List Ast.StructDecl} (h : ldefineT dm σ u tag members = some σ1) :
@@ -1587,6 +1651,8 @@ theorem statsI_fnsIn {F : List String} : ∀ (σ : PEnv) (nm : String → Option
       · exact FnsIn.bind (σ := PEnv.nextStat _) h1 (fun _ _ _ e => by cases e)
       · exact statsI_fnsIn _ _ rest (FnsIn.bind (σ := PEnv.nextStat _) h1
           (fun _ _ _ e => by cases e)) o ho
+    split at ho
+    · exact statsI_fnsIn _ _ rest (h.bind (fun _ _ _ e => by cases e)) o ho
     · split at ho
       · exact statsI_fnsIn σ nm rest h o ho
       · cases ho

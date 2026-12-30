@@ -137,10 +137,22 @@ structure PEnv where
   every execution of its declaration, as the object lives during the
   whole execution of the program. -/
   stats : String → Option Pointer := fun _ => none
+  /-- The objects of file scope that are in scope at the function whose body is
+  executed (`PEnv.fileObjs`), each with its type, the qualifiers of that and its
+  pointer: a declaration of the identifier with `extern` in a block denotes the
+  object (§6.2.2p2, p4), also where an inner declaration hides it (§6.2.1p4). -/
+  file : String → Option (CType × Qual × Pointer) := fun _ => none
   /-- The storage the implementation uses for each operation on floating
   types (`FpStore`): the dead objects it leaves behind. No value depends on
   it, nor whether the behaviour is defined (`fpRun_indep`, `fpRun_undef`). -/
   fst : FpStore := fun _ _ => none
+
+/-- The objects among the identifiers in scope, each with its type, qualifiers
+and pointer: at a function definition, those of file scope (`PEnv.file`). -/
+def PEnv.fileObjs (σ : PEnv) (x : String) : Option (CType × Qual × Pointer) :=
+  match σ.ids x with
+  | some (.obj t c p) => some (t, c, p)
+  | _ => none
 
 /-- The typedef names in scope (§6.7.8p3): for each, the type it names
 and the qualifiers of that type (§6.7.3). An identifier that an inner

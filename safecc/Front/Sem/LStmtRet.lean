@@ -159,6 +159,7 @@ theorem LItems.retConvd {σ : PEnv} {ps : List Pointer} {m : Mem} {items : List 
   | .tdefD _ h => h.retConvd
   | .assertD h => h.retConvd
   | .statD hd h => lstatItem_ret hd ▸ h.retConvd
+  | .extD hd h => lextItem_ret hd ▸ h.retConvd
   | .decl _ _ h => h.retConvd
   | .declErr _ _ => retConvd_lofErr
   | .declI _ _ h => h.retConvd

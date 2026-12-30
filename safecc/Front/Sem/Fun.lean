@@ -391,7 +391,7 @@ def LFun.env (f : LFun) (sigs : String → Option (CType × List CType))
     (call : String → List SV → Mem → Except Err (Option SV × Mem)) (ps : List Pointer)
     (fst : FpStore := fun _ _ => none) (pf : Platform := {}) : PEnv :=
   (f.params.zip ps).foldl (fun σ (xt, p) => σ.bind xt.1 (.obj xt.2 { const := f.consts.contains xt.1 } p))
-    { f.σ with ret := f.ret, call := call, sigs := sigs, fst := fst, pf := pf }
+    { f.σ with ret := f.ret, call := call, sigs := sigs, fst := fst, pf := pf, file := f.σ.fileObjs }
 
 /-- A call of the function `f`, of the name `g`, with the arguments `vs`
 in the memory `m` returns the value `v`, if any, and the memory `m'`,
@@ -461,7 +461,7 @@ def lfunOk (dm : DataModel) (σ : PEnv) (ret : CType) (params : List (String × 
   lretTy σ.tags ret && decide (params.length ≤ 8) && decide (params.map (·.1)).Nodup &&
     params.all (fun xt => valTy xt.2 && ldeclOk dm σ xt.1 xt.2) &&
     litemsOk dm (params.foldl (fun σ xt => σ.bind xt.1 (.obj xt.2 { const := consts.contains xt.1 } default))
-      { σ with ret := ret, here := [] }) body
+      { σ with ret := ret, here := [], file := σ.fileObjs }) body
 
 /-- The declarator of a declaration of a function of the fragment that
 returns a pointer to a function, `T (*x(params))(params')`, as `lfunDecl`
@@ -978,16 +978,20 @@ def statsI (dm : DataModel) (σ : PEnv) (nm : String → Option String) :
                   ((σ1.stats (Elab.statName x σ1.ntag)).getD default)))
                   (nmBind nm x (some (Elab.statName x σ1.ntag))) rest
             | none =>
-              match d with
-              | .assert .. => statsI dm σ nm rest
-              | .decl .. => []
+              match lextDecl dm σ d with
+              | some (x, t, c) => statsI dm (σ.bind x (.obj t c (((σ.file x).map (·.2.2)).getD default)))
+                  (nmBind nm x (some x)) rest
+              | none =>
+                match d with
+                | .assert .. => statsI dm σ nm rest
+                | .decl .. => []
 end
 
 /-- The identifiers in the body of a function as `lfunOk` reads it: those
 of `σ`, and the parameters. -/
 def lfunIn (σ : PEnv) (ret : CType) (params : List (String × CType)) (consts : List String) : PEnv :=
   params.foldl (fun σ xt => σ.bind xt.1 (.obj xt.2 { const := consts.contains xt.1 } default))
-    { σ with ret := ret, here := [] }
+    { σ with ret := ret, here := [], file := σ.fileObjs }
 
 /-- The scope of the body of a function is the same in the same scopes,
 whatever the function returns. -/
@@ -1358,6 +1362,17 @@ def litemIds : Ast.BlockItem → List (String × Bool)
   | .decl _ d => lblockIds d
   | .stmt .. => []
 
+/-- The identifiers that a block item declares with `extern` (§6.2.2p4). -/
+def litemLinks : Ast.BlockItem → List String
+  | .decl _ (.decl specs ds) =>
+    if hasStorage "extern" specs then ds.filterMap fun | ⟨.mk _ dd, _⟩ => ddName dd else []
+  | _ => []
+
+/-- Whether no identifier of `ids`, those declared in one scope without linkage,
+is declared there with `extern` among the block items `items` (§6.7p3). -/
+def llinksOk (ids : List (String × Bool)) (items : List Ast.BlockItem) : Bool :=
+  (items.flatMap litemLinks).all fun x => ids.all fun p => p.1 != x
+
 /-- Whether no identifier of `ids`, those declared in one scope without
 linkage, each with whether it is a typedef name, is declared twice
 there (§6.7p3), but a typedef name, which may be declared again as a
@@ -1368,10 +1383,10 @@ def lidsOk (ids : List (String × Bool)) : Bool :=
 
 mutual
 /-- Whether each block of `s` declares no identifier twice without
-linkage (`lidsOk`, §6.7p3): a compound statement (§6.8.2), and the
+linkage (`lidsOk`, §6.7p3), nor one with `extern` too (`llinksOk`): a compound statement (§6.8.2), and the
 declaration of a `for` statement, whose scope is the loop (§6.8.5p5). -/
 def lscopesOk : Ast.Stmt → Bool
-  | .compound items => lidsOk (items.flatMap litemIds) && lscopesOkI items
+  | .compound items => lidsOk (items.flatMap litemIds) && llinksOk (items.flatMap litemIds) items && lscopesOkI items
   | .forDecl d _ _ b => lidsOk (lblockIds d) && lscopesOk b
   | .labeled _ b | .case _ b | .default b | .ifThen _ b | .switch _ b | .while _ b
   | .doWhile b _ | .for _ _ _ b => lscopesOk b
@@ -1396,7 +1411,8 @@ whose scope it is (§6.2.1p4, §6.9.1p9). -/
 def lbodyOk (ret : CType) (params : List (String × CType)) (body : List Ast.BlockItem) : Bool :=
   ljumpsOkI ret false false body && decide (llabelsI body).Nodup &&
     (lgotosI body).all (· ∈ llabelsI body) &&
-    lidsOk (params.map (fun p => (p.1, false)) ++ body.flatMap litemIds) && lscopesOkI body
+    lidsOk (params.map (fun p => (p.1, false)) ++ body.flatMap litemIds) &&
+    llinksOk (params.map (fun p => (p.1, false)) ++ body.flatMap litemIds) body && lscopesOkI body
 
 /-- What a constant expression (§6.6) is: an arithmetic constant
 expression (§6.6p8) or an address constant (§6.6p9). -/

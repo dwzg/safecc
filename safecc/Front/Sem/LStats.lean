@@ -147,9 +147,12 @@ theorem statsI_stats : ∀ (σ : PEnv) (nm : String → Option String) (items : 
           · simp only [Option.map_none]
             rw [lstatDecl_stats]
             rcases hs : lstatDecl dm σ d with _ | ⟨σ1, x, t, c, i⟩ <;> rw [hs] at h
-            · cases d with
-              | assert => exact statsI_stats σ nm rest h
-              | decl => rfl
+            · simp only [Option.map_none, lextDecl_sim (stats_sim S σ)]
+              rcases hx : lextDecl dm σ d with _ | ⟨x, t, c⟩ <;> rw [hx] at h
+              · cases d with
+                | assert => exact statsI_stats σ nm rest h
+                | decl => rfl
+              · exact statsI_stats (σ.bind x _) _ rest h
             · simp only [Option.map_some]
               have e1 := (lstatDecl_stats_eq hs).1
               have h0 : S (Elab.statName x σ1.ntag) = σ1.stats (Elab.statName x σ1.ntag) := by
@@ -267,6 +270,13 @@ theorem statsI_facts : ∀ (σ : PEnv) (nm : String → Option String) (items : 
         refine ⟨h1.trans ec, ?_⟩
         rw [← (tagsI_sim (σ1.nextStat.bind_sim x _ c _ default) rest).tags]
         exact h2
+    split at h
+    · rename_i x t c hx
+      obtain ⟨h1, h2⟩ := statsI_facts _ _ rest o h
+      rw [scopeD_extern hx]
+      refine ⟨h1, ?_⟩
+      rw [← (tagsI_sim (σ.bind_sim x _ c _ default) rest).tags]
+      exact h2
     · split at h
       · rw [scopeD_assert]; exact statsI_facts σ _ rest o h
       · cases h
@@ -279,7 +289,7 @@ theorem lfunIn_stats (S : String → Option Pointer) (σ : PEnv) (ret : CType)
   suffices h : ∀ (l : List (String × CType)) (τ : PEnv),
       l.foldl (fun σ xt => σ.bind xt.1 (.obj xt.2 { const := cs.contains xt.1 } default)) { τ with stats := S } =
         { l.foldl (fun σ xt => σ.bind xt.1 (.obj xt.2 { const := cs.contains xt.1 } default)) τ with stats := S } from
-    h params { σ with ret := ret, here := [] }
+    h params { σ with ret := ret, here := [], file := σ.fileObjs }
   intro l
   induction l with
   | nil => intro τ; rfl

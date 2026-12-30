@@ -1667,6 +1667,57 @@ theorem DevOk.refl (pf : Platform) : DevOk pf pf := fun _ _ h => ⟨h, fun _ => 
 /-- Without devices there is nothing to agree on. -/
 theorem DevOk.none (pf : Platform) : DevOk {} pf := fun _ _ h => by simp [inDevice] at h
 
+/-- The type that the declarations of the translation unit give the object
+with the core name `c` (§6.2.7p4), but for a name with a `.`, as those of the
+objects with static storage duration that blocks declare have
+(`Elab.statName`). -/
+def fileTy (s : Elab.St) (c : Ident) : Option QType :=
+  if dotted c then none else (s.objs.find? fun o => o.name == c && o.unit == s.unit).map (·.ty)
+
+theorem fileTy_prog {s s' : Elab.St} (h : progOf s' = progOf s) : fileTy s' = fileTy s := by
+  simp only [progOf, Prod.mk.injEq] at h
+  funext c
+  simp only [fileTy, h]
+
+theorem fileTy_eq {s s' : Elab.St} (ho : s'.objs = s.objs) (hu : s'.unit = s.unit) :
+    fileTy s' = fileTy s := by
+  funext c
+  simp only [fileTy, ho, hu]
+
+/-- The object that `fileTy` gives the type of is the one that a declaration of
+the core name finds (`Elab.St.objIdx`). -/
+theorem fileTy_objIdx {s : Elab.St} {c : Ident} {T : QType} (hc : dotted c = false) :
+    fileTy s c = some T ↔ ∃ i, s.objIdx c = some i ∧ ∃ h : i < s.objs.size, s.objs[i].ty = T := by
+  simp only [fileTy, hc, Bool.false_eq_true, ↓reduceIte, Option.map_eq_some_iff,
+    Array.find?_eq_some_iff_getElem, Elab.St.objIdx, Array.findIdx?_eq_some_iff_getElem]
+  constructor
+  · rintro ⟨g, ⟨hp, i, hi, rfl, hj⟩, rfl⟩
+    exact ⟨i, ⟨hi, hp, fun j hji => by
+      have h0 := hj j hji
+      revert h0
+      generalize (s.objs[j].name == c && s.objs[j].unit == s.unit) = b
+      cases b <;> simp⟩, hi, rfl⟩
+  · rintro ⟨i, ⟨hi, hp, hj⟩, -, rfl⟩
+    exact ⟨_, ⟨hp, i, hi, rfl, fun j hji => by
+      have h0 := hj j hji
+      revert h0
+      generalize (s.objs[j].name == c && s.objs[j].unit == s.unit) = b
+      cases b <;> simp⟩, rfl⟩
+
+/-- The objects `F` of file scope (`PEnv.file`) are the elaborator's: the
+identifier has linkage (§6.2.2), and its core name is its own, with the type
+that its declarations give (`fileTy`), at the pointer the core program has. -/
+def FileOk (F : String → Option (CType × Qual × Pointer)) (s : Elab.St) (ctx : Ctx Stmt) : Prop :=
+  ∀ x t c p, F x = some (t, c, p) → (∃ b, s.links.lookup x = some (x, b)) ∧
+    s.isGlobalName x = true ∧
+    (dotted x = false → fileTy s x = some { ty := t, const := c.const, volatile := c.volatile }) ∧
+    ctx.globals.lookup x = some p
+
+theorem FileOk.congr {F : String → Option (CType × Qual × Pointer)} {s s' : Elab.St} {ctx : Ctx Stmt}
+    (h : FileOk F s ctx) (hl : s'.links = s.links) (hg : ∀ c, s'.isGlobalName c = s.isGlobalName c)
+    (ht : fileTy s' = fileTy s) : FileOk F s' ctx := fun x t c p hx => by
+  rw [hl, hg, ht]; exact h x t c p hx
+
 /-- The elaborator's scopes agree with the identifiers of the surface
 semantics, and the core environment with the objects; the elaborator
 and the core program have the structure and union types of the surface
@@ -1751,6 +1802,8 @@ structure PAgrees (dm : DataModel) (σ : PEnv) (s : Elab.St) (ctx : Ctx Stmt) (e
   /-- The storage of an operation on floating types is that of the call
   that computes it (`callStore`), where the semantics has one. -/
   fst : StoreOk ctx σ.fst
+  /-- The objects of file scope are the elaborator's (§6.2.2p2). -/
+  file : FileOk σ.file s ctx
 
 /-- What the elaborator has of the program tells which names are those of
 its objects and functions. -/
@@ -1776,7 +1829,8 @@ theorem PAgrees.keep {s s' : Elab.St} (h : PAgrees dm σ s ctx env) (hk : PKeeps
     by rw [show s'.composites = s.composites from congrArg (·.2.2.2.2.2.1) hk.prog, hk.dm]; exact h.comps,
     by rw [show s'.composites = s.composites from congrArg (·.2.2.2.2.2.1) hk.prog]; exact h.impl,
     by rw [hk.dm]; exact h.complete, h.qdef, by rw [hk.ids]; exact h.tdef,
-    by rw [hk.dm]; exact h.sigs, fun c hc => h.envg c (by rwa [isGlobalName_prog hk.prog] at hc), h.stat, h.fst⟩
+    by rw [hk.dm]; exact h.sigs, fun c hc => h.envg c (by rwa [isGlobalName_prog hk.prog] at hc), h.stat, h.fst,
+    h.file.congr (congrArg (·.2.2.2.2.1) hk.prog) (isGlobalName_prog hk.prog) (fileTy_prog hk.prog)⟩
 
 mutual
 theorem objTy_ext {E E' : TypeEnv} (hx : TExt E E') : ∀ t, objTy E t = true → objTy E' t = true
@@ -1823,13 +1877,6 @@ theorem tdTy_ext {E E' : TypeEnv} (hx : TExt E E') {t : CType} {c : Qual} (h : t
   simp only [tdTy, Bool.or_eq_true, Bool.and_eq_true] at h ⊢
   exact h.imp (fun h => h.imp_left fun h => h.imp (objTy_ext hx t) fun h => ⟨fnTy_ext hx t h.1, h.2⟩) (flexTy_ext hx t)
 
-/-- The type that the declarations of the translation unit give the object
-with the core name `c` (§6.2.7p4), but for a name with a `.`, as those of the
-objects with static storage duration that blocks declare have
-(`Elab.statName`). -/
-def fileTy (s : Elab.St) (c : Ident) : Option QType :=
-  if dotted c then none else (s.objs.find? fun o => o.name == c && o.unit == s.unit).map (·.ty)
-
 /-- What the elaborator has of the program but for its structure and
 union types, and for its objects only which names they may have
 (`Elab.St.isGlobalName`) and the types of those of file scope (`fileTy`): a
@@ -1842,8 +1889,8 @@ def progOf' (s : Elab.St) : (Ident → Bool) × Array FunSig × Array FunDef × 
 
 theorem progOf'_eq {s s' : Elab.St} (h : progOf s' = progOf s) : progOf' s' = progOf' s := by
   have hg : s'.isGlobalName = s.isGlobalName := funext (isGlobalName_prog h)
+  have ht := fileTy_prog h
   simp only [progOf, Prod.mk.injEq] at h
-  have ht : fileTy s' = fileTy s := funext fun c => by simp only [fileTy, h]
   simp only [progOf', hg, ht, h]
 
 /-- The structure and union types of the elaborator are those of the
@@ -1962,7 +2009,11 @@ theorem PAgrees.adopt {σ' : PEnv} {s s' : Elab.St} (h : PAgrees dm σ s ctx env
     fun c hc => h.envg c (by rwa [show s'.isGlobalName c = s.isGlobalName c from
       congrFun (congrArg (·.1) hk.prog) c] at hc),
     by rw [show σ'.stats = σ.stats by rw [hk.same]; rfl]; exact h.stat,
-    by rw [show σ'.fst = σ.fst by rw [hk.same]; rfl]; exact h.fst⟩
+    by rw [show σ'.fst = σ.fst by rw [hk.same]; rfl]; exact h.fst,
+    by
+      rw [show σ'.file = σ.file by rw [hk.same]; rfl]
+      exact h.file.congr (congrArg (·.2.2.2.2.1) hk.prog) (congrFun (congrArg (·.1) hk.prog))
+        (congrArg (·.2.2.2.2.2.2.2.2) hk.prog)⟩
 
 /-- What the elaborator gives for an expression of the fragment of the
 classification `c`: an lvalue that evaluates to the pointer to its

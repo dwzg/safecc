@@ -1437,7 +1437,7 @@ theorem PEnv.erase_bind (σ : PEnv) (x : String) (t : CType) (c : Qual) :
 
 theorem PEnv.erase_bind_erase (σ : PEnv) (x : String) (t : CType) (c : Qual) :
     (σ.erase.bind x (.obj t c default)).erase = (σ.bind x (.obj t c default)).erase := by
-  simp only [PEnv.erase, PEnv.bind]
+  simp only [PEnv.erase, PEnv.bind, Option.map_map, Function.comp_def]
   congr 1
   funext y
   split
@@ -1604,6 +1604,25 @@ theorem lstatItem_erase (σ : PEnv) (d : Ast.Decl) :
           PEnv.erase_erase]
       · rfl
 
+/-- Nor does a declaration of an object with `extern`. -/
+theorem lextItem_erase (σ : PEnv) (d : Ast.Decl) :
+    (lextItem dm σ.erase d).map PEnv.erase = (lextItem dm σ d).map PEnv.erase := by
+  unfold lextItem
+  rw [lextDecl_sim σ.erase_sim d]
+  rcases lextDecl dm σ d with _ | ⟨x, t, c⟩
+  · rfl
+  · dsimp only
+    rw [show σ.erase.file x = (σ.file x).map fun r => (r.1, r.2.1, default) from rfl]
+    rcases σ.file x with _ | ⟨t', c', p⟩
+    · rfl
+    · have hl : ldeclOk dm σ.erase x t = ldeclOk dm σ x t := ldeclOk_erase ..
+      by_cases hk : (t' == t && c' == c && ldeclOk dm σ x t && !Elab.dotted x) = true
+      · have hk' : (t' == t && c' == c && ldeclOk dm σ.erase x t && !Elab.dotted x) = true := by rw [hl]; exact hk
+        simp only [Option.map_some, ite_eq_left hk, ite_eq_left hk']
+        rw [PEnv.erase_bind_erase, PEnv.erase_bind_obj σ x t c p]
+      · have hk' : ¬(t' == t && c' == c && ldeclOk dm σ.erase x t && !Elab.dotted x) = true := by rw [hl]; exact hk
+        simp only [Option.map_some, ite_eq_right hk, ite_eq_right hk', Option.map_none]
+
 theorem lswOk_erase (c : Ast.Expr) (b : Ast.Stmt) : lswOk dm σ.erase c b = lswOk dm σ c b := by
   have hl : ∀ k, swLabels dm k σ.erase b = swLabels dm k σ b := fun k => swLabels_sim dm k σ.erase_sim b
   simp only [lswOk, swKind, qty_erase, hl]
@@ -1683,7 +1702,12 @@ theorem litemsOk_erase : ∀ (σ : PEnv) (items : List Ast.BlockItem),
             rcases h5 : lstatItem dm σ.erase d with _ | σ3' <;>
               rcases h6 : lstatItem dm σ d with _ | σ3 <;> simp only [h5, h6, Option.map_none,
                 Option.map_some, reduceCtorEq, Option.some.injEq] at e2 ⊢
-            · rw [lassertOk_sim σ.erase_sim, litemsOk_erase σ rest]
+            · have e3 := lextItem_erase (dm := dm) σ d
+              rcases h7 : lextItem dm σ.erase d with _ | σ4' <;>
+                rcases h8 : lextItem dm σ d with _ | σ4 <;> simp only [h7, h8, Option.map_none,
+                  Option.map_some, reduceCtorEq, Option.some.injEq] at e3 ⊢
+              · rw [lassertOk_sim σ.erase_sim, litemsOk_erase σ rest]
+              · rw [← litemsOk_erase σ4' rest, e3, litemsOk_erase σ4 rest]
             rw [← litemsOk_erase σ3' rest, e2, litemsOk_erase σ3 rest]
           · rw [← litemsOk_erase σ2' rest, e', litemsOk_erase σ2 rest]
         · rw [← litemsOk_erase σ1' rest, e, litemsOk_erase σ1 rest]

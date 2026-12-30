@@ -256,7 +256,10 @@ def evalI : Nat → PEnv → List Pointer → Mem → List Ast.BlockItem → Opt
           | none =>
             match lstatItem dm σ d with
             | some σ1 => evalIR n σ1 ps m rest t
-            | none => .error .stuck
+            | none =>
+              match lextItem dm σ d with
+              | some σ1 => evalIR n σ1 ps m rest t
+              | none => .error .stuck
 
 /-- `evalR` for block items (`LItemsRun`, §6.8.6.1p2). -/
 def evalIR : Nat → PEnv → List Pointer → Mem → List Ast.BlockItem → Option Tgt → Except Halt LRes
@@ -647,7 +650,9 @@ theorem evalI_step {n : Nat} (ih : EvalOk dm n) (σ : PEnv) (ps : List Pointer) 
           · exact .tdefD ‹_› (ihIR _ _ _ _ _ _ h)
           · split at h
             · exact .statD ‹_› (ihIR _ _ _ _ _ _ h)
-            · cases h
+            · split at h
+              · exact .extD ‹_› (ihIR _ _ _ _ _ _ h)
+              · cases h
 
 theorem evalIR_step {n : Nat} (ih : EvalOk dm n) (σ : PEnv) (ps : List Pointer) (m : Mem)
     (items : List Ast.BlockItem) (t : Option Tgt) (r : LRes)

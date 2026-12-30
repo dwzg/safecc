@@ -1515,3 +1515,17 @@ edit safecc/Front/Sem/PEff.lean
 edit safecc/Front/Elab/Expr.lean
 -      | some t => !t.const && !t.volatile && compatible t.ty ct
 +      | some t => compatible t.ty ct
+
+mutant spec-extern-visible
+kind spec
+what a declaration with extern in a block denotes the object that is visible there (§6.2.2p4, §6.2.1p4)
+follow the elaborator finds the object by its linkage
+edit safecc/Front/Sem/LStmt.lean
+-    match σ.file x with
++    match σ.fileObjs x with
+edit safecc/Front/Elab/Stmt.lean
+-          | _ => di.ty) else ty
++          | _ => di.ty) else ty
++        let c := match vis with
++          | some (.var c' _ _) => c'
++          | _ => c

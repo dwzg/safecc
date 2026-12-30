@@ -207,6 +207,7 @@ import safecc.Front.Sem.ElabDecl
 import safecc.Front.Sem.ElabInit
 import safecc.Front.Sem.ElabLStmt
 import safecc.Front.Sem.ElabBStat
+import safecc.Front.Sem.ElabBExt
 import safecc.Front.Sem.ElabClaim
 import safecc.Front.Sem.Fun
 import safecc.Front.Sem.Eval

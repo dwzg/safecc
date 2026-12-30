@@ -94,6 +94,8 @@ inductive LoopTurns : PEnv → List Pointer → Mem → List Ast.BlockItem → N
       LoopTurns (σ.bind x (.tdef t c)) ps m rest n m' → LoopTurns σ ps m (.decl l d :: rest) n m'
   | statD {σ ps m l d rest σ1 n m'} : lstatItem dm σ d = some σ1 →
       LoopTurns σ1 ps m rest n m' → LoopTurns σ ps m (.decl l d :: rest) n m'
+  | extD {σ ps m l d rest σ1 n m'} : lextItem dm σ d = some σ1 →
+      LoopTurns σ1 ps m rest n m' → LoopTurns σ ps m (.decl l d :: rest) n m'
   | assertD {σ ps m l e msg rest n m'} : LoopTurns σ ps m rest n m' →
       LoopTurns σ ps m (.decl l (.assert e msg) :: rest) n m'
 end

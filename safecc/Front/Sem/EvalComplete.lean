@@ -196,6 +196,11 @@ theorem completeI : ∀ {σ : PEnv} {ps : List Pointer} {m : Mem} {items : List 
       have hl := ldecl_lstatItem h0
       obtain ⟨specs, ds, rfl⟩ := lstatItem_storage h0
       simp [evalI, hl, ltdef, h0, e1]
+  | _, _, _, _, _, _, .extD h0 h1 =>
+    .one (completeIR h1) fun k e1 => by
+      have hl := ldecl_lextItem h0
+      obtain ⟨specs, ds, rfl⟩ := lextItem_storage h0
+      simp [evalI, hl, ltdef, lstatItem_ext, h0, e1]
 
 theorem completeIR : ∀ {σ : PEnv} {ps : List Pointer} {m : Mem} {items : List Ast.BlockItem} {t : Option Tgt}
     {r : LRes}, LItemsRun dm σ ps m items t r → Evt (fun n => evalIR dm n σ ps m items t) r

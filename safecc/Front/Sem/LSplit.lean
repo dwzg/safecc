@@ -362,6 +362,14 @@ theorem lstatItem_single {dm : DataModel} {σ σ1 : PEnv} {d : Ast.Decl}
       rcases hpre with rfl | rfl <;> simp [specsSingle, specSingle, defBlock_single hb])
     simp [declSingle, specsSingle, specSingle, hs, hl]
 
+/-- A declaration of the fragment in a block with `extern` has one declarator. -/
+theorem lextItem_single {dm : DataModel} {σ σ1 : PEnv} {d : Ast.Decl}
+    (h : lextItem dm σ d = some σ1) : declSingle d = true := by
+  obtain ⟨x, t, c, p, h1, -⟩ := lextItem_some h
+  obtain ⟨specs, ds, rfl, h3⟩ := lextDecl_some h1
+  obtain ⟨hl, hs⟩ := ldecl_specs h3
+  simp_all [declSingle, specsSingle, specSingle]
+
 /-- The block items after a declaration of block items of the fragment
 are of the fragment, with some identifiers; and the declaration has at
 most one declarator. -/
@@ -394,9 +402,12 @@ theorem litemsOk_declSingle {dm : DataModel} {σ : PEnv} {l : Nat} {d : Ast.Decl
         · split at h
           · rename_i he
             exact ⟨lstatItem_single he, _, h⟩
-          · simp only [Bool.and_eq_true] at h
-            obtain ⟨e, msg, -, -, rfl, -⟩ := lassertOk_some h.1
-            exact ⟨rfl, _, h.2⟩
+          · split at h
+            · rename_i he
+              exact ⟨lextItem_single he, _, h⟩
+            · simp only [Bool.and_eq_true] at h
+              obtain ⟨e, msg, -, -, rfl, -⟩ := lassertOk_some h.1
+              exact ⟨rfl, _, h.2⟩
 
 mutual
 /-- A statement of the fragment has declarations with at most one

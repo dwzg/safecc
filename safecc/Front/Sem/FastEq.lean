@@ -2117,6 +2117,16 @@ theorem lstatItem_call {dm : DataModel} {σ σ1 : PEnv} {d : Ast.Decl} (h : lsta
   obtain ⟨d', h2, -⟩ := lstatDecl_some h1
   rw [lstatTy_eq h2]; rfl
 
+theorem lextItem_call {dm : DataModel} {σ σ1 : PEnv} {d : Ast.Decl} (h : lextItem dm σ d = some σ1) :
+    σ1.call = σ.call := by
+  obtain ⟨x, t, c, p, -, -, -, -, rfl⟩ := lextItem_some h
+  rfl
+
+theorem lextItem_fst {dm : DataModel} {σ σ1 : PEnv} {d : Ast.Decl} (h : lextItem dm σ d = some σ1) :
+    σ1.fst = σ.fst := by
+  obtain ⟨x, t, c, p, -, -, -, -, rfl⟩ := lextItem_some h
+  rfl
+
 theorem lenumerators_fst {dm : DataModel} : ∀ {σ σ1 : PEnv} {items : List Ast.Enumerator} {next : Int},
     lenumerators dm σ items next = some σ1 → σ1.fst = σ.fst
   | _, _, [], _, h => by cases h; rfl
@@ -2231,13 +2241,25 @@ theorem evalI_eq {n : Nat} (ih : EvalEq dm fs c n) (hc : CallsEq c σ.call) (ps 
                 haveI := StEq.of (fs := fs) (σ' := σ1) (σ := σ) (lstatItem_fst h2)
                 exact ih.ir (by rw [lstatItem_call h2]; exact hc) ps m rest _
             | none =>
-              dsimp only
-              split
-              · exact (hn1 _ _ rfl).elim
-              · exact (hn2 _ _ _ _ rfl).elim
-              · exact (hn3 _ _ _ rfl).elim
-              · exact (hn4 _ _ rfl).elim
-              · simp only [h1, h2]; rfl
+              cases h3 : lextItem dm σ d with
+              | some σ1 =>
+                dsimp only
+                split
+                · exact (hn1 _ _ rfl).elim
+                · exact (hn2 _ _ _ _ rfl).elim
+                · exact (hn3 _ _ _ rfl).elim
+                · exact (hn4 _ _ rfl).elim
+                · simp only [h1, h2, h3]
+                  haveI := StEq.of (fs := fs) (σ' := σ1) (σ := σ) (lextItem_fst h3)
+                  exact ih.ir (by rw [lextItem_call h3]; exact hc) ps m rest _
+              | none =>
+                dsimp only
+                split
+                · exact (hn1 _ _ rfl).elim
+                · exact (hn2 _ _ _ _ rfl).elim
+                · exact (hn3 _ _ _ rfl).elim
+                · exact (hn4 _ _ rfl).elim
+                · simp only [h1, h2, h3]; rfl
 
 theorem evalAll_eq : ∀ n, EvalEq dm fs c n
   | 0 => ⟨fun _ _ _ _ => rfl, fun _ _ _ _ => rfl, fun _ _ _ _ _ => rfl, fun _ _ _ _ _ => rfl⟩

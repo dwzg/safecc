@@ -292,7 +292,10 @@ def evalI : Nat → PEnv → List Pointer → FMem → List Ast.BlockItem → Op
           | none =>
             match lstatItem dm σ d with
             | some σ1 => evalIR n σ1 ps m rest t
-            | none => .error .stuck
+            | none =>
+              match lextItem dm σ d with
+              | some σ1 => evalIR n σ1 ps m rest t
+              | none => .error .stuck
 
 /-- `Sem.evalIR`, on an `FMem`. -/
 def evalIR : Nat → PEnv → List Pointer → FMem → List Ast.BlockItem → Option Tgt → Except Halt Res

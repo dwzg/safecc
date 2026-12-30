@@ -534,7 +534,7 @@ theorem PAgrees.bindStat {σ : PEnv} {ctx : Ctx Stmt} {env : C.Env} {s : Elab.St
   refine ⟨h.dm, h.guard, fun y t' c' p' hy => ?_, fun y v hy => ?_, h.tenv, h.ctenv, h.dev, h.pos,
     h.bits, h.bitsOk, h.bitsIn, h.flex, h.quals, h.ret, fun y t' c' p' hy => ?_, ?_, h.stag, h.lay,
     fun y g r ps hy => ?_, h.cnt, h.comps, h.impl, h.complete, h.qdef,
-    h.tdef.bind h.scope x _ _ (fun _ _ e => by cases e), h.sigs, h.envg, h.stat, h.fst⟩
+    h.tdef.bind h.scope x _ _ (fun _ _ e => by cases e), h.sigs, h.envg, h.stat, h.fst, h.file⟩
   · simp only [findSome_bindIds h.scope]
     rw [hb] at hy
     by_cases hyx : y = x
@@ -635,6 +635,7 @@ theorem PAgrees.statMid {s : Elab.St} (h : PAgrees dm σ s ctx env) {x : String}
   have h1 : PAgrees dm σ.nextStat { Front.Sem.statMid s x t c ib with ids := s.ids } ctx env :=
     h.retype rfl rfl rfl rfl (TExt.refl _) h.ctenv rfl rfl rfl rfl rfl hgl h.stag
       (h.tyAg.nextStat rfl rfl rfl rfl rfl rfl rfl)
+      (hft := fileTy_push (s := s) rfl rfl (dotted_statName _ _))
   have h2 := h1.bindStat (x := x) (t := t) (c := c) (core := statName x s.tagCount) (p := p)
     (isGlobalName_statName _ _ _) (by rw [h.cnt]; exact hp)
   exact h2
@@ -821,6 +822,10 @@ theorem statDecl_state (hs : PSane dm) (hc : ctx.dm = dm) {σ2 : PEnv} {S s2 : E
       simp only [Elab.St.isGlobalName]
       rw [show s9.objs = S.objs.push _ from hobj, Array.any_push, Array.any_push, hg]
       rfl
+    have hft9 : ∀ g : GlobalObj, dotted g.name = true →
+        fileTy { s9 with objs := S.objs.push g } = fileTy s9 := fun g hg =>
+      (fileTy_push (s := { s9 with objs := S.objs }) (s' := { s9 with objs := S.objs.push g }) rfl rfl hg).trans
+        (fileTy_push (s := { s9 with objs := S.objs }) hobj rfl (dotted_statName x S.tagCount)).symm
     have hA : ∀ env', PAgrees dm σ2 S ctx env' → PAgrees dm (σ2.nextStat.bind x (.obj ty' c p))
         { s9 with
           objs := S.objs.push { gobj (statName x S.tagCount) ⟨t, c.const, c.volatile⟩ none true S.unit
@@ -833,6 +838,7 @@ theorem statDecl_state (hs : PSane dm) (hc : ctx.dm = dm) {σ2 : PEnv} {S s2 : E
               (S.links.any fun l => l.2.1 == statName x S.tagCount && l.2.2) with
             ty := ⟨ty', c.const, c.volatile⟩, init := (some items).or none, tentative := true || false } })
         rfl rfl rfl rfl rfl rfl rfl rfl (hgl10 _ rfl) rfl rfl rfl rfl
+        (hft := hft9 _ (dotted_statName x S.tagCount))
       have h3 := h2.bindStat (x := x) (t := ty') (c := c) (core := statName x S.tagCount) (p := p)
         (isGlobalName_statName _ _ _) (by rw [hcn]; exact hpg)
       rwa [PEnv.bind_bind] at h3
@@ -846,9 +852,7 @@ theorem statDecl_state (hs : PSane dm) (hc : ctx.dm = dm) {σ2 : PEnv} {S s2 : E
         simp only [progOf']
         refine Prod.ext this (congrArg (fun g : Ident → Option QType => (s9.funSigs, s9.funs, s9.funUnits,
           s9.links, s9.unit, s9.multi, s9.tagNext, g)) ?_)
-        refine Eq.trans (b := fileTy { s9 with objs := S.objs }) ?_ ?_
-        · exact fileTy_push rfl rfl (dotted_statName x S.tagCount)
-        · exact (fileTy_push (s := { s9 with objs := S.objs }) hobj rfl (dotted_statName x S.tagCount)).symm,
+        exact hft9 _ (dotted_statName x S.tagCount),
         ha3.tyAg, TExt.refl _, fun _ _ => ⟨fun _ => rfl, fun _ _ => rfl, fun _ _ => rfl, Iff.rfl⟩⟩,
       hA, k9.tags, k9.blocks, by simp [bindIds, hi9, hids], fun nm => ⟨_, rfl, ?_⟩⟩
     refine ⟨by rw [hcn]; rfl, ?_, rfl, rfl, rfl, .inr ⟨t, _, i0, _, _, _, env, items, rfl, rfl, rfl,
@@ -869,6 +873,7 @@ theorem statDecl_al {σ2 σ3 : PEnv} {S s2 : Elab.St} {n : Ident} {a : Nat}
       ∀ env', PAgrees dm σ2 S ctx env' → PAgrees dm σ3 (setAl n a s2) ctx env' := by
   have h1 : ∀ env', PAgrees dm σ2 S ctx env' → PAgrees dm σ3 (setAl n a s2) ctx env' := fun env' h =>
     (hA env' h).same rfl rfl rfl rfl rfl rfl rfl rfl (setAl_isGlobalName n a s2) rfl rfl rfl rfl
+      (hft := fileTy_setAl n a s2)
   refine ⟨⟨hk.ids, hk.len, hk.dm, hk.guard, hk.swk, hk.ret, hk.used,
     fun c h => (setAl_isGlobalName n a s2 c).trans (hk.glob c h), hk.tags, hk.tlen, ?_, (h1 env ha).tyAg,
     hk.ext, hk.undot⟩, h1⟩

@@ -1020,7 +1020,8 @@ theorem PAgrees.push {s s' : Elab.St} (h : PAgrees dm σ s ctx env)
     (hr : s'.ret = s.ret) (hu : s'.used = s.used)
     (hgl : ∀ c, s'.isGlobalName c = s.isGlobalName c) (htg : s'.tags = [] :: s.tags)
     (hcn : s'.tagCount = s.tagCount) (hco : s'.composites = s.composites)
-    (hbf : s'.bitFields = s.bitFields) :
+    (hbf : s'.bitFields = s.bitFields) (hlk : s'.links = s.links := by rfl)
+    (hft : fileTy s' = fileTy s := by rfl) :
     PAgrees dm σ s' ctx env :=
   have key : ∀ x, ([] :: s.ids).findSome? (·.lookup x) = s.ids.findSome? (·.lookup x) :=
     fun _ => rfl
@@ -1037,7 +1038,7 @@ theorem PAgrees.push {s s' : Elab.St} (h : PAgrees dm σ s ctx env)
     fun x g r ps hx => by rw [hi, key, hd]; exact h.fn x g r ps hx,
     hcn.trans h.cnt, by rw [hco, hd]; exact h.comps, by rw [hco]; exact h.impl,
     by rw [hd]; exact h.complete, h.qdef, fun x t c hx => by rw [hi, key]; exact h.tdef x t c hx,
-    by rw [hd]; exact h.sigs, fun c hc => h.envg c (by rwa [hgl] at hc), h.stat, h.fst⟩
+    by rw [hd]; exact h.sigs, fun c hc => h.envg c (by rwa [hgl] at hc), h.stat, h.fst, h.file.congr hlk hgl hft⟩
 
 theorem inBlockP_ok {p : E (List Stmt)} {Q : List Stmt → Prop} {s s' : Elab.St} {cs : Stmt}
     (ha : PAgrees dm σ s ctx env)

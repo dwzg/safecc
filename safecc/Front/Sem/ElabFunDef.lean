@@ -276,6 +276,19 @@ theorem lstatItem_call (cl : String → List SV → Mem → Except Err (Option S
       dsimp only
       split <;> rfl
 
+theorem lextItem_call' (cl : String → List SV → Mem → Except Err (Option SV × Mem))
+    {sg : String → Option (CType × List CType)} {fst : FpStore} {pf : Platform} (σ : PEnv)
+    (d : Ast.Decl) : lextItem dm { σ with call := cl, sigs := sg, fst := fst, pf := pf } d =
+      (lextItem dm σ d).map fun r => { r with call := cl, sigs := sg, fst := fst, pf := pf } := by
+  unfold lextItem
+  rw [lextDecl_sim (call_sim cl σ) d]
+  rcases lextDecl dm σ d with _ | ⟨x, t, c⟩
+  · rfl
+  · rcases hf : σ.file x with _ | ⟨t', c', p⟩ <;> simp only [hf]
+    · rfl
+    · show (if (t' == t && c' == c && ldeclOk dm σ x t && !Elab.dotted x) = true then _ else none) = _
+      split <;> rfl
+
 theorem lenumDecl_call (cl : String → List SV → Mem → Except Err (Option SV × Mem))
     {sg : String → Option (CType × List CType)} {fst : FpStore} {pf : Platform} (σ : PEnv)
     (d : Ast.Decl) : lenumDecl dm { σ with call := cl, sigs := sg, fst := fst, pf := pf } d =
@@ -375,7 +388,11 @@ theorem litemsOk_call (cl : String → List SV → Mem → Except Err (Option SV
             rw [lstatItem_call]
             rcases lstatItem dm σ d with _ | σ3
             · simp only [Option.map_none]
-              rw [lassertOk_sim (call_sim cl σ), litemsOk_call cl σ rest]
+              rw [lextItem_call']
+              rcases lextItem dm σ d with _ | σ4
+              · simp only [Option.map_none]
+                rw [lassertOk_sim (call_sim cl σ), litemsOk_call cl σ rest]
+              · exact litemsOk_call cl σ4 rest
             · exact litemsOk_call cl σ3 rest
           · exact litemsOk_call cl σ2 rest
         · exact litemsOk_call cl σ1 rest
@@ -1222,13 +1239,15 @@ theorem iteS_ok' {α : Type} {c : Prop} [Decidable c] {A B : E α} {s : Elab.St}
 /-- The linkage of a function: its name in the core program; only the
 identifiers with linkage change (§6.2.2). -/
 theorem linkName_ok {x : String} {st : Option String} {isFun : Bool} {s s' : Elab.St} {c : Ident}
-    (h : linkName x st isFun s = .ok (c, s')) : s' = s ∨ ∃ l, s' = { s with links := l } := by
+    (h : linkName x st isFun s = .ok (c, s')) :
+    s' = s ∨ ∃ l, s' = { s with links := l } ∧ ∀ y, y ≠ x → l.lookup y = s.links.lookup y := by
   unfold linkName at h
   simp only [bind, StateT.bind, Except.bind, get, getThe, MonadStateOf.get, StateT.get, pure,
     Except.pure] at h
   rcases hp : s.links.lookup x with _ | ⟨c', i⟩ <;> simp only [hp] at h
   · esimp h
-    exact .inr ⟨_, h.2.symm⟩
+    exact .inr ⟨_, h.2.symm, fun y hy => by
+      rw [List.lookup_cons, beq_eq_false_iff_ne.2 hy]⟩
   · esimp h
     rcases iteS_ok h with h | h
     · esimp h
@@ -1473,9 +1492,10 @@ theorem bindParams_sim {cs : List String} : ∀ {σ1 σ2 : PEnv} (l : List (Stri
 its parameters in scope wherever they are, are those `tagsF` says. -/
 theorem tagsI_params {cs : List String} (σ : PEnv) (r : CType) (cl : String → List SV → Mem → Except Err (Option SV × Mem))
     {sg : String → Option (CType × List CType)} {fst : FpStore} {pf : Platform}
+    {fl : String → Option (CType × Qual × Pointer)}
     (l : List (String × CType)) (qs : List Pointer) (items : List Ast.BlockItem)
     (hl : qs.length = l.length) :
-    (tagsI dm (bindParams cs { σ with ret := r, call := cl, sigs := sg, fst := fst, pf := pf } l qs).enter items).Sim
+    (tagsI dm (bindParams cs { σ with ret := r, call := cl, sigs := sg, fst := fst, pf := pf, file := fl } l qs).enter items).Sim
       (tagsI dm (lfunIn σ .void l cs) items) := by
   refine tagsI_sim ?_ items
   rw [bindParams_enter, ← bindParams_withTy]
@@ -1549,10 +1569,14 @@ def FunSt (s : Elab.St) (x : String) (c : Ident) (lk : List (String × Ident × 
            inlBad := none, counts := [] }
 
 /-- The objects in scope at file scope are objects of the program: their
-core names are those of objects with static storage duration (§6.2.4p3). -/
+core names are their own, those of objects with static storage duration
+(§6.2.4p3), they have linkage (§6.2.2), and the type is the one that their
+declarations give (`fileTy`). -/
 def FileObjs (σ : PEnv) (s : Elab.St) : Prop :=
-  ∀ y t c p, σ.ids y = some (.obj t c p) → ∃ core q st,
-    s.ids.findSome? (·.lookup y) = some (.var core q st) ∧ s.isGlobalName core = true
+  ∀ y t c p, σ.ids y = some (.obj t c p) →
+    s.ids.findSome? (·.lookup y) = some (.var y { ty := t, const := c.const, volatile := c.volatile } true) ∧
+      s.isGlobalName y = true ∧ (∃ b, s.links.lookup y = some (y, b)) ∧
+      (dotted y = false → fileTy s y = some { ty := t, const := c.const, volatile := c.volatile })
 
 theorem funSt_ids {s : Elab.St} (hne : s.ids ≠ []) (x : String) (c : Ident)
     (lk : List (String × Ident × Bool)) (fs : Array FunSig) (ret : CType) (tys : List CType)
@@ -1583,23 +1607,45 @@ theorem funSt_pagrees {ctx : Ctx Stmt} {σ0 : PEnv} {s0 : Elab.St} {x g : String
     {sg : String → Option (CType × List CType)} {fst : FpStore} {pf : Platform}
     {p : Pointer} (ha : PAgrees dm { σ0 with call := call', sigs := sg, fst := fst, pf := pf } s0 ctx []) (hfo : FileObjs σ0 s0)
     (hfs : ∀ n, s0.funSigs.any (·.name == n) = true → fs.any (·.name == n) = true)
-    (hlen : tys.length ≤ 8)
+    (hlk : ∀ y, y ≠ x → lk.lookup y = s0.links.lookup y) (hlen : tys.length ≤ 8)
     (hp : ctx.funPtrs.lookup c = some p) (hcg : c = g)
     (hcall : CallOk s0.dm ctx (coreFunType ret tys false) p ret tys (call' g)) :
-    PAgrees dm { σ0.bind x (.fn g ret tys) with ret := ret, call := call', sigs := sg, fst := fst, pf := pf }
+    PAgrees dm { σ0.bind x (.fn g ret tys) with ret := ret, call := call', sigs := sg, fst := fst, pf := pf,
+                                                 file := (σ0.bind x (.fn g ret tys)).fileObjs }
       (FunSt s0 x c lk fs ret tys body) ctx [] := by
   have hid := funSt_ids ha.scope x c lk fs ret tys body
-  have hb : ∀ y, ({ σ0.bind x (.fn g ret tys) with ret := ret, call := call', sigs := sg, fst := fst, pf := pf } : PEnv).ids y =
+  have hb : ∀ y, ({ σ0.bind x (.fn g ret tys) with ret := ret, call := call', sigs := sg, fst := fst, pf := pf, file := (σ0.bind x (.fn g ret tys)).fileObjs } : PEnv).ids y =
       if y = x then some (.fn g ret tys) else σ0.ids y := fun _ => rfl
   refine ⟨ha.dm, ha.guard, fun y t c' p' hy => ?_, fun y v hy => ?_, ha.tenv, ha.ctenv, ha.dev, ha.pos,
     ha.bits, ha.bitsOk, ha.bitsIn, ha.flex, ha.quals, rfl, fun y t c' p' hy => ?_, List.cons_ne_nil _ _,
     fun tg k c' h' => ha.stag tg k c' h', ha.lay, fun y g' r ps hy => ?_,
     ha.cnt, ha.comps, ha.impl, ha.complete, ha.qdef, fun y t c' hy => ?_, ha.sigs,
-    fun _ _ => rfl, ha.stat, ha.fst⟩
+    fun _ _ => rfl, ha.stat, ha.fst, fun y t c' p' hy => ?_⟩
+  rotate_right
+  · -- the objects of file scope, but for one that the function's identifier hides
+    have hyx : y ≠ x := by
+      rintro rfl
+      simp [PEnv.fileObjs, PEnv.bind] at hy
+    have hy' : σ0.ids y = some (.obj t c' p') := by
+      simp only [PEnv.fileObjs, PEnv.bind, hyx, ↓reduceIte] at hy
+      split at hy
+      · rename_i h0; cases hy; exact h0
+      · cases hy
+    obtain ⟨h1, h2, h3, h4⟩ := hfo y t c' p' hy'
+    refine ⟨by show ∃ b, lk.lookup y = some (y, b); rw [hlk y hyx]; exact h3, ?_, h4, ?_⟩
+    · simp only [Elab.St.isGlobalName, Bool.or_eq_true] at h2 ⊢
+      rcases h2 with (h2 | h2) | h2
+      · exact .inl (.inl h2)
+      · exact .inl (.inr (hfs y h2))
+      · exact .inr h2
+    · obtain ⟨core, q, st, e1, -, -, -, e2⟩ := ha.obj y t c' p' hy'
+      rw [h1] at e1
+      cases e1
+      simpa using e2
   rotate_right
   · by_cases hyx : y = x
     · subst hyx; simp [PEnv.tds, PEnv.bind] at hy
-    · have e : ({ σ0.bind x (.fn g ret tys) with ret := ret, call := call', sigs := sg, fst := fst, pf := pf } : PEnv).tds y =
+    · have e : ({ σ0.bind x (.fn g ret tys) with ret := ret, call := call', sigs := sg, fst := fst, pf := pf, file := (σ0.bind x (.fn g ret tys)).fileObjs } : PEnv).tds y =
           σ0.tds y := by simp [PEnv.tds, PEnv.bind, hyx]
       rw [e] at hy
       rw [hid]; simp only [hyx, ↓reduceIte]
@@ -1621,12 +1667,12 @@ theorem funSt_pagrees {ctx : Ctx Stmt} {σ0 : PEnv} {s0 : Elab.St} {x g : String
     · cases hy
     rename_i hyx
     rw [hid]; simp only [hyx, ↓reduceIte]
-    obtain ⟨core, q, st, h1, h2⟩ := hfo y t c' p' hy
-    refine ⟨core, q, st, h1, .inr ?_⟩
+    obtain ⟨h1, h2, -⟩ := hfo y t c' p' hy
+    refine ⟨y, _, _, h1, .inr ?_⟩
     simp only [Elab.St.isGlobalName, Bool.or_eq_true] at h2 ⊢
     rcases h2 with (h2 | h2) | h2
     · exact .inl (.inl h2)
-    · exact .inl (.inr (hfs core h2))
+    · exact .inl (.inr (hfs y h2))
     · exact .inr h2
   · rw [hb] at hy
     split at hy
@@ -1700,6 +1746,7 @@ theorem elabFun_ok (hs : PSane dm) (hfp : FnPtrElab) {specs : List Ast.Spec} {d 
         (ps : List (Ident × CType)) (u9 : List Ident) (i9 : List (List (String × Binding)))
         (r9 : List Ident) (cn : List (Ident × Ident × IntKind)) (css : List Stmt) (sQ : Elab.St),
         (∀ n, sb.funSigs.any (·.name == n) = true → fs.any (·.name == n) = true) ∧
+        (∀ y, y ≠ x → lk.lookup y = sb.links.lookup y) ∧
         ParamsRun cs params (FunSt sb x c lk fs ret (params.map (·.2)) body) ps
           { FunSt sb x c lk fs ret (params.map (·.2)) body with
             used := u9, ids := i9, registers := r9 } ∧
@@ -1766,8 +1813,8 @@ theorem elabFun_ok (hs : PSane dm) (hfp : FnPtrElab) {specs : List Ast.Spec} {d 
           have hu : c ∉ s.used := by simpa using hfr.1
           rcases iteS_ok h with h | h <;> esimp h <;> obtain ⟨rfl, rfl⟩ := h <;>
             exact ⟨c, _, rfl, hu, hfr.2, rfl⟩) [] _ _ _ (by simp)
-            (by rcases hl with rfl | ⟨l, rfl⟩ <;> exact hdm)
-            (by rcases hl with rfl | ⟨l, rfl⟩ <;> exact hte) h8
+            (by rcases hl with rfl | ⟨l, rfl, -⟩ <;> exact hdm)
+            (by rcases hl with rfl | ⟨l, rfl, -⟩ <;> exact hte) h8
         obtain ⟨u9, i9, r9, rfl⟩ := hpr.frame
         esimp h7
         obtain ⟨⟨css, sQ'⟩, h9, h7⟩ := bind_ok.1 h7
@@ -1776,17 +1823,17 @@ theorem elabFun_ok (hs : PSane dm) (hfp : FnPtrElab) {specs : List Ast.Spec} {d 
         esimp h6
         obtain ⟨rfl, rfl⟩ := h6
         dsimp only at hl hfs
-        rcases hl with rfl | ⟨l, rfl⟩
-        · exact ⟨c, _, fs, ps, u9, i9, r9, _, css, sQ', hfs, hpr, h9, rfl, _, Array.back?_push .., rfl, rfl, rfl, by simp⟩
-        · exact ⟨c, _, fs, ps, u9, i9, r9, _, css, sQ', hfs, hpr, h9, rfl, _, Array.back?_push .., rfl, rfl, rfl, by simp⟩
-    obtain ⟨c, lk, fs, ps, u9, i9, r9, cn, css, sQ, hfs, hpr, h9, hids, fd, hfd, hn, hr, hp, hbody⟩ := key
+        rcases hl with rfl | ⟨l, rfl, hlk⟩
+        · exact ⟨c, _, fs, ps, u9, i9, r9, _, css, sQ', hfs, fun _ _ => rfl, hpr, h9, rfl, _, Array.back?_push .., rfl, rfl, rfl, by simp⟩
+        · exact ⟨c, _, fs, ps, u9, i9, r9, _, css, sQ', hfs, hlk, hpr, h9, rfl, _, Array.back?_push .., rfl, rfl, rfl, by simp⟩
+    obtain ⟨c, lk, fs, ps, u9, i9, r9, cn, css, sQ, hfs, hlk, hpr, h9, hids, fd, hfd, hn, hr, hp, hbody⟩ := key
     obtain ⟨hty, hnd, hfr, htl, hlen'⟩ := hpr.props (List.cons_ne_nil _ _)
     refine ⟨c, fd, hfd, hn, hr, by rw [hp, hty], by rw [hp]; exact hnd,
       fun ctx call' sg fst pf p hc ha hfo htb hcp hcg hcall => ?_⟩
     have hok0' := hok
     simp only [lfunOk, Bool.and_eq_true, decide_eq_true_eq] at hok
     obtain ⟨⟨⟨⟨-, hlen⟩, -⟩, -⟩, hokb⟩ := hok
-    have ha0 := funSt_pagrees (x := x) (lk := lk) (fs := fs) (body := body) ha hfo hfs (by simpa using hlen)
+    have ha0 := funSt_pagrees (x := x) (lk := lk) (fs := fs) (body := body) ha hfo hfs hlk (by simpa using hlen)
       hcp hcg hcall
     have hl2 : 2 ≤ i9.length := by
       rw [hlen']
@@ -1794,15 +1841,15 @@ theorem elabFun_ok (hs : PSane dm) (hfp : FnPtrElab) {specs : List Ast.Spec} {d 
       cases sb.ids <;> simp [bindIds]
     have main : ∀ qs : List Pointer, qs.length = params.length →
         litemsOk dm (bindParams cs { σ0.bind x (.fn g ret (params.map (·.2))) with
-          ret := ret
+          ret := ret, file := (σ0.bind x (.fn g ret (params.map (·.2)))).fileObjs
           call := call', sigs := sg, fst := fst, pf := pf } params qs).enter body = true ∧
         PAgrees dm (bindParams cs { σ0.bind x (.fn g ret (params.map (·.2))) with
-          ret := ret
+          ret := ret, file := (σ0.bind x (.fn g ret (params.map (·.2)))).fileObjs
           call := call', sigs := sg, fst := fst, pf := pf } params qs).enter
           { FunSt sb x c lk fs ret (params.map (·.2)) body with
             used := u9, ids := i9, registers := r9, counts := cn } ctx (benv ps qs []) ∧
         TExt (tagsI dm (bindParams cs { σ0.bind x (.fn g ret (params.map (·.2))) with
-          ret := ret
+          ret := ret, file := (σ0.bind x (.fn g ret (params.map (·.2)))).fileObjs
           call := call', sigs := sg, fst := fst, pf := pf } params qs).enter body).tags ctx.tenv := by
       intro qs hl
       refine ⟨?_, ((hpr.pagrees (ha0.fresh hfr qs) ?_).enter).counts cn, ?_⟩

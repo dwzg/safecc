@@ -302,7 +302,8 @@ def PDen.erase : PDen → PDen
 
 /-- The identifiers `σ`, but where their objects are: what the types of
 expressions depend on. -/
-def PEnv.erase (σ : PEnv) : PEnv := { σ with ids := fun y => (σ.ids y).map PDen.erase }
+def PEnv.erase (σ : PEnv) : PEnv :=
+  { σ with ids := fun y => (σ.ids y).map PDen.erase, file := fun y => (σ.file y).map fun r => (r.1, r.2.1, default) }
 
 @[simp] theorem PEnv.erase_ecs (σ : PEnv) : σ.erase.ecs = σ.ecs := by
   funext y
@@ -1681,6 +1682,29 @@ def lstatDecl (dm : DataModel) (σ : PEnv) (d : Ast.Decl) :
   | some (σ1, d') => (ldecl (lsizeT dm σ1) σ1.stags σ1.tds d').map fun r => (σ1, r)
   | none => none
 
+/-- A declaration of the fragment in a block of an object with `extern`, which
+has linkage (§6.2.2p4) and no initializer (§6.7.9p5): its identifier, its type
+and the qualifiers of that, as `ldecl` gives them. -/
+def lextDecl (dm : DataModel) (σ : PEnv) : Ast.Decl → Option (String × CType × Qual)
+  | .decl (.storage "extern" :: specs) ds =>
+    match ldecl (lsizeT dm σ) σ.stags σ.tds (.decl specs ds) with
+    | some (x, t, c, none) => some (x, t, c)
+    | _ => none
+  | _ => none
+
+theorem lextDecl_some {dm : DataModel} {σ : PEnv} {d : Ast.Decl} {x : String} {t : CType} {c : Qual}
+    (h : lextDecl dm σ d = some (x, t, c)) :
+    ∃ specs ds, d = .decl (.storage "extern" :: specs) ds ∧
+      ldecl (lsizeT dm σ) σ.stags σ.tds (.decl specs ds) = some (x, t, c, none) := by
+  unfold lextDecl at h
+  split at h
+  · split at h
+    · rename_i h1
+      cases h
+      exact ⟨_, _, rfl, h1⟩
+    · cases h
+  · cases h
+
 theorem ltdef_some {dm : DataModel} {σ : PEnv} {d : Ast.Decl} {x : String} {t : CType} {c : Qual}
     (h : ltdef dm σ d = some (x, t, c)) :
     ∃ specs dr, d = .decl (.storage "typedef" :: specs) [⟨dr, none⟩] ∧
@@ -2131,7 +2155,8 @@ default pointer), which no type depends on: the identifier of an object
 the tag its specifiers declare, if any (`ltagItem`, §6.7.2.3); enumeration
 constants (`lenumDecl`, §6.7.2.2p3); a typedef name (`ltdefDecl`,
 §6.7.8p3); or the identifier of an object with static storage duration
-(`lstatDecl`, §6.2.4p3). A declaration that is not of the fragment declares
+(`lstatDecl`, §6.2.4p3); or that of an object of the program declared with
+`extern` (`lextDecl`, §6.2.2p4). A declaration that is not of the fragment declares
 nothing here, but for the type its specifiers define. -/
 def scopeD (dm : DataModel) (σ : PEnv) (d : Ast.Decl) : PEnv :=
   match ldecl (lsizeT dm σ) σ.stags σ.tds d with
@@ -2152,9 +2177,12 @@ def scopeD (dm : DataModel) (σ : PEnv) (d : Ast.Decl) : PEnv :=
           | some (σ1, x, t, c, i) =>
             σ1.nextStat.bind x (.obj (ldim dm (σ1.ecsIn x) σ1.tags σ1.bits t i) c default)
           | none =>
-            match d with
-            | .decl [.su u o members] _ => (σ.defBlock dm u o members).getD σ
-            | _ => σ
+            match lextDecl dm σ d with
+            | some (x, t, c) => σ.bind x (.obj t c default)
+            | none =>
+              match d with
+              | .decl [.su u o members] _ => (σ.defBlock dm u o members).getD σ
+              | _ => σ
 
 /-- Whether declaration specifiers define a structure, a union or an enumeration
 (§6.7.2.1, §6.7.2.2), and so declare a tag or enumeration constants. -/
@@ -3157,6 +3185,10 @@ theorem ltdef_sim {dm : DataModel} {σ τ : PEnv} (h : σ.Sim τ) (d : Ast.Decl)
     ltdef dm σ d = ltdef dm τ d := by
   unfold ltdef; simp only [lsizeT_sim h, h.tds, h.stags, h.tags]
 
+theorem lextDecl_sim {dm : DataModel} {σ τ : PEnv} (h : σ.Sim τ) (d : Ast.Decl) :
+    lextDecl dm σ d = lextDecl dm τ d := by
+  unfold lextDecl; simp only [lsizeT_sim h, h.tds, h.stags]
+
 /-- A declaration declares the same in the same scopes. -/
 theorem scopeD_sim {dm : DataModel} {σ τ : PEnv} (h : σ.Sim τ) (d : Ast.Decl) :
     (scopeD dm σ d).Sim (scopeD dm τ d) := by
@@ -3187,9 +3219,11 @@ theorem scopeD_sim {dm : DataModel} {σ τ : PEnv} (h : σ.Sim τ) (d : Ast.Decl
           rcases hw (lstatDecl dm τ d) (fun r hr => lstatDecl_ids (r := r.2) hr) with
             h4 | ⟨⟨σ1, x, t, c, i⟩, h4, hS⟩
           · rw [h4]
-            simp only [Option.map_none]
+            simp only [Option.map_none, lextDecl_sim h]
             split
-            · rename_i u o members ds _
+            · exact h.bind _ rfl
+            split
+            · rename_i u o members ds _ _
               rw [show σ.defBlock dm u o members = (τ.defBlock dm u o members).map σ.withTy by
                 rw [← PEnv.defBlock_withTy dm σ τ u o members h.ecs h.tds, h.ty]]
               rcases h5 : τ.defBlock dm u o members with _ | σ1
@@ -3330,7 +3364,7 @@ theorem scopeD_ldecl {σ : PEnv} {d : Ast.Decl} {x : String} {t : CType} {c : Qu
 /-- A static assertion declares nothing (§6.7p2). -/
 theorem scopeD_assert (dm : DataModel) (σ : PEnv) (e : Ast.Expr) (msg : Token) :
     scopeD dm σ (.assert e msg) = σ := by
-  simp [scopeD, ldecl, ltagItem, lenumDecl, ltdefDecl, ltdef, lstatDecl, lstatTy]
+  simp [scopeD, ldecl, ltagItem, lenumDecl, ltdefDecl, ltdef, lstatDecl, lstatTy, lextDecl]
 
 theorem scopeD_tdef {σ : PEnv} {d : Ast.Decl} {x : String} {t : CType} {c : Qual}
     (h : ltdef dm σ d = some (x, t, c)) : scopeD dm σ d = σ.bind x (.tdef t c) := by
@@ -3696,10 +3730,67 @@ theorem ldecl_lstatItem {dm : DataModel} {σ σ1 : PEnv} {d : Ast.Decl}
   obtain ⟨specs, ds, rfl⟩ := lstatItem_storage h
   exact ldecl_storage sz st td _ _ _
 
+/-- The identifiers `σ` in a block after a declaration of an object of the
+fragment with `extern` (`lextDecl`): its identifier has the linkage of the
+declaration at file scope before the function (§6.2.2p4), and denotes, from just
+after the declarator to the end of the block (§6.2.1p4, p7), the object that one
+declares (§6.2.2p2, `PEnv.file`), whether or not the identifier is visible there.
+The type is the one of that declaration (§6.7p4, §6.2.7p2, p4). No identifier of
+the source has a `.` (§6.4.2.1p1, `Elab.dotted`). -/
+def lextItem (σ : PEnv) (d : Ast.Decl) : Option PEnv :=
+  match lextDecl dm σ d with
+  | some (x, t, c) =>
+    match σ.file x with
+    | some (t', c', p) =>
+      if t' == t && c' == c && ldeclOk dm σ x t && !Elab.dotted x then some (σ.bind x (.obj t c p)) else none
+    | none => none
+  | none => none
+
+theorem lextItem_some {dm : DataModel} {σ σ1 : PEnv} {d : Ast.Decl} (h : lextItem dm σ d = some σ1) :
+    ∃ x t c p, lextDecl dm σ d = some (x, t, c) ∧ σ.file x = some (t, c, p) ∧
+      ldeclOk dm σ x t = true ∧ Elab.dotted x = false ∧ σ1 = σ.bind x (.obj t c p) := by
+  unfold lextItem at h
+  split at h
+  · rename_i x t c h1
+    split at h
+    · rename_i t' c' p h2
+      split at h
+      · rename_i hok
+        simp only [Bool.and_eq_true, beq_iff_eq, Bool.not_eq_true'] at hok
+        obtain ⟨⟨⟨rfl, rfl⟩, h3⟩, h4⟩ := hok
+        exact ⟨x, t', c', p, h1, h2, h3, h4, (Option.some.inj h).symm⟩
+      · cases h
+    · cases h
+  · cases h
+
+/-- A declaration with `extern` of the fragment has it first (§6.7.1p1). -/
+theorem lextItem_storage {dm : DataModel} {σ σ1 : PEnv} {d : Ast.Decl} (h : lextItem dm σ d = some σ1) :
+    ∃ specs ds, d = .decl (.storage "extern" :: specs) ds := by
+  obtain ⟨x, t, c, p, h1, -⟩ := lextItem_some h
+  obtain ⟨specs, ds, rfl, -⟩ := lextDecl_some h1
+  exact ⟨specs, ds, rfl⟩
+
+theorem lextItem_ret {dm : DataModel} {σ σ1 : PEnv} {d : Ast.Decl} (h : lextItem dm σ d = some σ1) :
+    σ1.ret = σ.ret := by
+  obtain ⟨x, t, c, p, -, -, -, -, rfl⟩ := lextItem_some h
+  rfl
+
+theorem ldecl_lextItem {dm : DataModel} {σ σ1 : PEnv} {d : Ast.Decl}
+    (h : lextItem dm σ d = some σ1) (sz : Ast.Expr → Option Int)
+    (st : String → Option (CompositeKind × String)) (td : String → Option (CType × Qual)) :
+    ldecl sz st td d = none := by
+  obtain ⟨specs, ds, rfl⟩ := lextItem_storage h
+  exact ldecl_storage sz st td _ _ _
+
+/-- A declaration has one storage-class specifier (§6.7.1p2). -/
+theorem lstatItem_ext {dm : DataModel} {σ : PEnv} {specs : List Ast.Spec} {ds : List Ast.InitDeclarator} :
+    lstatItem dm σ (.decl (.storage "extern" :: specs) ds) = none := by
+  simp [lstatItem, lstatDecl, lstatTy]
+
 /-- The types of the objects the declarations of block items declare,
 in order, completed by their initializers (`ldim`, §6.7.9p22), which
 are allocated as the block is entered (§6.2.4p6), but those with static
-storage duration, which the program has (`lstatDecl`, §6.2.4p3), with the identifiers
+storage duration, which the program has (`lstatDecl`, `lextDecl`, §6.2.4p3), with the identifiers
 `σ`: those of the declarations of tags (`ltagItem`) and of the types
 declared in the statements before them (`tagsS`) count, and the
 enumeration constants and typedef names in scope at each declaration
@@ -3725,7 +3816,10 @@ def blockTys (σ : PEnv) : List Ast.BlockItem → List CType
             match lstatDecl dm σ d with
             | some (σ1, x, t, c, i) =>
               blockTys (σ1.nextStat.bind x (.obj (ldim dm (σ1.ecsIn x) σ1.tags σ1.bits t i) c default)) rest
-            | none => blockTys σ rest
+            | none =>
+              match lextDecl dm σ d with
+              | some (x, t, c) => blockTys (σ.bind x (.obj t c default)) rest
+              | none => blockTys σ rest
   | .stmt _ s :: rest => blockTys (tagsS dm σ s) rest
 
 /-- A `for` statement whose first clause is a declaration, as the block
@@ -3845,7 +3939,8 @@ and with the type the initializer completes after it (`ldim`,
 typedef declarations (`ltdefDecl`), whose identifiers are in scope after
 them (§6.2.1p7); and declarations of objects with static storage duration
 (`lstatItem`), whose initializers the program evaluates before it starts
-(§5.1.2p1); and static assertions that hold (`lassertOk`). -/
+(§5.1.2p1); declarations of objects with `extern` (`lextItem`); and static
+assertions that hold (`lassertOk`). -/
 def litemsOk (σ : PEnv) : List Ast.BlockItem → Bool
   | [] => true
   | .stmt _ s :: rest => lstmtOk σ s && litemsOk (tagsS dm σ s) rest
@@ -3876,8 +3971,11 @@ def litemsOk (σ : PEnv) : List Ast.BlockItem → Bool
           | none =>
             match lstatItem dm σ d with
             | some σ1 => litemsOk σ1 rest
-            -- a static assertion that holds (§6.7.10), which declares nothing
-            | none => lassertOk dm σ d && litemsOk σ rest
+            | none =>
+              match lextItem dm σ d with
+              | some σ1 => litemsOk σ1 rest
+              -- a static assertion that holds (§6.7.10), which declares nothing
+              | none => lassertOk dm σ d && litemsOk σ rest
 end
 
 /-- The left operand of a conjunction that holds. -/
@@ -4074,7 +4172,8 @@ enumeration constants (`lenumDecl`) declares them for the items after it
 declaration of an object with static storage duration (`lstatItem`),
 which is initialized before the program starts, and not where its
 declaration is reached (§5.1.2p1, §6.2.4p3, §6.8p3): it only makes its
-identifier denote the object for the items after it. -/
+identifier denote the object for the items after it. So does a declaration of an
+object with `extern` (`lextItem`, §6.2.2p4). -/
 inductive LItems : PEnv → List Pointer → Mem → List Ast.BlockItem → Option Tgt → LRes → Prop
   | nil {σ m} : LItems σ [] m [] none (.ok .normal m)
   | next {σ ps m l s rest m' r} : LRun σ m s none (.ok .normal m') →
@@ -4117,6 +4216,9 @@ inductive LItems : PEnv → List Pointer → Mem → List Ast.BlockItem → Opti
       LItemsRun (σ.bind x (.tdef t c)) ps m rest tg r →
       LItems σ ps m (.decl l d :: rest) tg r
   | statD {σ ps m l d rest tg σ1 r} : lstatItem dm σ d = some σ1 →
+      LItemsRun σ1 ps m rest tg r →
+      LItems σ ps m (.decl l d :: rest) tg r
+  | extD {σ ps m l d rest tg σ1 r} : lextItem dm σ d = some σ1 →
       LItemsRun σ1 ps m rest tg r →
       LItems σ ps m (.decl l d :: rest) tg r
   | assertD {σ ps m l e msg rest tg r} : LItemsRun σ ps m rest tg r →

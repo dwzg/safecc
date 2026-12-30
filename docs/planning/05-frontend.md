@@ -478,7 +478,14 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
        `int (*cmp)(const void *, const void *)`.
    - *Declarations in a block with `extern`* (§6.2.2p4) name the object
      of the program; the objects of the function are kept clear of its
-     name.
+     name. Where `hoistUnit` leaves one, as it does if an inner declaration
+     hides the identifier or changes what a name in the type means, the
+     surface semantics has a rule for it (`lextItem`, since 2026-12-30): the
+     identifier denotes the object that a declaration at file scope before the
+     function declares (`PEnv.file`). The declaration has to write the same
+     complete type; outside stay an array whose size only one of the two
+     says, a function, and an object that is declared at file scope only after
+     the function.
    - *Bit-fields* (§6.7.2.1) are not in the core language. The
      bit-fields that follow each other become one member of the core
      type, an array of `unsigned char`; reading a bit-field loads the

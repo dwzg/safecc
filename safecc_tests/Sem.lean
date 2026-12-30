@@ -6076,6 +6076,24 @@ def tdParam : List (String × Int) := [
 #guard bothReject "typedef int A[]; A a[2]; int main(void) { return 0; }"
 #guard bothReject "typedef int A[]; int main(void) { return sizeof(A); }"
 
+/-! ## Declarations with `extern` in a block (§6.2.2p4) -/
+
+-- the object of file scope, also where an inner declaration hides it (§6.2.1p4)
+#guard inRun "int v = 5; int main(void) { int v = 1; { extern int v; v += 2; } { extern int v; return v; } }" 7
+#guard inRun "typedef int T; T v = 5; int main(void) { typedef long T; T w = 1; { extern int v; w += v; } return w; }" 6
+#guard inRun "int v = 3; int main(void) { extern int v; static int *p = &v; v = 4; { int v[2] = { 1, 2 }; return *p + v[1]; } }" 6
+#guard inRun "static int s = 7; int f(void) { extern int s; return ++s; } int main(void) { return f() + s; }" 16
+-- of the same type, without an initializer (§6.7.9p5), and not in the scope of another declaration of the
+-- identifier, which has no linkage (§6.7p3)
+#guard bothReject "int v; int main(void) { int v; { extern long v; } return 0; }"
+#guard bothReject "int v; int main(void) { int v; { extern int v = 1; } return 0; }"
+#guard bothReject "int v; int main(void) { int v; extern int v; return 0; }"
+#guard bothReject "int v; int main(void) { extern int v; static int v; return 0; }"
+#guard bothReject "int v; int f(int v) { extern int v; return 0; } int main(void) { return 0; }"
+-- where a local declaration hides one with internal linkage, the identifier has both linkages, which is
+-- undefined (§6.2.2p4, p7): the elaborator rejects it (`lnoStatic`)
+#guard !elabOk "static int v; int main(void) { int v; { extern int v; } return 0; }"
+
 /-! ## Pointers to arrays of unknown size (§6.7.6.2p4) -/
 
 -- they point to an array of any size: the types are compatible (§6.7.6.2p6), so one is initialized with

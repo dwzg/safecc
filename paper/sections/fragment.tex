@@ -118,9 +118,10 @@ RV32 wide integers & Volatile 64-bit integers on RV32, and the lowering
 Front-end corners & Alignment specifiers of automatic objects;
   arrays in the values of assignments and conditional expressions;
   volatile bit-fields accessed byte by byte;
-  functions with more than eight parameters, compound
-  literals at file scope and block-scope \lean{extern} where the conditions of
-  \cref{sec:elaborator} do not hold; pointers to flexible array members;
+  functions with more than eight parameters and compound
+  literals at file scope where the conditions of
+  \cref{sec:elaborator} do not hold; there also block-scope \lean{extern}, but for that of an object which a
+  declaration at file scope before the function declares with the same complete type; pointers to flexible array members;
   comparisons, differences and \lean{?:} of pointers to types that are compatible and not the same, and
   functions declared again with such types;
   generic selections that give a structure value, those whose type names have

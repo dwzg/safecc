@@ -947,6 +947,8 @@ theorem scopeD_ext (σ : PEnv) (d : Ast.Decl) : TExt σ.tags (scopeD dm σ d).ta
     obtain ⟨d', h1, -⟩ := lstatDecl_some h
     exact (lstatTy_ext h1 : TExt σ.tags _)
   split
+  · exact TExt.refl _
+  split
   · rcases h : σ.defBlock dm _ _ _ with _ | σ1
     · exact TExt.refl _
     · exact PEnv.defBlock_ext h
@@ -1004,13 +1006,13 @@ theorem scopeD_su {σ σ1 : PEnv} {u : Bool} {o : Option String} {members : List
     have e : σ1.fwdTag (if u then .union else .struct) (tagOf o) = σ1 := by
       simp [PEnv.fwdTag, PEnv.defBlock_here h]
     rw [e]
-    cases o <;> simp [scopeD, ldecl_nil, ltagItem, h, lenumDecl, ltdefDecl, ltdef, hl2]
+    cases o <;> simp [scopeD, ldecl_nil, ltagItem, h, lenumDecl, ltdefDecl, ltdef, hl2, lextDecl]
   | cons d ds' =>
     unfold scopeD
     rw [ldecl_su]
     simp only [ltagItem, h]
     rcases ldecl (lsizeT dm σ1) σ1.stags σ1.tds (.decl [.suRef u (tagOf o)] (d :: ds')) with _ | ⟨x, t, c, i⟩
-    · simp [lenumDecl, ltdefDecl, ltdef, hl1, hl2, h]
+    · simp [lenumDecl, ltdefDecl, ltdef, hl1, hl2, h, lextDecl]
     · rfl
 
 /-- The scope after a declaration of an object, wherever the object is. -/
@@ -1023,6 +1025,18 @@ theorem scopeD_stat_sim {σ σ1 : PEnv} {d : Ast.Decl} (h : lstatItem dm σ d = 
     (scopeD dm σ d).Sim σ1 := by
   obtain ⟨σ2, x, t, c, i, p, h1, -, -, -, rfl⟩ := lstatItem_some h
   rw [scopeD_stat h1]; exact (PEnv.Sim.refl σ2.nextStat).bind x rfl
+
+/-- The scope after a declaration of an object with `extern`. -/
+theorem scopeD_extern {σ : PEnv} {d : Ast.Decl} {x : String} {t : CType} {c : Qual}
+    (h : lextDecl dm σ d = some (x, t, c)) : scopeD dm σ d = σ.bind x (.obj t c default) := by
+  have h0 := h
+  obtain ⟨specs, ds, rfl, -⟩ := lextDecl_some h
+  simp [scopeD, ldecl_storage, ltagItem, lenumDecl, ltdefDecl, ltdef, lstatDecl, lstatTy, h0]
+
+theorem scopeD_extern_sim {σ σ1 : PEnv} {d : Ast.Decl} (h : lextItem dm σ d = some σ1) :
+    (scopeD dm σ d).Sim σ1 := by
+  obtain ⟨x, t, c, p, h1, -, -, -, rfl⟩ := lextItem_some h
+  rw [scopeD_extern h1]; exact (PEnv.Sim.refl σ).bind x rfl
 
 /-- The labels of the block items after a declaration of an object, with
 the object wherever it is (`hasLI`). -/
@@ -1116,7 +1130,10 @@ theorem blockTys_sim : ∀ {σ τ : PEnv} (_ : σ.Sim τ) (items : List Ast.Bloc
           · simp only [Option.map_none]
             rw [e2]
             rcases h4 : lstatDecl dm τ d with _ | ⟨σ1, x, t, c, i⟩
-            · exact blockTys_sim h rest
+            · simp only [Option.map_none, lextDecl_sim h]
+              rcases lextDecl dm τ d with _ | ⟨x, t, c⟩
+              · exact blockTys_sim h rest
+              · exact blockTys_sim (h.bind x rfl) rest
             · have hS := h.ids.withTy_ids (lstatDecl_ids h4)
               have hS' : (σ.withTy σ1).nextStat.Sim σ1.nextStat := ⟨hS.ids, rfl⟩
               simp only [Option.map_some, PEnv.withTy_tags, PEnv.withTy_bits,
@@ -1233,12 +1250,24 @@ theorem litemsOk_sizes (hs : PSane dm) :
               have hS := σ2.nextStat.bind_sim x (ldim dm (σ2.ecsIn x) σ2.tags σ2.bits t i) c p default
               rw [← blockTys_sim hS] at ht'
               exact litemsOk_sizes hs (by rw [(tagsI_sim hS rest).tags]; exact hx) hpos h t' ht'
-            · simp only [Bool.and_eq_true] at h
+            · split at h
+              · rename_i σ1 he
+                obtain ⟨x, t, c, p, h2, -, -, -, rfl⟩ := lextItem_some he
+                rw [scopeD_extern h2] at hx
+                have h3 : lstatDecl dm σ d = none := by
+                  obtain ⟨specs, ds, rfl, -⟩ := lextDecl_some h2
+                  simp [lstatDecl, lstatTy]
+                intro t' ht'
+                simp only [hn, hn2, h2, h3] at ht'
+                have hS := σ.bind_sim x t c p default
+                rw [← blockTys_sim hS] at ht'
+                exact litemsOk_sizes hs (by rw [(tagsI_sim hS rest).tags]; exact hx) hpos h t' ht'
+              simp only [Bool.and_eq_true] at h
               obtain ⟨e, msg, -, -, rfl, -⟩ := lassertOk_some h.1
               rw [scopeD_assert] at hx
               intro t' ht'
               refine litemsOk_sizes hs hx hpos h.2 t' ?_
-              simpa [lenumDecl, ltdefDecl, ltdef, lstatDecl, lstatTy] using ht'
+              simpa [lenumDecl, ltdefDecl, ltdef, lstatDecl, lstatTy, lextDecl] using ht'
 
 /-- **A definition of a structure or union type** (§6.7.2.1, §6.7.2.3p6):
 the types of the elaborator after it, with the qualifiers of the members
