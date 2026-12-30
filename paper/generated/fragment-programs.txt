@@ -94,6 +94,7 @@ tests/Run/paren_name.c
 tests/Run/place_left.c
 tests/Run/pointer_to_bool.c
 tests/Run/pointers.c
+tests/Run/ptr_open.c
 tests/Run/reject/reserved_enum.c
 tests/Run/reject/reserved_member.c
 tests/Run/reject/reserved_object.c
@@ -437,6 +438,7 @@ tests/Run/ub/overflow.c
 tests/Run/ub/pack_compare.c
 tests/Run/ub/pack_neighbour.c
 tests/Run/ub/pack_subtract.c
+tests/Run/ub/ptr_open_call.c
 tests/Run/ub/ptrcmp.c
 tests/Run/ub/ptrdiff.c
 tests/Run/ub/shift.c

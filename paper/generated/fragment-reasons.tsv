@@ -29,7 +29,7 @@ tests/Run/call_pointer_member.c	inside	inside	0
 tests/Run/call_value_order.c	inside	inside	0	
 tests/Run/cast_place.c	inside	inside	0	
 tests/Run/compat_many_params.c	lunit	fun:more-than-8-params	2	
-tests/Run/compat_params.c	lunit	file:typedef	5	typedef int sum:0:0
+tests/Run/compat_params.c	lunit	file:prototype-redeclared	6	sum
 tests/Run/compound_call.c	lunit	file:volatile	28	static volatile struct  {..} vb
 tests/Run/compound_literal_items.c	inside	inside	0	
 tests/Run/compound_literal_jumps.c	inside	inside	0	
@@ -118,6 +118,7 @@ tests/Run/place_left.c	inside	inside	0
 tests/Run/pointer_to_bool.c	inside	inside	0	
 tests/Run/pointers.c	inside	inside	0	
 tests/Run/pragma_register.c	lunit	fundef:return-or-param-type	13	static int g
+tests/Run/ptr_open.c	inside	inside	0	
 tests/Run/reject/addr_rvalue.c	elab	elab	0	line 2: in function 'main': the operand of & is not an lvalue (C17 6.5.3.2p1) | lunit0: expr:unary-& line 2
 tests/Run/reject/addr_temp.c	elab	elab	0	line 4: in function 'main': the operand of & is not an lvalue (C17 6.5.3.2p1) | lunit0: expr:unary-& line 4
 tests/Run/reject/alignas_bitfield.c	elab	elab	0	line 2: an alignment specifier for a bit-field (C17 6.7.5p2) | lunit0: file:struct-definition line 2
@@ -169,8 +170,8 @@ tests/Run/reject/case_nonconst.c	elab	elab	0	line 2: in function 'main': the exp
 tests/Run/reject/case_outside.c	elab	elab	0	line 2: in function 'main': a case label outside a switch statement (C17 6.8.1p2) | lunit0: unit:body-constraint line 0
 tests/Run/reject/case_twice.c	elab	elab	0	line 2: in function 'main': the case value 1 appears twice (C17 6.8.4.2p3) | lunit0: stmt:switch-case-twice line 2
 tests/Run/reject/cast_struct.c	elab	elab	0	line 3: in function 'main': a cast from int to struct s (C17 6.5.4p2) | lunit0: expr:cast-types line 3
-tests/Run/reject/compat_composite_later.c	elab	elab	0	line 2: in function 'main': argument 1: the pointer types int[4] * and int[3] * are not compatible (C17 6.5.16.1p1) | lunit0: file:typedef line 2
-tests/Run/reject/compat_composite.c	elab	elab	0	line 2: in function 'main': argument 1: the pointer types int[4] * and int[3] * are not compatible (C17 6.5.16.1p1) | lunit0: file:typedef line 2
+tests/Run/reject/compat_composite_later.c	elab	elab	0	line 2: in function 'main': argument 1: the pointer types int[4] * and int[3] * are not compatible (C17 6.5.16.1p1) | lunit0: file:prototype-redeclared line 2
+tests/Run/reject/compat_composite.c	elab	elab	0	line 2: in function 'main': argument 1: the pointer types int[4] * and int[3] * are not compatible (C17 6.5.16.1p1) | lunit0: file:prototype-redeclared line 2
 tests/Run/reject/compat_param_dims.c	elab	elab	0	line 2: 'f' is declared with the types int(int[3] *) and int(int[4] *) (C17 6.7p4) | lunit0: file:prototype-redeclared line 2
 tests/Run/reject/compat_proto.c	elab	elab	0	line 2: 'f' is declared with the types int(int() *) and int(int(char) *) (C17 6.7p4) | lunit0: file:prototype line 2
 tests/Run/reject/cond_types.c	elab	elab	0	line 3: in function 'main': the operands of ?: have the types struct s and int (C17 6.5.15p3) | lunit0: expr:conditional-types line 3
@@ -314,6 +315,9 @@ tests/Run/reject/ptr_add.c	elab	elab	0	line 2: in function 'main': invalid opera
 tests/Run/reject/ptr_cmp.c	elab	elab	0	line 2: in function 'main': comparison of a pointer and an integer | lunit0: expr:binary-operand-types line 2
 tests/Run/reject/ptr_int.c	elab	elab	0	line 2: in function 'main': assignment: an integer is converted to the pointer type int * without a cast | lunit0: expr:assign-types line 2
 tests/Run/reject/ptr_mul.c	elab	elab	0	line 2: in function 'main': an operand has type int *, not an integer type | lunit0: expr:binary-operand-types line 2
+tests/Run/reject/ptr_open_elem.c	elab	elab	0	line 1: in function 'main': initialization: the pointer types long[2] * and int[] * are not compatible (C17 6.5.16.1p1) | lunit0: ctx:initializer line 1
+tests/Run/reject/ptr_open_move.c	elab	elab	0	line 1: in function 'main': arithmetic on a pointer to the incomplete type int[] | lunit0: expr:binary-operand-types line 1
+tests/Run/reject/ptr_open_size.c	elab	elab	0	line 1: in function 'main': the type int[] is incomplete or not an object type | lunit0: expr:sizeof-expr line 1
 tests/Run/reject/ptr_types.c	elab	elab	0	line 2: in function 'main': initialization: the pointer types int * and long * are not compatible (C17 6.5.16.1p1) | lunit0: ctx:initializer line 2
 tests/Run/reject/redeclared.c	elab	elab	0	line 2: in function 'main': 'x' is declared twice in a scope (C17 6.7p3) | lunit0: unit:body-constraint line 0
 tests/Run/reject/redefined.c	elab	elab	0	line 3: the function 'f' is defined twice (C17 6.9p3) | lunit0: unit:twin-accepts line 0
@@ -813,6 +817,7 @@ tests/Run/ub/pack_all.c	lunit	fun:more-than-8-params	3
 tests/Run/ub/pack_compare.c	inside	inside	0	
 tests/Run/ub/pack_neighbour.c	inside	inside	0	
 tests/Run/ub/pack_subtract.c	inside	inside	0	
+tests/Run/ub/ptr_open_call.c	inside	inside	0	
 tests/Run/ub/ptrcmp.c	inside	inside	0	
 tests/Run/ub/ptrdiff.c	inside	inside	0	
 tests/Run/ub/shift.c	inside	inside	0	
