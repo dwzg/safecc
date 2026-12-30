@@ -203,7 +203,7 @@ theorem itemsC_extern (hs : PSane dm) {l : Nat} {d : Ast.Decl} {σ1 : PEnv}
   have hok' : litemsOk dm (σ.bind x (.obj t c p)) rest = true := by
     have h0 := hok
     simp only [litemsOk] at h0
-    simpa [ldecl_storage, ltagItem, lenumDecl, ltdefDecl, ltdef, lstatItem_ext, hst] using h0
+    simpa [ldecl_storage, ltagItem_storage, lenumDecl, ltdefDecl, ltdef, lstatItem_ext, hst] using h0
   have hS : (scopeD dm σ (.decl (.storage "extern" :: specs) ds)).Sim (σ.bind x (.obj t c p)) :=
     scopeD_extern_sim hst
   have hST : (tagsI dm σ (.decl l (.decl (.storage "extern" :: specs) ds) :: rest)).Sim
@@ -211,7 +211,7 @@ theorem itemsC_extern (hs : PSane dm) {l : Nat} {d : Ast.Decl} {σ1 : PEnv}
   rw [hST.tags] at htx
   have hbT : blockTys dm σ (.decl l (.decl (.storage "extern" :: specs) ds) :: rest) =
       blockTys dm (σ.bind x (.obj t c p)) rest := by
-    simp only [blockTys, ldecl_storage, ltagItem, lenumDecl, ltdefDecl, ltdef, lstatDecl, lstatTy,
+    simp only [blockTys, ldecl_storage, ltagItem_storage, lenumDecl, ltdefDecl, ltdef, lstatDecl, lstatTy,
       Option.map_none, h1']
     exact blockTys_sim (σ.bind_sim x t c default p) rest
   obtain ⟨⟨b, hlk⟩, hgl, hty, hp⟩ := ha.file x t c p hfl
@@ -244,7 +244,7 @@ theorem itemsC_extern (hs : PSane dm) {l : Nat} {d : Ast.Decl} {σ1 : PEnv}
   refine ⟨?_, fun nm => ?_, D, hb3, by rw [hbT]; exact hD, hn, hfr, hu,
     fun env' ps ha' hpe => ?_⟩
   · exact (k1.trans k2).congr rfl rfl hST.tags hST.cq hST.ntag hST.bits hST.flex
-  · simp only [statsI, ldecl_storage, ltagItem, lenumDecl, ltdefDecl, ltdef, lstatDecl, lstatTy,
+  · simp only [statsI, ldecl_storage, ltagItem_storage, lenumDecl, ltdefDecl, ltdef, lstatDecl, lstatTy,
       Option.map_none, h1', hfl, Option.map_some, Option.getD_some]
     exact (hw2.after rfl rfl) (nmBind nm x (some x))
   · simp only [List.nil_append]

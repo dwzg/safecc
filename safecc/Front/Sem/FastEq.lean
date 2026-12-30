@@ -2253,13 +2253,23 @@ theorem evalI_eq {n : Nat} (ih : EvalEq dm fs c n) (hc : CallsEq c σ.call) (ps 
                   haveI := StEq.of (fs := fs) (σ' := σ1) (σ := σ) (lextItem_fst h3)
                   exact ih.ir (by rw [lextItem_call h3]; exact hc) ps m rest _
               | none =>
-                dsimp only
-                split
-                · exact (hn1 _ _ rfl).elim
-                · exact (hn2 _ _ _ _ rfl).elim
-                · exact (hn3 _ _ _ rfl).elim
-                · exact (hn4 _ _ rfl).elim
-                · simp only [h1, h2, h3]; rfl
+                rcases h4 : lalignD dm σ d with _ | ⟨σ1, d'⟩
+                · dsimp only
+                  split
+                  · exact (hn1 _ _ rfl).elim
+                  · exact (hn2 _ _ _ _ rfl).elim
+                  · exact (hn3 _ _ _ rfl).elim
+                  · exact (hn4 _ _ rfl).elim
+                  · simp only [h1, h2, h3, h4]; rfl
+                · dsimp only
+                  split
+                  · exact (hn1 _ _ rfl).elim
+                  · exact (hn2 _ _ _ _ rfl).elim
+                  · exact (hn3 _ _ _ rfl).elim
+                  · exact (hn4 _ _ rfl).elim
+                  · simp only [h1, h2, h3, h4]
+                    haveI := StEq.of (fs := fs) (σ' := σ1) (σ := σ) (by rw [lalignD_eq h4]; rfl)
+                    exact ih.i (by rw [lalignD_call h4]; exact hc) ps m _ _
 
 theorem evalAll_eq : ∀ n, EvalEq dm fs c n
   | 0 => ⟨fun _ _ _ _ => rfl, fun _ _ _ _ => rfl, fun _ _ _ _ _ => rfl, fun _ _ _ _ _ => rfl⟩

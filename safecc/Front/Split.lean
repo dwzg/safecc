@@ -33,8 +33,9 @@ would not mean the same again:
 * they define a structure or union type without a tag and a declarator
   defines one too, in a type name or a compound literal (`Expr.hasSu`),
   which `Elab.anonTag` would then name;
-* they have an alignment specifier (§6.7.5), whose operand may name an
-  identifier a declarator declares;
+* they have an alignment specifier (§6.7.5) that may not mean the same after a
+  declarator (`Spec.alAgain`): its operand names an identifier a declarator
+  declares, defines a type, or has a type name in an expression;
 * they name a typedef name a declarator of the declaration declares
   (§6.2.1p4: it would hide the typedef name from the specifiers of the
   declarations after it).
@@ -89,14 +90,13 @@ reference to it by `Elab.anonTag`, if `plain` (no declarator defines
 such a type, `Expr.hasSu`); that of an enumerated type without a tag
 `int`, the type the implementation makes it compatible with
 (§6.7.2.2p4); none if the specifier cannot be given again (a type
-without a tag otherwise, §6.7.2.3p5, or an alignment specifier,
-§6.7.5). -/
+without a tag otherwise, §6.7.2.3p5). An alignment specifier is given again as it
+is, where it means the same (`Spec.alAgain`). -/
 def Spec.again (plain : Bool) : Spec → Option Spec
   | .su u (some x) _ => some (.suRef u x)
   | .su u none _ => if plain then some (.suRef u Elab.anonTag) else none
   | .enum (some x) _ _ => some (.enumRef x)
   | .enum none _ _ => some (.prim "int")
-  | .alignasT _ | .alignasE _ => none
   | s => some s
 
 mutual
@@ -205,14 +205,47 @@ def DirectDecl.name? : DirectDecl → Option String
   | .func d _ _ => d.name?
 end
 
+/-- The identifiers at the leaves of the derivation tree `t`; `none` when
+the fuel runs out. -/
+def treeIds : Nat → Tree → Option (List String)
+  | 0, _ => none
+  | _ + 1, .leaf (.ident y) => some [y]
+  | _ + 1, .leaf _ => some []
+  | n + 1, .node _ kids =>
+    kids.foldl (fun acc t => acc.bind fun a => (treeIds n t).map (a ++ ·)) (some [])
+
+/-- Whether an expression is formed from constants and identifiers with
+operators alone: it has no type name, which could name or define a type
+(§6.7.7). -/
+def Expr.noType : Expr → Bool
+  | .ident _ | .const _ => true
+  | .paren e | .unary _ e => e.noType
+  | .binary _ a b => a.noType && b.noType
+  | .cond c a b => c.noType && a.noType && b.noType
+  | _ => false
+
+/-- Whether an alignment specifier (§6.7.5) means the same after the declarations of
+`names`: its operand is a type name that defines no type, or an expression without
+type names (`Expr.noType`), and mentions none of `names`. Any other specifier does
+as far as it is one. -/
+def Spec.alAgain (names : List String) (s : Spec) : Bool :=
+  let unnamed := (treeIds 1000 s.tree).any fun ids => ids.all fun x => !names.contains x
+  match s with
+  | .alignasT (.mk ss _) => unnamed && !specsHasSu [s] && ss.all fun
+    | .enum .. => false
+    | _ => true
+  | .alignasE e => unnamed && e.noType
+  | _ => true
+
 /-- The declaration specifiers for the declarations after the first that
 a declaration with the specifiers `specs` and the declarators that
 declare `names` is rewritten to, if it is (`Spec.again`), and if no
-typedef name of `specs` is one of `names` (§6.2.1p4); `plain` if no
+typedef name of `specs` is one of `names` (§6.2.1p4), and each alignment specifier
+means the same after them (`Spec.alAgain`); `plain` if no
 declarator defines a structure or union type (`Spec.again`). -/
 def specsAgain (specs : List Spec) (names : List String) (plain : Bool) :
     Option (List Spec) :=
-  if specs.any (fun | .typedefName x => names.contains x | _ => false) then none
+  if specs.any (fun | .typedefName x => names.contains x | s => !s.alAgain names) then none
   else specs.mapM (Spec.again plain)
 
 /-- Member declarations with the specifiers `ss` for the first member
@@ -252,25 +285,6 @@ def splitFields : List StructDecl → List StructDecl
      | none => [.field ss' ds]) ++ splitFields rest
   | .assert e msg :: rest => .assert e msg :: splitFields rest
 end
-
-/-- The identifiers at the leaves of the derivation tree `t`; `none` when
-the fuel runs out. -/
-def treeIds : Nat → Tree → Option (List String)
-  | 0, _ => none
-  | _ + 1, .leaf (.ident y) => some [y]
-  | _ + 1, .leaf _ => some []
-  | n + 1, .node _ kids =>
-    kids.foldl (fun acc t => acc.bind fun a => (treeIds n t).map (a ++ ·)) (some [])
-
-/-- Whether an expression is formed from constants and identifiers with
-operators alone: it has no type name, which could name or define a type
-(§6.7.7). -/
-def Expr.noType : Expr → Bool
-  | .ident _ | .const _ => true
-  | .paren e | .unary _ e => e.noType
-  | .binary _ a b => a.noType && b.noType
-  | .cond c a b => c.noType && a.noType && b.noType
-  | _ => false
 
 /-- Whether a specifier defines an enumeration (§6.7.2.2). -/
 def Spec.isEnum : Spec → Bool

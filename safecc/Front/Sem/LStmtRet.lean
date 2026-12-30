@@ -155,6 +155,7 @@ theorem LItems.retConvd {σ : PEnv} {ps : List Pointer} {m : Mem} {items : List 
   | .skipL _ h => tagsS_ret dm σ _ ▸ h.retConvd
   | .fwd h => PEnv.fwdTag_ret σ _ _ ▸ h.retConvd
   | .tagDef hd h => PEnv.defBlock_ret hd ▸ h.retConvd
+  | .alignD hd h => lalignD_ret hd ▸ h.retConvd
   | .enumD he h => (lenumerators_ret he).trans (PEnv.enumTag_ret _ _) ▸ h.retConvd
   | .tdefD _ h => h.retConvd
   | .assertD h => h.retConvd

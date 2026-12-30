@@ -115,7 +115,8 @@ Preprocessor & Phase 4, with the freestanding headers built in.\\
 RV32 wide integers & Volatile 64-bit integers on RV32, and the lowering
   of 64-bit integers that the driver uses with run-time checks. That without them is proved, and so is
   the one that is to replace it (\cref{sec:wide}).\\
-Front-end corners & Alignment specifiers of automatic objects;
+Front-end corners & Alignment specifiers of automatic objects in the declaration of a \lean{for} statement, of an array whose
+  size its initializer gives, or with the definition of a structure type;
   arrays in the values of assignments and conditional expressions;
   volatile bit-fields accessed byte by byte;
   functions with more than eight parameters and compound

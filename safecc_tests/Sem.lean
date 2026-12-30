@@ -6241,13 +6241,12 @@ def alignIn : List (String × Int) := [
   "char a = 1; extern _Alignas(8) char a; int main(void) { return a; }",
   "_Alignas(8) char a; extern _Alignas(4) char a; int main(void) { return a; }",
   "_Alignas(8) char a; _Alignas(0) char a; int main(void) { return a; }"].all fun p => lunitOf p == none
--- outside: automatic objects, a specifier before `static` in a block, a type
+-- outside: an automatic array whose size its initializer gives, a specifier before `static` in a block, a type
 -- defined in the declaration at file scope
 def alignOut : List (String × Int) := [
-  ("int main(void) { _Alignas(8) char a = 3; return a; }", 3),
+  ("int main(void) { _Alignas(8) char a[] = {3}; return a[0]; }", 3),
   ("int main(void) { _Alignas(8) static char a = 3; return a; }", 3),
-  ("_Alignas(8) struct s { char c; } a = {4}; int main(void) { return a.c; }", 4),
-  ("int main(void) { return *(_Alignas(8) char[1]){5}; }", 5)]
+  ("_Alignas(8) struct s { char c; } a = {4}; int main(void) { return a.c; }", 4)]
 #guard alignOut.all fun p => lunitOf p.1 == none && coreRun p.1 == some p.2
 -- an alignment that is none, or less than the type needs (§6.7.5p3, p4), a
 -- function, a typedef name, `register` (§6.7.5p2)
@@ -6260,6 +6259,23 @@ def alignOut : List (String × Int) := [
 #guard bothReject "static _Alignas(8) int f(void); int main(void) { return 0; }"
 #guard bothReject "int main(void) { typedef _Alignas(8) char t; return 0; }"
 #guard bothReject "char c; _Alignas(c) char a; int main(void) { return 0; }"
+
+-- automatic objects with alignment specifiers (§6.7.5): their storage is of a type of its own if the
+-- alignment is stricter than the type's, and what the declaration does is the same
+#guard inRun "int main(void) { _Alignas(16) char b[16]; b[0] = 7; return b[0]; }" 7
+#guard inRun "int main(void) { char p = 1; _Alignas(16) char b = 2; const _Alignas(8) _Alignas(int) short c = 3; _Alignas(0) int d = 4; _Alignas(int) int e; e = 5; return (int)((unsigned long)&b % 16 + (unsigned long)&c % 8 + sizeof b + sizeof c) + p + b + c + d + e; }" 18
+#guard inRun "int main(void) { int s = 0; for (int i = 0; i < 3; i++) { _Alignas(16) int w[2] = { i }; struct t { char x; } t = { 1 }; _Alignas(8) struct t u = t; s += w[0] + w[1] + u.x + (int)((unsigned long)w % 16 + (unsigned long)&u % 8); } return s; }" 6
+#guard inRun "int main(void) { goto in; { _Alignas(16) char x = 9; in: x = 4; return x + (int)((unsigned long)&x % 16); } }" 4
+-- the object of a compound literal
+#guard inRun "int f(char *p) { return (int)((unsigned long)p % 16) + *p; } int main(void) { char c = 1; for (int i = 0; i < 2; i++) c += f((_Alignas(16) char[2]){ 5 }); return c; }" 11
+-- several declarators, where the operand means the same after each
+#guard inRun "enum { A = 8 }; int main(void) { _Alignas(A) char a = 1, b = 2, *c = &b; return a + *c + (int)((unsigned long)&b % 8); }" 3
+#guard elabOk "int main(void) { enum { A = 8 }; { _Alignas(A) char a = 1, A = 2; return a + A; } }"
+#guard lunitOf "int main(void) { enum { A = 8 }; { _Alignas(A) char a = 1, A = 2; return a + A; } }" == none
+-- the object that has no value yet is indeterminate where the declaration is reached
+#guard coreRun "int main(void) { _Alignas(16) int x; return x; }" == none
+#guard bothReject "int main(void) { _Alignas(2) int x = 1; return x; }"
+#guard bothReject "int main(void) { _Alignas(8) int f(void); return 1; }"
 
 /-! ### Functions with a variable number of arguments (§6.5.2.2p6, p7, §6.9.1p8, §7.16) -/
 
@@ -6934,8 +6950,10 @@ def everydayOut : List (String × List String) := [
   ("type names with array and function declarators that name something of the function", [
     "int main(void) { struct s { int a; } x[2] = {{0}}; struct s *p = x; return (*(struct s (*)[2])p)[1].a; }",
     "int main(void) { enum { N = 3 }; return sizeof(int[N]) != 12; }"]),
-  ("`_Alignas` in a block, `register` structures", [
-    "int main(void) { _Alignas(16) char b[16]; b[0] = 0; return b[0]; }",
+  ("`_Alignas` in a `for` statement, with an array of unknown size or the definition of a structure, `register` structures", [
+    "int main(void) { _Alignas(16) char b[] = { 0, 1 }; return b[0]; }",
+    "int main(void) { _Alignas(16) struct { int a; } b = { 0 }; return b.a; }",
+    "int main(void) { for (_Alignas(16) char i = 0; i < 2; i++) ; return 0; }",
     "struct s { int a; }; int main(void) { register struct s v = { 4 }; return v.a - 4; }"]),
   ("tags defined in expressions", [
     "struct s { int a; } *p = &(struct s){ 9 }; int main(void) { return p->a - 9; }",

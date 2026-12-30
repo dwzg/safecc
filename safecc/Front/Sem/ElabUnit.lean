@@ -3098,6 +3098,11 @@ theorem elabDecl_su {u : Bool} {tag : Option String} {members : List Ast.StructD
     subst hds
     simp only [List.isEmpty_nil, Bool.true_and, List.forIn_nil] at h
     split at h
+    · unfold elabAligned at h
+      split at h
+      · exact absurd h err_ok
+      · cases h; rfl
+    split at h
     · exact absurd h err_bind_ok
     · simp only [StateT.bind, StateT.pure, bind, Except.bind, pure, Except.pure, Except.ok.injEq,
         Prod.mk.injEq] at h

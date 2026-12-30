@@ -346,7 +346,12 @@ theorem ltagItem_single {dm : DataModel} {σ σ1 : PEnv} {d : Ast.Decl}
       obtain ⟨r, hr, -⟩ := h
       simp [declSingle, specsSingle, specSingle, defBlock_single hd, ldecl_suRef_len (pre := []) (.inl rfl) hr]
     · cases h
-  · cases h
+  · split at h
+    · rename_i hd
+      obtain ⟨specs, ds, a, ss, x, t, c, i, ty, rfl, -, hal, rfl, h3, -⟩ := lalignD_some hd
+      obtain ⟨hl, hs⟩ := ldecl_specs h3
+      simp [declSingle, hl, lalign_single hal hs]
+    · cases h
 
 /-- A declaration of an object with static storage duration in a block of
 the fragment has one declarator. -/

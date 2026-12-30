@@ -603,15 +603,20 @@ theorem lstmtClaim_succ (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat}
             exact (itemsC_enum hs (s := { s with line := l }) hen' hok ha1 hh1 htx hB hl2 heq hq
               heq2).unline
           have hshape : (∃ u x, d = .decl [.suRef u x] []) ∨
-              (∃ u x members ds, d = .decl [.su u x members] ds) := by
+              (∃ u x members ds, d = .decl [.su u x members] ds) ∨
+              ∃ σ2 d', lalignD dm σ d = some (σ2, d') := by
             unfold ltagItem at ht
             split at ht
             · exact .inl ⟨_, _, rfl⟩
-            · exact .inr ⟨_, _, _, _, rfl⟩
-            · cases ht
-          rcases hshape with ⟨u, x, rfl⟩ | ⟨u, x, members, ds, rfl⟩
+            · exact .inr (.inl ⟨_, _, _, _, rfl⟩)
+            · split at ht
+              · exact .inr (.inr ⟨_, _, ‹_›⟩)
+              · cases ht
+          rcases hshape with ⟨u, x, rfl⟩ | ⟨u, x, members, ds, rfl⟩ | ⟨σ2, d', hal⟩
           · exact (itemsC_fwd (s := { s with line := l }) hok ha1 hh1 htx hB hl2 heq hq heq2).unline
           · exact (itemsC_tagDef hs hc (s := { s with line := l }) hok ha1 hh1 htx hB hl2 heq hq
+              heq2).unline
+          · exact (itemsC_align hs hc (s := { s with line := l }) hal hok ha1 hh1 htx hB hl2 heq hq
               heq2).unline
         · exact (itemsC_decl hs hc (s := { s with line := l }) (by simp [hd]) hok ha1 hh1 htx hB hl2
             heq hq heq2).unline
@@ -619,7 +624,7 @@ theorem lstmtClaim_succ (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat}
         obtain ⟨hst, hrest⟩ := litemsOk_stmt.1 hok
         have htI : tagsI dm σ (.stmt l st :: rest) = tagsI dm (tagsS dm σ st) rest := by
           simp [tagsI]
-        unfold ItemsC
+        unfold ItemsC ItemsT
         rw [htI] at htx ⊢
         have htxs : TExt (tagsS dm σ st).tags ctx.tenv := (tagsI_ext _ rest).trans htx
         dsimp only at he
@@ -702,12 +707,14 @@ def isSu : Ast.Spec → Bool
 
 /-- Whether a declaration may declare a tag (`ltagItem`):
 `struct S;`, one whose specifier defines a structure or union type,
-with a tag or without, or an enumeration with a tag (§6.7.2.3p6, p7). -/
+with a tag or without, or an enumeration with a tag (§6.7.2.3p6, p7); or a type for
+the storage of an object with alignment specifiers (`lalignD`, §6.7.5p6). -/
 def declTag : Ast.Decl → Bool
   | .decl [.suRef ..] [] => true
   | .decl [.su ..] _ => true
   | .decl (.storage "static" :: specs) _ => specs.any isSu
   | .decl [.enum (some _) _ _] [] => true
+  | .decl specs _ => specs.any isAl
   | _ => false
 
 theorem ltagItem_none_of {σ : PEnv} {d : Ast.Decl} (h : declTag d = false) :
@@ -716,7 +723,19 @@ theorem ltagItem_none_of {σ : PEnv} {d : Ast.Decl} (h : declTag d = false) :
   split
   · simp [declTag] at h
   · simp [declTag] at h
-  · rfl
+  · rcases h1 : lalignD dm σ d with _ | r
+    · rfl
+    exfalso
+    have hd := h1
+    obtain ⟨specs, ds, _, _, _, _, _, _, _, rfl, hal, -⟩ := lalignD_some (σ1 := r.1) (d' := r.2) h1
+    unfold declTag at h
+    split at h
+    · cases h
+    · cases h
+    · rename_i he; rw [he, lalignD_storage] at hd; cases hd
+    · cases h
+    · rename_i he; cases he; rw [hal] at h; cases h
+    · rename_i hn; exact hn _ _ rfl
 
 theorem scopeD_noTag {σ : PEnv} {d : Ast.Decl} (h : declTag d = false) :
     (scopeD dm σ d).tags = σ.tags := by

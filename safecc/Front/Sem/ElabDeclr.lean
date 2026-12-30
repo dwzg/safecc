@@ -1611,6 +1611,20 @@ theorem ldecl_some {sz : Ast.Expr → Option Int} {st : String → Option (Compo
     exact ⟨specs, dr, i', rfl, rfl, hd⟩
   · cases h
 
+/-- What the elaborator does with a declaration of an object of the fragment in a
+block is what it does with its declarators. -/
+theorem DeclRun.of {sz : Ast.Expr → Option Int} {st : String → Option (CompositeKind × String)}
+    {td : String → Option (CType × Qual)} {d : Ast.Decl} {r : String × CType × Qual × Option Ast.Init}
+    {s s' : Elab.St} {out : List Stmt} (hd : ldecl sz st td d = some r) (ht : TagsOk st s) (htd : TdOk td s.ids)
+    (hl : 2 ≤ s.ids.length) (h : elabDecl d s = .ok (out, s')) : DeclRun st td d s out s' := by
+  obtain ⟨specs, dr, i0, rfl, -, hdr⟩ := ldecl_some (x := r.1) (t := r.2.1) (c := r.2.2.1) (i := r.2.2.2) hd
+  obtain ⟨ps, t0, c0, hb, -⟩ := ldeclr_elab hdr
+  obtain ⟨info, s1, h1, h2⟩ := elabDecl_run hl (List.cons_ne_nil _ _) h
+  obtain ⟨rfl, hi⟩ := elabSpecs_lbaseP hb ht htd h1
+  refine ⟨specs, _, info, rfl, fun ps' t0' c0' hb' => (elabSpecs_lbaseP hb' ht htd h1).2, ?_⟩
+  subst hi
+  exact h2
+
 /-- A declaration of the fragment without an initializer, in a block:
 the elaborator gives it a core object of its type, whose name no object
 of the function or of the program has, binds its identifier to it in
@@ -1626,7 +1640,7 @@ theorem elabDecl_obj {dm : DataModel} {σ : PEnv} {ctx : Ctx Stmt} {env : C.Env}
         { s with used := core :: s.used, ids := bindIds s.ids x (.var core ⟨t, c.const, c.volatile⟩ false) } = .ok (r, s2) →
       s2 =
         { s with used := core :: s.used, ids := bindIds s.ids x (.var core ⟨t, c.const, c.volatile⟩ false) })
-    (hl : 2 ≤ s.ids.length) (h : elabDecl d s = .ok (out, s')) :
+    (hl : 2 ≤ s.ids.length) (h : DeclRun σ.stags σ.tds d s out s') :
     ∃ core zs, out = [seqs (.uninit core t :: zs.map Stmt.expr)] ∧ core ∉ s.used ∧ s.isGlobalName core = false ∧
       (∃ s2, bitZero fuel t (.var core)
         { s with used := core :: s.used, ids := bindIds s.ids x (.var core ⟨t, c.const, c.volatile⟩ false) } = .ok (zs, s2)) ∧
@@ -1639,7 +1653,10 @@ theorem elabDecl_obj {dm : DataModel} {σ : PEnv} {ctx : Ctx Stmt} {env : C.Env}
   | some _ => cases hi
   | none =>
     obtain ⟨ps, t0, c0, hb, hD⟩ := ldeclr_elab hdr
-    exact elabDecl_base (fun _ _ _ h1 => elabSpecs_lbaseP hb ha.stag ha.tdef h1) hl
+    obtain ⟨_, _, info, he, hi, h⟩ := h
+    cases he
+    cases hi _ _ _ hb
+    exact elabDecl_base hl
       (hD s (sizeOk_lsizeT hs ha.sz) ha.stag ha.tdef) (by rw [ha.tenv]; exact hot)
       hbz h
 
@@ -1654,7 +1671,7 @@ theorem elabDecl_init {dm : DataModel} {σ : PEnv} {ctx : Ctx Stmt} {env : C.Env
     {t : CType} {c : Qual} {e : Ast.Expr}
     {out : List Stmt} (hd : ldecl (lsizeT dm σ) σ.stags σ.tds d = some (x, t, c, some (.expr e)))
     (ht : scalarTy t = true ∨ ∃ k tag, t = .composite k tag) (hvi : c.volatile = true → VolInit t)
-    (hl : 2 ≤ s.ids.length) (h : elabDecl d s = .ok (out, s')) :
+    (hl : 2 ≤ s.ids.length) (h : DeclRun σ.stags σ.tds d s out s') :
     ∃ core, core ∉ s.used ∧ s.isGlobalName core = false ∧
       ∃ n v0 s1 v s2 val s3,
       elabExpr n e { s with
@@ -1677,7 +1694,10 @@ theorem elabDecl_init {dm : DataModel} {σ : PEnv} {ctx : Ctx Stmt} {env : C.Env
       rcases ht with ht | ⟨k, tag, rfl⟩
       · exact .inl ⟨ht, by rw [← unbraceAt_scalar ht]; exact hi.symm⟩
       · exact .inr ⟨⟨k, tag, rfl⟩, hi.symm⟩
-    exact elabDecl_baseI (fun _ _ _ h1 => elabSpecs_lbaseP hb ha.stag ha.tdef h1)
+    obtain ⟨_, _, info, he, hi', h⟩ := h
+    cases he
+    cases hi' _ _ _ hb
+    exact elabDecl_baseI
       (hD s (sizeOk_lsizeT hs ha.sz) ha.stag ha.tdef) hl hvi hx h
 
 end safecc.Front.Sem

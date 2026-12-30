@@ -348,12 +348,52 @@ def elabDeclarators (file : Bool) (info : SpecInfo) (ds : List Ast.InitDeclarato
           out := out ++ [seqs (.uninit c di.ty.ty :: zeros.map fun e => Stmt.expr e)]
         if !(← isComplete ty) then
           err s!"the object '{x}' has the incomplete type {ty} (C17 6.7p7)"
-        let cty ← alignedType ty info.align
         modify fun s =>
           match s.blocks with
-          | b :: bs => { s with blocks := (b ++ [(c, cty)]) :: bs }
+          | b :: bs => { s with blocks := (b ++ [(c, ty)]) :: bs }
           | [] => s
     return out
+
+/-- The objects of the enclosing blocks after the last object of the innermost
+one gets the type `w`, if there is one. -/
+def retype (w : Option CType) (bs : List (List (Ident × CType))) : List (List (Ident × CType)) :=
+  match w, bs with
+  | some t, b :: bs => (match b.getLast? with
+    | some (c, _) => b.dropLast ++ [(c, t)]
+    | none => b) :: bs
+  | _, bs => bs
+
+/-- The init-declarators `ds` of a declaration in a block of automatic objects
+with alignment specifiers (§6.7.5), whose declaration specifiers give `info`: each
+as without them, but that its core object, which has at least the alignment they
+ask for (§6.7.5p6), may be larger (`padType`). The type of the object is known
+from its declarator, which is read once for it, or if that leaves the size of an array
+open, from its initializer (§6.7.9p22). -/
+def elabAligned (info : SpecInfo) : List Ast.InitDeclarator → E (List Stmt)
+  | [] =>
+    if info.isInline || info.noreturn then
+      err "a function specifier in a declaration that declares no function (C17 6.7.4p2)"
+    else return []
+  | ⟨d, init⟩ :: ds => do
+    let s ← get
+    let di ← elabDeclarator fuel info.ty d
+    let some x := di.name | err "a declarator without an identifier"
+    -- §6.7.5p2, p4: an alignment specifier is for an object, and asks for no
+    -- less than its type needs
+    if isFunc di.ty.ty then
+      err s!"'{x}' is declared with an alignment specifier and is a function (C17 6.7.5p2)"
+    checkAlignas info.align di.ty.ty s!"'{x}'"
+    set s
+    let w ← padType di.ty.ty info.align
+    let out ← elabDeclarators false { info with align := 0, alignas := false } [⟨d, init⟩]
+    modify fun s => { s with blocks := retype w s.blocks }
+    if isIncompleteArray di.ty.ty then
+      match (← get).blocks.head?.bind (·.getLast?) with
+      | some (_, t) =>
+        let w ← padType t info.align
+        modify fun s => { s with blocks := retype w s.blocks }
+      | none => pure ()
+    return out ++ (← elabAligned info ds)
 
 /-- A declaration (§6.7), at file scope or in a block: the statements
 that initialize the automatic objects it declares. -/
@@ -380,7 +420,9 @@ def elabDecl (d : Ast.Decl) : E (List Stmt) := do
       | _ => false
     if ds.isEmpty && !specs.any declares then err "a declaration that declares nothing (C17 6.7p2)"
     let info ← elabSpecs fuel specs
-    elabDeclarators file info ds
+    if !file && info.alignas && !info.threadLocal && (info.storage.isNone || info.storage == some "auto") then
+      elabAligned info ds
+    else elabDeclarators file info ds
 
 /-- Run `p` as the contents of a block (§6.8.2): its scope, and its
 objects at the head of the core block. -/

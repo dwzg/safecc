@@ -1577,6 +1577,70 @@ def PEnv.defBlock (dm : DataModel) (σ : PEnv) (u : Bool) (o : Option String)
     else ldefine dm true σ u (some x) members
   | none => ldefine dm true σ u none members
 
+/-- The alignment specifiers among the declaration specifiers of an object
+(`lalign`, §6.7.5), with the identifiers in scope `σ`: the strictest
+alignment they ask for, if there are any (§6.7.5p6), and the other
+specifiers. -/
+def PEnv.oalign (dm : DataModel) (σ : PEnv) : List Ast.Spec → Option (Option Nat × List Ast.Spec) :=
+  lalign (lalignOf dm (lsizeT dm σ) σ.stags σ.tds σ.tags)
+
+/-- The storage of an automatic object of the complete type `t` that is declared
+with the alignment `a` (§6.7.5p6), with the identifiers `σ`: the identifiers after
+it, and the type the implementation allocates. If `a` is stricter than the
+alignment of `t`, that is a structure of its own with the object as its one
+member (`Elab.padDef`), at its beginning (§6.7.2.1p15), and padding after it, which
+no name of the program denotes; the structure is a type of the program that no
+tag of the source names, and its size is one that a `ptrdiff_t` holds (§6.5.6p9).
+Otherwise it is `t` itself. -/
+def PEnv.padTy (dm : DataModel) (σ : PEnv) (t : CType) (a : Nat) : Option (PEnv × CType) :=
+  match sizeAlign dm σ.tags t with
+  | some (_, b) =>
+    if a ≤ b then some (σ, t)
+    else
+      match TypeEnv.define dm σ.tags (Elab.padDef (Elab.blockTag (Elab.padTag a) σ.ntag) t a) with
+      | some E =>
+        if (sizeAlign dm E (.composite .struct (Elab.blockTag (Elab.padTag a) σ.ntag))).any
+            (fun r => decide ((r.1 : Int) ≤ dm.maxValue (pdKind dm))) then
+          some ({ σ with tags := E, ntag := σ.ntag + 1 },
+            .composite .struct (Elab.blockTag (Elab.padTag a) σ.ntag))
+        else none
+      | none => none
+  | none => none
+
+/-- A declaration in a block of an automatic object with alignment specifiers
+(§6.7.5), with the identifiers `σ`: the declaration without them (`PEnv.oalign`),
+which declares an object of the same type (§6.7.5p6), and the identifiers after its
+storage (`PEnv.padTy`), with which the declaration has the same type. They ask for no less than the type needs (`alOk`, §6.7.5p4),
+which is an object type of the fragment, complete without the initializer. The storage-class specifier `register`
+is not of the fragment with them (§6.7.5p2), nor is any other here. -/
+def lalignD (dm : DataModel) (σ : PEnv) : Ast.Decl → Option (PEnv × Ast.Decl)
+  | .decl specs ds =>
+    match σ.oalign dm specs with
+    | some (some a, ss) =>
+      match ldecl (lsizeT dm σ) σ.stags σ.tds (.decl ss ds) with
+      | some (_, t, _, _) =>
+        if objTy σ.tags t && alOk dm σ.tags t a then
+          match σ.padTy dm t a with
+          | some (σ1, _) =>
+            if (ldecl (lsizeT dm σ1) σ1.stags σ1.tds (.decl ss ds)).map (·.2.1) == some t then
+              some (σ1, .decl ss ds) else none
+          | none => none
+        else none
+      | none => none
+    | _ => none
+  | _ => none
+
+/-- The type of what a block allocates for the automatic object of type `t` that
+the declaration `d` declares, with the identifiers `σ` before it: that of its
+storage, if the declaration has alignment specifiers (`PEnv.padTy`, §6.7.5p6),
+otherwise `t`. -/
+def lstoreTy (dm : DataModel) (σ : PEnv) (t : CType) : Ast.Decl → CType
+  | .decl specs _ =>
+    match σ.oalign dm specs with
+    | some (some a, _) => ((σ.padTy dm t a).map (·.2)).getD t
+    | _ => t
+  | _ => t
+
 /-- A declaration of the fragment in a block that declares a structure or
 union tag (§6.7.2.3): `struct x;` or `union x;` (`PEnv.fwdTag`,
 §6.7.2.3p7); or the definition of a structure or union type
@@ -1586,6 +1650,8 @@ the tag now declares (`ldecl`, §6.7.2.3p6), with the enumeration
 constants in scope in the sizes of its arrays (§6.6p6), or, for a type without a tag,
 `tagOf none`. A declaration without a declarator that defines a type
 without a tag declares nothing, which a declaration must (§6.7p2).
+A declaration of an object with alignment specifiers (`lalignD`, §6.7.5) is one
+too: its storage may be of a type of its own.
 The identifiers after the tag is declared, and the object, if any. -/
 def ltagItem (dm : DataModel) (σ : PEnv) :
     Ast.Decl → Option (PEnv × Option (String × CType × Qual × Option Ast.Init))
@@ -1596,7 +1662,10 @@ def ltagItem (dm : DataModel) (σ : PEnv) :
     | some σ1, _ =>
       (ldecl (lsizeT dm σ1) σ1.stags σ1.tds (.decl [.suRef u (tagOf o)] ds)).map fun r => (σ1, some r)
     | none, _ => none
-  | _ => none
+  | d =>
+    match lalignD dm σ d with
+    | some (σ1, d') => (ldecl (lsizeT dm σ1) σ1.stags σ1.tds d').map fun r => (σ1, some r)
+    | none => none
 
 /-- A declaration of the fragment that declares enumeration constants
 (§6.7p2, §6.7.2.2): an enumeration, with a tag (`PEnv.enumTag`) or
@@ -1631,13 +1700,6 @@ def ltdefDecl (dm : DataModel) (σ : PEnv) (d : Ast.Decl) : Option PEnv :=
 /-- The identifiers `σ` after the declaration of one more object with
 static storage duration in a block (`PEnv.ntag`). -/
 def PEnv.nextStat (σ : PEnv) : PEnv := { σ with ntag := σ.ntag + 1 }
-
-/-- The alignment specifiers among the declaration specifiers of an object
-(`lalign`, §6.7.5), with the identifiers in scope `σ`: the strictest
-alignment they ask for, if there are any (§6.7.5p6), and the other
-specifiers. -/
-def PEnv.oalign (dm : DataModel) (σ : PEnv) : List Ast.Spec → Option (Option Nat × List Ast.Spec) :=
-  lalign (lalignOf dm (lsizeT dm σ) σ.stags σ.tds σ.tags)
 
 /-- The declaration specifiers `specs` of a declaration in a block after
 `static`, with the declarators `ds` and the identifiers `σ`: the
@@ -2220,6 +2282,187 @@ theorem enumSpecs_defines : ∀ {ss : List Ast.Spec}, definesTy ss = true → en
   | s :: ss, h => by
     cases s <;> simp only [definesTy] at h <;> simp only [enumSpecs]
     all_goals first | (rw [qualSpecs_defines h]; rfl) | (rw [enumSpecs_defines h]; split <;> rfl)
+
+theorem qualSpecs_al : ∀ {ss : List Ast.Spec}, ss.any isAl = true → qualSpecs ss = none
+  | [], h => by cases h
+  | s :: ss, h => by
+    cases s <;> simp only [List.any_cons, isAl, Bool.false_or, Bool.true_or] at h <;> simp only [qualSpecs]
+    rw [qualSpecs_al h]; split <;> rfl
+
+theorem primSpecs_al : ∀ {ss : List Ast.Spec}, ss.any isAl = true → primSpecs ss = none
+  | [], h => by cases h
+  | s :: ss, h => by
+    cases s <;> simp only [List.any_cons, isAl, Bool.false_or, Bool.true_or] at h <;> simp only [primSpecs]
+    all_goals (rw [primSpecs_al h]; first | rfl | (split <;> rfl))
+
+theorem suSpecs_al : ∀ {ss : List Ast.Spec}, ss.any isAl = true → suSpecs ss = none
+  | [], h => by cases h
+  | s :: ss, h => by
+    cases s <;> simp only [List.any_cons, isAl, Bool.false_or, Bool.true_or] at h <;> simp only [suSpecs]
+    all_goals first | (rw [qualSpecs_al h]; rfl) | (rw [suSpecs_al h]; split <;> rfl)
+
+theorem tdSpecs_al : ∀ {ss : List Ast.Spec}, ss.any isAl = true → tdSpecs ss = none
+  | [], h => by cases h
+  | s :: ss, h => by
+    cases s <;> simp only [List.any_cons, isAl, Bool.false_or, Bool.true_or] at h <;> simp only [tdSpecs]
+    all_goals first | (rw [qualSpecs_al h]; rfl) | (rw [tdSpecs_al h]; split <;> rfl)
+
+theorem enumSpecs_al : ∀ {ss : List Ast.Spec}, ss.any isAl = true → enumSpecs ss = none
+  | [], h => by cases h
+  | s :: ss, h => by
+    cases s <;> simp only [List.any_cons, isAl, Bool.false_or, Bool.true_or] at h <;> simp only [enumSpecs]
+    all_goals first | (rw [qualSpecs_al h]; rfl) | (rw [enumSpecs_al h]; split <;> rfl)
+
+/-- A declaration with alignment specifiers is not one of `ldecl`. -/
+theorem ldecl_al (sz : Ast.Expr → Option Int) (st : String → Option (CompositeKind × String))
+    (td : String → Option (CType × Qual)) {specs : List Ast.Spec} (h : specs.any isAl = true)
+    (ds : List Ast.InitDeclarator) : ldecl sz st td (.decl specs ds) = none := by
+  rcases h0 : ldecl sz st td (.decl specs ds) with _ | r
+  · rfl
+  · obtain ⟨ps, tc, hb⟩ := ldecl_lbaseP h0
+    simp [lbaseP, lbase, primSpecs_al h, suSpecs_al h, tdSpecs_al h, enumSpecs_al h] at hb
+
+/-- There is an alignment where there is an alignment specifier. -/
+theorem lalign_isSome {f : Ast.Spec → Option Nat} : ∀ {ss : List Ast.Spec} {o : Option Nat}
+    {ss' : List Ast.Spec}, lalign f ss = some (o, ss') → o.isSome = ss.any isAl
+  | [], o, ss', h => by simp only [lalign, Option.some.injEq, Prod.mk.injEq] at h; rw [← h.1]; rfl
+  | s :: ss, o, ss', h => by
+    unfold lalign at h
+    split at h
+    · rename_i hs
+      split at h
+      · simp only [Option.some.injEq, Prod.mk.injEq] at h
+        rw [← h.1, List.any_cons, hs]; rfl
+      · cases h
+    · rename_i hs
+      split at h
+      · split at h
+        · cases h
+        · rename_i hn
+          simp only [Option.some.injEq, Prod.mk.injEq] at h
+          rw [← h.1, List.any_cons, Bool.eq_false_iff.2 hs, Bool.eq_false_iff.2 hn]; rfl
+      · obtain ⟨⟨o1, ss1⟩, h1, h2⟩ := Option.map_eq_some_iff.1 h
+        simp only [Prod.mk.injEq] at h2
+        rw [← h2.1, List.any_cons, lalign_isSome h1, Bool.eq_false_iff.2 hs, Bool.false_or]
+
+/-- A declaration of the fragment with alignment specifiers in a block
+(`lalignD`): its parts. -/
+theorem lalignD_some {dm : DataModel} {σ σ1 : PEnv} {d d' : Ast.Decl} (h : lalignD dm σ d = some (σ1, d')) :
+    ∃ specs ds a ss x t c i ty, d = .decl specs ds ∧ specs.any isAl = true ∧
+      σ.oalign dm specs = some (some a, ss) ∧ d' = .decl ss ds ∧
+      ldecl (lsizeT dm σ) σ.stags σ.tds d' = some (x, t, c, i) ∧ (objTy σ.tags t && alOk dm σ.tags t a) = true ∧
+      σ.padTy dm t a = some (σ1, ty) ∧ (ldecl (lsizeT dm σ1) σ1.stags σ1.tds d').map (·.2.1) = some t := by
+  unfold lalignD at h
+  split at h
+  · rename_i specs ds
+    split at h
+    · rename_i a ss ha
+      split at h
+      · rename_i x t c i hd
+        split at h
+        · rename_i hok
+          split at h
+          · rename_i σ2 ty h1
+            split at h
+            · rename_i he
+              simp only [Option.some.injEq, Prod.mk.injEq] at h
+              obtain ⟨rfl, rfl⟩ := h
+              exact ⟨specs, ds, a, ss, x, t, c, i, ty, rfl, (lalign_isSome ha).symm, ha, rfl, hd, hok, h1,
+                by simpa using he⟩
+            · cases h
+          · cases h
+        · cases h
+      · cases h
+    · cases h
+  · cases h
+
+/-- The storage of an object with alignment specifiers (`PEnv.padTy`): that of the
+type of the object, or a structure that the program has besides its other types. -/
+theorem PEnv.padTy_some {dm : DataModel} {σ σ1 : PEnv} {t ty : CType} {a : Nat}
+    (h : σ.padTy dm t a = some (σ1, ty)) : (σ1 = σ ∧ ty = t) ∨
+      ∃ E sz al, TypeEnv.define dm σ.tags (Elab.padDef (Elab.blockTag (Elab.padTag a) σ.ntag) t a) = some E ∧
+        σ1 = { σ with tags := E, ntag := σ.ntag + 1 } ∧
+        ty = .composite .struct (Elab.blockTag (Elab.padTag a) σ.ntag) ∧
+        sizeAlign dm E ty = some (sz, al) ∧ (sz : Int) ≤ dm.maxValue (pdKind dm) := by
+  unfold PEnv.padTy at h
+  split at h
+  · split at h
+    · simp only [Option.some.injEq, Prod.mk.injEq] at h
+      exact .inl ⟨h.1.symm, h.2.symm⟩
+    · split at h
+      · rename_i E hE
+        split at h
+        · rename_i hs
+          simp only [Option.some.injEq, Prod.mk.injEq] at h
+          obtain ⟨rfl, rfl⟩ := h
+          rcases h1 : sizeAlign dm E (.composite .struct (Elab.blockTag (Elab.padTag a) σ.ntag)) with
+            _ | ⟨sz, al⟩
+          · rw [h1] at hs; cases hs
+          · rw [h1] at hs
+            exact .inr ⟨E, sz, al, hE, rfl, rfl, h1, by simpa using hs⟩
+        · cases h
+      · cases h
+  · cases h
+
+@[simp] theorem lalignD_storage (dm : DataModel) (σ : PEnv) (k : String) (specs : List Ast.Spec)
+    (ds : List Ast.InitDeclarator) : lalignD dm σ (.decl (.storage k :: specs) ds) = none := by
+  rcases h : lalignD dm σ (.decl (.storage k :: specs) ds) with _ | ⟨σ1, d'⟩
+  · rfl
+  obtain ⟨specs', ds', a, ss, x, t, c, i, ty, he, -, ha, rfl, hd, -⟩ := lalignD_some h
+  cases he
+  simp only [PEnv.oalign, lalign, isAl, isTagSpec, Bool.false_eq_true, ↓reduceIte, Option.map_eq_some_iff,
+    Prod.mk.injEq] at ha
+  obtain ⟨r, -, -, rfl⟩ := ha
+  rw [ldecl_storage] at hd; cases hd
+
+@[simp] theorem lalignD_assert (dm : DataModel) (σ : PEnv) (e : Ast.Expr) (msg : Token) :
+    lalignD dm σ (.assert e msg) = none := rfl
+
+theorem lalignD_ldecl {dm : DataModel} {σ : PEnv} {d : Ast.Decl} {r : PEnv × Ast.Decl}
+    (h : lalignD dm σ d = some r) (sz : Ast.Expr → Option Int)
+    (st : String → Option (CompositeKind × String)) (td : String → Option (CType × Qual)) :
+    ldecl sz st td d = none := by
+  obtain ⟨specs, ds, a, ss, x, t, c, i, ty, rfl, hal, -⟩ := lalignD_some h
+  exact ldecl_al sz st td hal ds
+
+/-- A declaration without alignment specifiers is not one of `lalignD`. -/
+theorem lalignD_none {dm : DataModel} {σ : PEnv} {specs : List Ast.Spec} (h : specs.any isAl = false)
+    (ds : List Ast.InitDeclarator) : lalignD dm σ (.decl specs ds) = none := by
+  rcases h1 : lalignD dm σ (.decl specs ds) with _ | ⟨σ1, d'⟩
+  · rfl
+  obtain ⟨specs', ds', a, ss, x, t, c, i, ty, he, hal, -⟩ := lalignD_some h1
+  cases he
+  rw [h] at hal; cases hal
+
+@[simp] theorem lalignD_enum (dm : DataModel) (σ : PEnv) (o : Option String) (items : List Ast.Enumerator)
+    (c : Bool) (ds : List Ast.InitDeclarator) : lalignD dm σ (.decl [.enum o items c] ds) = none :=
+  lalignD_none rfl ds
+
+/-- What `ltagItem` says of a declaration with alignment specifiers. -/
+theorem ltagItem_al {dm : DataModel} {σ : PEnv} {specs : List Ast.Spec} (h : specs.any isAl = true)
+    (ds : List Ast.InitDeclarator) : ltagItem dm σ (.decl specs ds) =
+      match lalignD dm σ (.decl specs ds) with
+      | some (σ1, d') => (ldecl (lsizeT dm σ1) σ1.stags σ1.tds d').map fun r => (σ1, some r)
+      | none => none := by
+  unfold ltagItem
+  split
+  · rename_i he; cases he; exact absurd h (by simp [isAl])
+  · rename_i he; cases he; exact absurd h (by simp [isAl])
+  · rfl
+
+/-- A declaration that starts with a storage-class specifier declares no tag. -/
+theorem ltagItem_storage (dm : DataModel) (σ : PEnv) (k : String) (specs : List Ast.Spec)
+    (ds : List Ast.InitDeclarator) : ltagItem dm σ (.decl (.storage k :: specs) ds) = none := by
+  simp only [ltagItem, lalignD_storage]
+
+@[simp] theorem lstoreTy_su (dm : DataModel) (σ : PEnv) (t : CType) (u : Bool) (o : Option String)
+    (members : List Ast.StructDecl) (ds : List Ast.InitDeclarator) :
+    lstoreTy dm σ t (.decl [.su u o members] ds) = t := by
+  simp [lstoreTy, PEnv.oalign, lalign, isAl, isTagSpec]
+
+theorem ltagItem_enum (dm : DataModel) (σ : PEnv) (o : Option String) (items : List Ast.Enumerator) (c : Bool)
+    (ds : List Ast.InitDeclarator) : ltagItem dm σ (.decl [.enum o items c] ds) = none := by
+  simp only [ltagItem, lalignD_enum]
 
 /-- A type name of the fragment defines no type (§6.7.7): the scopes of an
 expression are those of the statement it is in. -/
@@ -3067,6 +3310,85 @@ of `τ`, are the same where those of `σ` are the same as those of `τ`. -/
 theorem PEnv.SE.withTy_ids {σ τ ρ : PEnv} (h : σ.SE τ) (hi : ρ.ids = τ.ids) : (σ.withTy ρ).Sim ρ :=
   PEnv.SE.withTy fun y => by rw [hi]; exact h y
 
+/-- The alignment specifiers of an object ask for the same in the same
+scopes. -/
+theorem PEnv.Sim.oalign {dm : DataModel} {σ τ : PEnv} (h : σ.Sim τ) : σ.oalign dm = τ.oalign dm := by
+  unfold PEnv.oalign
+  rw [lsizeT_sim h, h.stags, h.tds, h.tags]
+
+theorem PEnv.oalign_withTy (dm : DataModel) (σ τ : PEnv) (h : σ.SE τ) :
+    (σ.withTy τ).oalign dm = τ.oalign dm := (h.withTy_ids rfl).oalign
+
+/-- The storage of an object with alignment specifiers is the same in the same
+scopes. -/
+theorem PEnv.padTy_withTy (dm : DataModel) (σ τ : PEnv) (t : CType) (a : Nat) :
+    (σ.withTy τ).padTy dm t a = (τ.padTy dm t a).map fun r => (σ.withTy r.1, r.2) := by
+  unfold PEnv.padTy
+  simp only [PEnv.withTy_tags, PEnv.withTy_ntag]
+  split
+  · split
+    · rfl
+    · split
+      · split <;> rename_i hs <;> simp only [hs, Bool.false_eq_true, ↓reduceIte] <;> rfl
+      · rfl
+  · rfl
+
+theorem PEnv.padTy_ids {dm : DataModel} {σ σ1 : PEnv} {t ty : CType} {a : Nat}
+    (h : σ.padTy dm t a = some (σ1, ty)) : σ1.ids = σ.ids := by
+  rcases PEnv.padTy_some h with ⟨rfl, -⟩ | ⟨E, sz, al, -, rfl, -⟩ <;> rfl
+
+theorem lalignD_withTy (dm : DataModel) (σ τ : PEnv) (d : Ast.Decl) (h : σ.SE τ) :
+    lalignD dm (σ.withTy τ) d = (lalignD dm τ d).map fun r => (σ.withTy r.1, r.2) := by
+  have hS := h.withTy_ids (show τ.ids = τ.ids from rfl)
+  unfold lalignD
+  split
+  · rw [PEnv.oalign_withTy dm σ τ h, lsizeT_sim hS, hS.tds, PEnv.withTy_stags, PEnv.withTy_tags]
+    split
+    · split
+      · split
+        · rw [PEnv.padTy_withTy]
+          rcases hp : τ.padTy dm _ _ with _ | ⟨σ1, ty⟩
+          · rfl
+          · have hS1 := h.withTy_ids (PEnv.padTy_ids hp)
+            simp only [Option.map_some]
+            rw [lsizeT_sim hS1, hS1.tds, PEnv.withTy_stags]
+            split <;> rfl
+        · rfl
+      · rfl
+    · rfl
+  · rfl
+
+theorem lalignD_ids {dm : DataModel} {σ σ1 : PEnv} {d d' : Ast.Decl} (h : lalignD dm σ d = some (σ1, d')) :
+    σ1.ids = σ.ids := by
+  obtain ⟨_, _, _, _, _, _, _, _, _, -, -, -, -, -, -, h1, -⟩ := lalignD_some h
+  exact PEnv.padTy_ids h1
+
+/-- The declaration of an object with alignment specifiers changes only the types
+and the tags. -/
+theorem lalignD_eq {dm : DataModel} {σ σ1 : PEnv} {d d' : Ast.Decl} (h : lalignD dm σ d = some (σ1, d')) :
+    σ1 = σ.withTy σ1 := by
+  have h2 := lalignD_withTy dm σ σ d (.refl σ)
+  rw [PEnv.withTy_self, h] at h2
+  simp only [Option.map_some, Option.some.injEq, Prod.mk.injEq] at h2
+  exact h2.1
+
+theorem lalignD_ret {dm : DataModel} {σ σ1 : PEnv} {d d' : Ast.Decl} (h : lalignD dm σ d = some (σ1, d')) :
+    σ1.ret = σ.ret := by rw [lalignD_eq h]; rfl
+
+theorem lalignD_call {dm : DataModel} {σ σ1 : PEnv} {d d' : Ast.Decl} (h : lalignD dm σ d = some (σ1, d')) :
+    σ1.call = σ.call := by rw [lalignD_eq h]; rfl
+
+theorem lstoreTy_sim {dm : DataModel} {σ τ : PEnv} (h : σ.Sim τ) (t : CType) (d : Ast.Decl) :
+    lstoreTy dm σ t d = lstoreTy dm τ t d := by
+  unfold lstoreTy
+  split
+  · rw [h.oalign]
+    split
+    · rw [h.withTy, PEnv.padTy_withTy]
+      cases τ.padTy dm t _ <;> rfl
+    · rfl
+  · rfl
+
 theorem ltagItem_withTy (dm : DataModel) (σ τ : PEnv) (d : Ast.Decl) (h : σ.SE τ) :
     ltagItem dm (σ.withTy τ) d = (ltagItem dm τ d).map fun r => (σ.withTy r.1, r.2) := by
   unfold ltagItem
@@ -3081,7 +3403,13 @@ theorem ltagItem_withTy (dm : DataModel) (σ τ : PEnv) (d : Ast.Decl) (h : σ.S
       subst_vars
       rw [lsizeT_sim hS, hS.tds, PEnv.withTy_stags]
       cases ldecl (lsizeT dm σ1) σ1.stags σ1.tds _ <;> rfl
-  · rfl
+  · rw [lalignD_withTy _ _ _ _ h]
+    rcases hd : lalignD dm τ d with _ | ⟨σ1, d'⟩
+    · rfl
+    · have hS := h.withTy_ids (lalignD_ids hd)
+      simp only [Option.map_some]
+      rw [lsizeT_sim hS, hS.tds, PEnv.withTy_stags]
+      cases ldecl (lsizeT dm σ1) σ1.stags σ1.tds _ <;> rfl
 
 /-- A declaration of a tag declares no ordinary identifier (§6.2.3p1). -/
 theorem ltagItem_ids {dm : DataModel} {σ σ1 : PEnv} {d : Ast.Decl}
@@ -3109,15 +3437,6 @@ theorem lstatDecl_ids {dm : DataModel} {σ σ1 : PEnv} {d : Ast.Decl}
 theorem PEnv.enumTag_withTy (σ τ : PEnv) (o : Option String) :
     (σ.withTy τ).enumTag o = σ.withTy (τ.enumTag o) := by
   cases o <;> rfl
-
-/-- The alignment specifiers of an object ask for the same in the same
-scopes. -/
-theorem PEnv.Sim.oalign {dm : DataModel} {σ τ : PEnv} (h : σ.Sim τ) : σ.oalign dm = τ.oalign dm := by
-  unfold PEnv.oalign
-  rw [lsizeT_sim h, h.stags, h.tds, h.tags]
-
-theorem PEnv.oalign_withTy (dm : DataModel) (σ τ : PEnv) (h : σ.SE τ) :
-    (σ.withTy τ).oalign dm = τ.oalign dm := (h.withTy_ids rfl).oalign
 
 theorem lstatAl_sim {dm : DataModel} {σ τ : PEnv} (h : σ.Sim τ) (d : Ast.Decl) :
     lstatAl dm σ d = lstatAl dm τ d := by
@@ -3369,12 +3688,12 @@ theorem scopeD_assert (dm : DataModel) (σ : PEnv) (e : Ast.Expr) (msg : Token) 
 theorem scopeD_tdef {σ : PEnv} {d : Ast.Decl} {x : String} {t : CType} {c : Qual}
     (h : ltdef dm σ d = some (x, t, c)) : scopeD dm σ d = σ.bind x (.tdef t c) := by
   obtain ⟨specs, dr, rfl, -⟩ := ltdef_some h
-  simp only [scopeD, ldecl_storage, ltagItem, lenumDecl, ltdefDecl, h, Option.map_some]
+  simp only [scopeD, ldecl_storage, ltagItem_storage, lenumDecl, ltdefDecl, h, Option.map_some]
 
 theorem scopeD_enum {σ σ1 : PEnv} {o : Option String} {items : List Ast.Enumerator} {c : Bool}
     (h : lenumerators dm (σ.enumTag o) items 0 = some σ1) :
     scopeD dm σ (.decl [.enum o items c] []) = σ1 := by
-  simp only [scopeD, ldecl, ltagItem, lenumDecl, h]
+  simp only [scopeD, ldecl, ltagItem_enum, lenumDecl, h]
 
 /-- Allocate the objects of the types `ts`, as a block is entered
 (§6.2.4p6): the memory then and pointers to them, or `none` if they do
@@ -3782,6 +4101,25 @@ theorem ldecl_lextItem {dm : DataModel} {σ σ1 : PEnv} {d : Ast.Decl}
   obtain ⟨specs, ds, rfl⟩ := lextItem_storage h
   exact ldecl_storage sz st td _ _ _
 
+/-- A declaration of the fragment with alignment specifiers in a block
+(`lalignD`) is no typedef declaration, nor one with `static` or `extern`. -/
+theorem lalignD_others {dm : DataModel} {σ : PEnv} {d : Ast.Decl} {r : PEnv × Ast.Decl}
+    (h : lalignD dm σ d = some r) :
+    ltdef dm σ d = none ∧ lstatItem dm σ d = none ∧ lextItem dm σ d = none := by
+  refine ⟨?_, ?_, ?_⟩
+  · rcases h1 : ltdef dm σ d with _ | ⟨x, t, c⟩
+    · rfl
+    · obtain ⟨specs, dr, rfl, -⟩ := ltdef_some h1
+      rw [lalignD_storage] at h; cases h
+  · rcases h1 : lstatItem dm σ d with _ | σ1
+    · rfl
+    · obtain ⟨specs, ds, rfl⟩ := lstatItem_storage h1
+      rw [lalignD_storage] at h; cases h
+  · rcases h1 : lextItem dm σ d with _ | σ1
+    · rfl
+    · obtain ⟨specs, ds, rfl⟩ := lextItem_storage h1
+      rw [lalignD_storage] at h; cases h
+
 /-- A declaration has one storage-class specifier (§6.7.1p2). -/
 theorem lstatItem_ext {dm : DataModel} {σ : PEnv} {specs : List Ast.Spec} {ds : List Ast.InitDeclarator} :
     lstatItem dm σ (.decl (.storage "extern" :: specs) ds) = none := by
@@ -3795,7 +4133,8 @@ storage duration, which the program has (`lstatDecl`, `lextDecl`, §6.2.4p3), wi
 declared in the statements before them (`tagsS`) count, and the
 enumeration constants and typedef names in scope at each declaration
 (`lenumDecl`, `ltdefDecl`, §6.2.1p4, p7), which the sizes of its arrays
-(§6.7.6.2p1) and its specifiers (§6.7.8p3) may use. -/
+(§6.7.6.2p1) and its specifiers (§6.7.8p3) may use. For an object with alignment
+specifiers it is the type of its storage (`lstoreTy`, §6.7.5p6). -/
 def blockTys (σ : PEnv) : List Ast.BlockItem → List CType
   | [] => []
   | .decl _ d :: rest =>
@@ -3804,7 +4143,7 @@ def blockTys (σ : PEnv) : List Ast.BlockItem → List CType
     | none =>
       match ltagItem dm σ d with
       | some (σ1, some (x, t, c, i)) =>
-        ldim dm (σ1.ecsIn x) σ1.tags σ1.bits t i :: blockTys (σ1.bind x (.obj (ldim dm (σ1.ecsIn x) σ1.tags σ1.bits t i) c default)) rest
+        lstoreTy dm σ (ldim dm (σ1.ecsIn x) σ1.tags σ1.bits t i) d :: blockTys (σ1.bind x (.obj (ldim dm (σ1.ecsIn x) σ1.tags σ1.bits t i) c default)) rest
       | some (σ1, none) => blockTys σ1 rest
       | none =>
         match lenumDecl dm σ d with
@@ -4173,7 +4512,9 @@ declaration of an object with static storage duration (`lstatItem`),
 which is initialized before the program starts, and not where its
 declaration is reached (§5.1.2p1, §6.2.4p3, §6.8p3): it only makes its
 identifier denote the object for the items after it. So does a declaration of an
-object with `extern` (`lextItem`, §6.2.2p4). -/
+object with `extern` (`lextItem`, §6.2.2p4). The declaration of an object with
+alignment specifiers (`lalignD`, §6.7.5) does what it does without them: they
+matter for where the object is, which the block has allocated (`blockTys`). -/
 inductive LItems : PEnv → List Pointer → Mem → List Ast.BlockItem → Option Tgt → LRes → Prop
   | nil {σ m} : LItems σ [] m [] none (.ok .normal m)
   | next {σ ps m l s rest m' r} : LRun σ m s none (.ok .normal m') →
@@ -4209,6 +4550,8 @@ inductive LItems : PEnv → List Pointer → Mem → List Ast.BlockItem → Opti
       σ.defBlock dm u o members = some σ1 →
       LItems σ1 ps m (.decl l (.decl [.suRef u (tagOf o)] ds) :: rest) tg r →
       LItems σ ps m (.decl l (.decl [.su u o members] ds) :: rest) tg r
+  | alignD {σ ps m l d d' rest tg σ1 r} : lalignD dm σ d = some (σ1, d') →
+      LItems σ1 ps m (.decl l d' :: rest) tg r → LItems σ ps m (.decl l d :: rest) tg r
   | enumD {σ ps m l o items c rest tg σ1 r} : lenumerators dm (σ.enumTag o) items 0 = some σ1 →
       LItemsRun σ1 ps m rest tg r →
       LItems σ ps m (.decl l (.decl [.enum o items c] []) :: rest) tg r

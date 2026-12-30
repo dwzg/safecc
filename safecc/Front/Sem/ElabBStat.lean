@@ -417,16 +417,14 @@ theorem elabDecl_blockStat {sz : Ast.Expr → Option Int} {st : String → Optio
   obtain ⟨ps0, t0, c0, hb, hD⟩ := ldeclr_elab hdr
   simp only [Ast.Decl.decl.injEq] at he0
   obtain ⟨rfl, rfl⟩ := he0
-  unfold elabDecl elabDeclarators at h
-  simp only [bind, StateT.bind, Except.bind, atFileScope, get, getThe, MonadStateOf.get, StateT.get,
-    pure, StateT.pure, Except.pure] at h
-  simp only [List.isEmpty_cons, Bool.false_and, Bool.false_eq_true, ↓reduceIte] at h
-  simp only [StateT.bind] at h
-  obtain ⟨⟨info, s1⟩, h1, h⟩ := bind_ok.1 h
+  obtain ⟨info, s1, h1, h⟩ := elabDecl_run hl (List.cons_ne_nil _ _) h
   obtain ⟨rfl, hinfo⟩ := hsp info s1 h1
   obtain rfl := hinfo ps0 t0 c0 hb
-  have hf : decide (s0.ids.length ≤ 1) = false := by simp; omega
-  simp only [hf, Bool.false_eq_true, ↓reduceIte, bne_self_eq_false, Bool.false_and,
+  rw [if_neg (by cases al <;> simp [show ¬("static" = "auto") by decide])] at h
+  unfold elabDeclarators at h
+  simp only [bind, StateT.bind, Except.bind, get, getThe, MonadStateOf.get, StateT.get,
+    pure, StateT.pure, Except.pure] at h
+  simp only [List.isEmpty_cons, Bool.false_and, Bool.false_eq_true, ↓reduceIte, bne_self_eq_false,
     Bool.not_true, beq_iff_eq, List.forIn_cons, List.forIn_nil] at h
   simp only [bind, StateT.bind, Except.bind] at h
   obtain ⟨⟨out', s3⟩, h3, h⟩ := bind_ok.1 h
@@ -964,7 +962,7 @@ theorem itemsC_stat (hs : PSane dm) (hc : ctx.dm = dm) {l : Nat} {d : Ast.Decl} 
     ldecl_storage _ _ _ _ _ _
   have hltd : ltdefDecl dm σ (.decl (.storage "static" :: specs) ds) = none := by
     simp [ltdefDecl, ltdef]
-  have hti : ltagItem dm σ (.decl (.storage "static" :: specs) ds) = none := rfl
+  have hti : ltagItem dm σ (.decl (.storage "static" :: specs) ds) = none := ltagItem_storage ..
   have hle : lenumDecl dm σ (.decl (.storage "static" :: specs) ds) = none := rfl
   have hok' : litemsOk dm (σ2.nextStat.bind x (.obj T c p)) rest = true := by
     have h0 := hok

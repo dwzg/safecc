@@ -846,6 +846,18 @@ theorem PEnv.defBlock_ext {σ σ1 : PEnv} {u : Bool} {x : Option String}
       exact (ldefine_ext h).1
   | none => exact (ldefine_ext h).1
 
+/-- The storage of an object with alignment specifiers adds at most a type. -/
+theorem PEnv.padTy_ext {σ σ1 : PEnv} {t ty : CType} {a : Nat}
+    (h : σ.padTy dm t a = some (σ1, ty)) : TExt σ.tags σ1.tags := by
+  rcases PEnv.padTy_some h with ⟨rfl, -⟩ | ⟨E, sz, al, hE, rfl, -⟩
+  · exact TExt.refl _
+  · exact define_ext hE
+
+theorem lalignD_ext {σ σ1 : PEnv} {d d' : Ast.Decl} (h : lalignD dm σ d = some (σ1, d')) :
+    TExt σ.tags σ1.tags := by
+  obtain ⟨_, _, _, _, _, _, _, _, _, -, -, -, -, -, -, h1, -⟩ := lalignD_some h
+  exact PEnv.padTy_ext h1
+
 theorem ltagItem_ext {σ σ1 : PEnv} {d : Ast.Decl} {o : Option (String × CType × Qual × Option Ast.Init)}
     (h : ltagItem dm σ d = some (σ1, o)) : TExt σ.tags σ1.tags := by
   unfold ltagItem at h
@@ -866,7 +878,13 @@ theorem ltagItem_ext {σ σ1 : PEnv} {d : Ast.Decl} {o : Option (String × CType
       obtain ⟨rfl, -⟩ := h
       exact PEnv.defBlock_ext hd
     · cases h
-  · cases h
+  · split at h
+    · rename_i hd
+      obtain ⟨r, -, h⟩ := Option.map_eq_some_iff.1 h
+      simp only [Prod.mk.injEq] at h
+      obtain ⟨rfl, -⟩ := h
+      exact lalignD_ext hd
+    · cases h
 
 theorem lstatTy_ext {σ σ1 : PEnv} {d d' : Ast.Decl} (h : lstatTy dm σ d = some (σ1, d')) :
     TExt σ.tags σ1.tags := by
@@ -897,7 +915,60 @@ theorem ltagItem_ldecl {sz : Ast.Expr → Option Int} {st : String → Option (C
     exfalso
     obtain ⟨ps, tc, hb⟩ := ldecl_lbaseP h
     simp [lbaseP, lbase, primSpecs, suSpecs, tdSpecs, enumSpecs] at hb
-  · rfl
+  · rcases h1 : lalignD dm σ d with _ | r1
+    · rfl
+    · rw [lalignD_ldecl h1] at h; cases h
+
+/-- The storage of the object a declaration declares after its tags or with
+alignment specifiers is of the type of the object, or a structure of a size that a
+`ptrdiff_t` holds. -/
+theorem lstoreTy_item {σ σ1 : PEnv} {d : Ast.Decl} {x : String} {t : CType} {c : Qual}
+    {i : Option Ast.Init} (h : ltagItem dm σ d = some (σ1, some (x, t, c, i))) :
+    lstoreTy dm σ (ldim dm (σ1.ecsIn x) σ1.tags σ1.bits t i) d = ldim dm (σ1.ecsIn x) σ1.tags σ1.bits t i ∨
+      ∃ tag sz al, lstoreTy dm σ (ldim dm (σ1.ecsIn x) σ1.tags σ1.bits t i) d = .composite .struct tag ∧
+        sizeAlign dm σ1.tags (.composite .struct tag) = some (sz, al) ∧ (sz : Int) ≤ dm.maxValue (pdKind dm) := by
+  unfold ltagItem at h
+  split at h
+  · cases h
+  · exact .inl (by simp [lstoreTy, PEnv.oalign, lalign, isAl, isTagSpec])
+  · split at h
+    · rename_i σ2 d' hd
+      obtain ⟨r, hr, h⟩ := Option.map_eq_some_iff.1 h
+      simp only [Prod.mk.injEq, Option.some.injEq] at h
+      obtain ⟨rfl, rfl⟩ := h
+      obtain ⟨specs, ds, a, ss, x', t', c', i', ty, rfl, -, ha, rfl, -, -, hp, ht⟩ := lalignD_some hd
+      rw [hr] at ht
+      cases ht
+      have hne : ∀ e, t ≠ .array e 0 := by
+        rintro e rfl
+        simp [PEnv.padTy, sizeAlign] at hp
+      rw [ldim_ne i hne]
+      have e : lstoreTy dm σ t (.decl specs ds) = ty := by simp [lstoreTy, ha, hp]
+      rw [e]
+      rcases PEnv.padTy_some hp with ⟨-, h1⟩ | ⟨E, sz, al, -, rfl, h1, h2, h3⟩
+      · exact .inl h1
+      · exact .inr ⟨_, sz, al, h1, by rw [← h1]; exact h2, h3⟩
+    · cases h
+
+theorem lstoreTy_size (hs : PSane dm) {σ σ1 : PEnv} {d : Ast.Decl} {x : String} {t : CType} {c : Qual}
+    {i : Option Ast.Init} (h : ltagItem dm σ d = some (σ1, some (x, t, c, i))) {E : TypeEnv}
+    (hx : TExt σ1.tags E) (hpos : ∀ ci ∈ E, 0 < ci.size)
+    (hok : ∀ sz a, sizeAlign dm E (ldim dm (σ1.ecsIn x) σ1.tags σ1.bits t i) = some (sz, a) →
+      0 < sz ∧ (sz : Int) ≤ dm.maxValue (pdKind dm)) :
+    ∀ sz a, sizeAlign dm E (lstoreTy dm σ (ldim dm (σ1.ecsIn x) σ1.tags σ1.bits t i) d) = some (sz, a) →
+      0 < sz ∧ (sz : Int) ≤ dm.maxValue (pdKind dm) := by
+  rcases lstoreTy_item h with e | ⟨tag, sz, al, e, h1, h2⟩
+  · rw [e]; exact hok
+  · rw [e]
+    intro sz' a' h3
+    have h4 := sizeAlign_ext hx _ h1
+    rw [h3] at h4
+    cases h4
+    refine ⟨?_, h2⟩
+    simp only [sizeAlign, Option.map_eq_some_iff] at h3
+    obtain ⟨ci, hci, he⟩ := h3
+    cases he
+    exact hpos ci (List.mem_of_find?_eq_some hci)
 
 theorem scopeD_item {σ σ1 : PEnv} {d : Ast.Decl} (h : ltagItem dm σ d = some (σ1, none)) :
     scopeD dm σ d = σ1 := by
@@ -922,7 +993,7 @@ theorem scopeD_stat {σ σ1 : PEnv} {d : Ast.Decl} {x : String} {t : CType} {c :
   obtain ⟨specs, ds, _, _, rfl, -⟩ := lstatTy_some h1
   have h2 : ltdefDecl dm σ (.decl (.storage "static" :: specs) ds) = none := by
     simp [ltdefDecl, ltdef]
-  simp only [scopeD, ldecl_storage, ltagItem, lenumDecl, h2, h]
+  simp only [scopeD, ldecl_storage, ltagItem_storage, lenumDecl, h2, h]
 
 /-- The types in scope after a declaration are those before it, and those
 it defines. -/
@@ -1010,6 +1081,8 @@ theorem scopeD_su {σ σ1 : PEnv} {u : Bool} {o : Option String} {members : List
   | cons d ds' =>
     unfold scopeD
     rw [ldecl_su]
+    rw [show ltagItem dm σ1 (.decl [.suRef u (tagOf o)] (d :: ds')) = none by
+      simp only [ltagItem, lalignD_none (specs := [.suRef u (tagOf o)]) rfl]]
     simp only [ltagItem, h]
     rcases ldecl (lsizeT dm σ1) σ1.stags σ1.tds (.decl [.suRef u (tagOf o)] (d :: ds')) with _ | ⟨x, t, c, i⟩
     · simp [lenumDecl, ltdefDecl, ltdef, hl1, hl2, h, lextDecl]
@@ -1143,7 +1216,7 @@ theorem blockTys_sim : ∀ {σ τ : PEnv} (_ : σ.Sim τ) (items : List Ast.Bloc
         · rw [h2, h3]; exact blockTys_sim hS rest
       · exact blockTys_sim (h.ids.withTy_ids (ltagItem_ids h1)) rest
       · have hS := h.ids.withTy_ids (ltagItem_ids h1)
-        simp only [Option.map_some, PEnv.withTy_tags, PEnv.withTy_bits, PEnv.ecsIn_congr hS.ecs x]
+        simp only [Option.map_some, PEnv.withTy_tags, PEnv.withTy_bits, PEnv.ecsIn_congr hS.ecs x, lstoreTy_sim h]
         exact congrArg _ (blockTys_sim (hS.bind x rfl) rest)
 
 theorem PEnv.bind_sim (σ : PEnv) (x : String) (t : CType) (c : Qual) (p p' : Pointer) :
@@ -1214,14 +1287,16 @@ theorem litemsOk_sizes (hs : PSane dm) :
         simp only [Bool.and_eq_true] at h
         intro t' ht'
         rcases List.mem_cons.1 ht' with rfl | ht'
-        · exact ldeclOk_size hs ((tagsI_ext (σ1.bind x _) rest).trans hx) hpos h.1.1
+        · have hx1 := (tagsI_ext (σ1.bind x _) rest).trans hx
+          exact lstoreTy_size hs h1 hx1 hpos (ldeclOk_size hs hx1 hpos h.1.1)
         · exact litemsOk_sizes hs hx hpos h.2 t' ht'
       · rename_i σ1 x t c e h1
         rw [scopeD_itemO h1] at hx; rw [h1]
         simp only [Bool.and_eq_true] at h
         intro t' ht'
         rcases List.mem_cons.1 ht' with rfl | ht'
-        · exact ldeclOk_size hs ((tagsI_ext (σ1.bind x _) rest).trans hx) hpos h.1.1
+        · have hx1 := (tagsI_ext (σ1.bind x _) rest).trans hx
+          exact lstoreTy_size hs h1 hx1 hpos (ldeclOk_size hs hx1 hpos h.1.1)
         · exact litemsOk_sizes hs hx hpos h.2 t' ht'
       · rename_i h1
         rw [h1]
@@ -1412,6 +1487,132 @@ theorem TyAg.define (hs : PSane dm) {σ σ1 : PEnv} {s s' : Elab.St} {k : Compos
     · simp only [hkt, ↓reduceIte] at hq'
       obtain ⟨ci', hci'⟩ := Option.isSome_iff_exists.1 (h.qdef k' tg f hq')
       rw [hx k' tg ci' hci']; rfl
+
+theorem implTag_pad (a n : Nat) : implTag (blockTag (padTag a) n) = false := by
+  have h1 : (blockTag (padTag a) n).toList =
+      ['.', 'a', 'l', 'i', 'g', 'n'] ++ ((toString a).toList ++ (".b".toList ++ (toString n).toList)) := by
+    simp [blockTag, padTag, String.toList_append]
+  unfold implTag
+  simp only [Bool.or_eq_false_iff, beq_eq_false_iff_ne, ne_eq]
+  refine ⟨?_, fun e => ?_⟩
+  · rw [Bool.eq_false_iff]
+    intro h
+    rw [String.startsWith_string_iff, h1] at h
+    revert h
+    simp
+  · rw [e] at h1
+    revert h1
+    simp
+
+/-- **The storage of an object with an alignment specifier** (§6.7.5p6, `PEnv.padTy`):
+the types of the elaborator with the structure that holds it are those of the
+surface semantics with it. -/
+theorem TyAg.pad {σ : PEnv} {s s' : Elab.St} {c : String} {t : CType} {a sz al : Nat} {E : TypeEnv}
+    (h : TyAg σ s) (hdm : s.dm = dm) (hE : TypeEnv.define dm σ.tags (padDef c t a) = some E)
+    (ht : sizeAlign dm σ.tags t = some (sz, al)) (hpos : 0 < sz) (himpl : implTag c = false)
+    (hte : s'.tenv = E) (hq : s'.memberQuals = s.memberQuals)
+    (hco : s'.composites = s.composites.push (padDef c t a)) (hf : s'.flex = s.flex) (hd' : s'.dm = s.dm)
+    (hn : s'.tagCount = s.tagCount + 1) (hbf : s'.bitFields = s.bitFields) :
+    TyAg { σ with tags := E, ntag := σ.ntag + 1 } s' := by
+  have hx : TExt σ.tags E := define_ext hE
+  obtain ⟨ci, rfl, hci, hfind, hlay⟩ := define_cons hE
+  have hkind : ci.decl.kind = .struct := by rw [hci]; rfl
+  have htag : ci.decl.tag = c := by rw [hci]; rfl
+  have hmem : ci.decl.members = [{ name := "v", ty := t }] := by rw [hci]; rfl
+  replace hfind : σ.tags.find? .struct c = none := hfind
+  have hlay' : ∃ e, structOffsets dm σ.tags ci.decl.members 0 a = some (ci.offsets, e, ci.align) ∧
+      ci.size = alignUp e ci.align := by
+    rcases hlay with ⟨-, e, h1, h2⟩ | ⟨h1, -⟩
+    · exact ⟨e, by rw [hmem]; exact h1, h2⟩
+    · cases h1
+  obtain ⟨e, hso, hsize⟩ := hlay'
+  obtain ⟨l1, l2, l3, l4⟩ := structOffsets_lay _ _ _ _ _ _ hso
+  have hszE : szE dm (ci :: σ.tags) t = szE dm σ.tags t := by simp [szE, ht, sizeAlign_ext hx _ ht]
+  have hpos' : 0 < ci.size := by
+    obtain ⟨o0, ho0⟩ : ∃ o0, (ci.decl.members.zip ci.offsets)[0]? = some ({ name := "v", ty := t }, o0) := by
+      rw [hmem] at l1 ⊢
+      cases hoff : ci.offsets with
+      | nil => rw [hoff] at l1; simp at l1
+      | cons o0 os => exact ⟨o0, by simp⟩
+    have := (l3 0 _ ho0).2
+    simp only [szE, ht, Option.elim_some] at this
+    rw [hsize]
+    exact Nat.lt_of_lt_of_le (by omega) (le_alignUp e ci.align)
+  have hcomplete : ∀ ci' ∈ σ.tags, ∀ m ∈ ci'.decl.members, (sizeAlign dm σ.tags m.ty).isSome = true := by
+    have := h.complete; rwa [← hdm]
+  refine ⟨hte, fun c' hc => ?_, hbf.trans h.bits,
+    fun k' tg f hf' b hb m hm' => ?_, fun k' tg hb => ?_,
+    ⟨hf.trans h.flex.1, h.flex.2.ext rfl hx (fun _ _ _ => rfl)⟩, fun k' tg f => ?_,
+    fun tg c' hc => ?_, by rw [hn, h.cnt], ?_, fun d hd2 => ?_, fun c' hc m hm' => ?_,
+    fun k' tg f hq' => ?_⟩
+  · rcases List.mem_cons.1 hc with rfl | hc
+    · exact hpos'
+    · exact h.pos c' hc
+  · simp only [TypeEnv.find?, List.find?_cons] at hf'
+    split at hf'
+    · rename_i hkt
+      simp only [Bool.and_eq_true, beq_iff_eq, hkind, htag] at hkt
+      obtain ⟨rfl, rfl⟩ := hkt
+      have hnone : (σ.bits.lookup (.struct, c)).isSome = false := by
+        cases e : (σ.bits.lookup (.struct, c)).isSome
+        · rfl
+        · have := h.bitsIn _ _ e
+          rw [hfind] at this
+          cases this
+      have hn' : σ.bits.lookup (.struct, c) = none := by simpa using hnone
+      simp [hn'] at hb
+    · exact h.bitsOk k' tg f hf' b hb m hm'
+  · obtain ⟨ci', hci'⟩ := Option.isSome_iff_exists.1 (h.bitsIn k' tg hb)
+    rw [hx k' tg ci' hci']; rfl
+  · rw [hq]; exact h.quals k' tg f
+  · rw [hd', hdm]
+    simp only [TypeEnv.find?, List.find?_cons] at hc
+    split at hc
+    · cases hc
+      refine ⟨l1, by rw [hmem]; simp, fun i j a' b ha hb hij => ?_⟩
+      have hma : a'.1 ∈ ci.decl.members := (List.of_mem_zip (List.mem_of_getElem? ha)).1
+      have := l4 i j a' b ha hb hij
+      rw [hmem, List.mem_singleton] at hma
+      rw [hma] at this ⊢
+      rw [← hszE] at this
+      exact this
+    · have hl := h.lay tg c' hc
+      rw [hdm] at hl
+      exact hl.ext (fun m hm => hcomplete c' (List.mem_of_find?_eq_some hc) m hm) hx
+  · rw [hco, hd', hdm]
+    have hc0 := h.comps
+    rw [hdm] at hc0
+    simp only [Array.toList_push, defineAll_append, hc0, Option.bind_some]
+    exact hE
+  · rw [hco] at hd2
+    simp only [Array.toList_push, List.mem_append, List.mem_singleton] at hd2
+    rcases hd2 with hd2 | rfl
+    · exact h.impl d hd2
+    · exact himpl
+  · rw [hd', hdm]
+    rcases List.mem_cons.1 hc with rfl | hc
+    · rw [hmem, List.mem_singleton] at hm'
+      rw [hm']
+      simp [sizeAlign_ext hx _ ht]
+    · obtain ⟨r, hr⟩ := Option.isSome_iff_exists.1 (hcomplete c' hc m hm')
+      simp [sizeAlign_ext hx _ hr]
+  · obtain ⟨ci', hci'⟩ := Option.isSome_iff_exists.1 (h.qdef k' tg f hq')
+    rw [hx k' tg ci' hci']; rfl
+
+/-! ## Declarations with alignment specifiers in a block -/
+
+/-- What a declaration with alignment specifiers declares (`lalignD`, §6.7.5). -/
+theorem ltagItem_lalignD {σ σ1 : PEnv} {d d' : Ast.Decl} (h : lalignD dm σ d = some (σ1, d')) :
+    ∃ r, ldecl (lsizeT dm σ1) σ1.stags σ1.tds d' = some r ∧ ltagItem dm σ d = some (σ1, some r) := by
+  obtain ⟨specs, ds, a, ss, x, t, c, i, ty, rfl, hal, -, -, -, -, -, ht⟩ := lalignD_some h
+  obtain ⟨r, hr, -⟩ := Option.map_eq_some_iff.1 ht
+  exact ⟨r, hr, by rw [ltagItem_al hal, h]; simp only [hr, Option.map_some]⟩
+
+/-- It declares what it declares without them, after its storage. -/
+theorem scopeD_align {σ σ1 : PEnv} {d d' : Ast.Decl} (h : lalignD dm σ d = some (σ1, d')) :
+    scopeD dm σ d = scopeD dm σ1 d' := by
+  obtain ⟨⟨x, t, c, i⟩, h1, h2⟩ := ltagItem_lalignD h
+  rw [scopeD_itemO h2, scopeD_ldecl dm h1]
 
 end
 

@@ -184,6 +184,18 @@ theorem completeI : ∀ {σ : PEnv} {ps : List Pointer} {m : Mem} {items : List 
   | _, _, _, _, _, _, .declL h0 h1 => .one (completeIR h1) fun k e1 => by simp [evalI, h0, e1]
   | _, _, _, _, _, _, .fwd h0 => .one (completeIR h0) fun k e1 => by simp [evalI, ldecl, e1]
   | _, _, _, _, _, _, .tagDef h0 h1 => .one (completeI h1) fun k e1 => by simp [evalI, ldecl_su, h0, e1]
+  | _, _, _, _, _, _, .alignD h0 h1 =>
+    .one (completeI h1) fun k e1 => by
+      have hl := lalignD_ldecl h0
+      obtain ⟨h2, h3, h4⟩ := lalignD_others h0
+      obtain ⟨specs, ds, _, _, _, _, _, _, _, rfl, hal, -⟩ := lalignD_some h0
+      simp only [evalI, hl]
+      split
+      · rename_i he; cases he; exact absurd hal (by simp [isAl])
+      · rename_i he; cases he; exact absurd hal (by simp [isAl])
+      · rename_i he; cases he; exact absurd hal (by simp [isAl])
+      · rename_i he; cases he
+      · simp only [h2, h3, h4, h0, e1]
   | _, _, _, _, _, _, .enumD h0 h1 => .one (completeIR h1) fun k e1 => by simp [evalI, ldecl, h0, e1]
   | _, _, _, _, _, _, .assertD h0 => .one (completeIR h0) fun k e1 => by simp [evalI, ldecl, e1]
   | _, _, _, _, _, _, .tdefD h0 h1 =>

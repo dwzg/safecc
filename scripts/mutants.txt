@@ -1516,6 +1516,14 @@ edit safecc/Front/Elab/Expr.lean
 -      | some t => !t.const && !t.volatile && compatible t.ty ct
 +      | some t => compatible t.ty ct
 
+mutant spec-align-lost
+kind spec
+what the storage of an automatic object with an alignment specifier has the alignment of its type only (§6.7.5p6)
+follow the elaborator and the semantics share the definition of the storage
+edit safecc/Front/Elab/Basic.lean
+-  { kind := .struct, tag := c, members := [{ name := "v", ty := t }], align := a }
++  { kind := .struct, tag := c, members := [{ name := "v", ty := t }], align := min a 1 }
+
 mutant spec-extern-visible
 kind spec
 what a declaration with extern in a block denotes the object that is visible there (§6.2.2p4, §6.2.1p4)

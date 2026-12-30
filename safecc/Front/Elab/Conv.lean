@@ -808,6 +808,24 @@ def alignedType (t : CType) (a : Nat) : E CType := do
       return .composite .struct tag
     | none => err s!"elaboration: an object of type {t} with the alignment {a}"
 
+/-- The type of the core object for an automatic object of the complete type
+`t` that is declared with the alignment `a` (§6.7.5p6), as `alignedType`, but
+of a type of its own (`newBlockTag`); or `none`, if the alignment is not
+stricter than that of `t`, or `t` is not complete. -/
+def padType (t : CType) (a : Nat) : E (Option CType) := do
+  let s ← get
+  match sizeAlign s.dm s.tenv t with
+  | none => return none
+  | some (_, b) =>
+    if a ≤ b then return none
+    let tag ← newBlockTag (padTag a)
+    let s ← get
+    match TypeEnv.define s.dm s.tenv (padDef tag t a) with
+    | some E =>
+      set { s with tenv := E, composites := s.composites.push (padDef tag t a) }
+      return some (.composite .struct tag)
+    | none => err s!"elaboration: an object of type {t} with the alignment {a}"
+
 /-- §6.7.5p4: an alignment specifier does not ask for less than the type
 `t` of `what` needs. An array is aligned as its elements. -/
 def checkAlignas (a : Nat) (t : CType) (what : String) : E Unit := do

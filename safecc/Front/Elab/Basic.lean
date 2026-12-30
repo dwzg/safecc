@@ -150,6 +150,17 @@ the source is `x` (`anonTag` for none). A tag of the source has no `.`
 (§6.4.2.1p1), so no type declared at file scope has it. -/
 def blockTag (x : String) (n : Nat) : String := x ++ ".b" ++ toString n
 
+/-- The name, as a tag, of the structure that holds an automatic object with
+the alignment `a` (`padDef`): no tag of the source has a `.` (§6.4.2.1p1). -/
+def padTag (a : Nat) : String := ".align" ++ toString a
+
+/-- The structure with the tag `c` that holds an automatic object of type `t`
+that is declared with the alignment `a`, stricter than that of `t`
+(`_Alignas`, §6.7.5p6): the object is its one member, at its beginning
+(§6.7.2.1p15), and its alignment is `a`. -/
+def padDef (c : String) (t : CType) (a : Nat) : CompositeDef :=
+  { kind := .struct, tag := c, members := [{ name := "v", ty := t }], align := a }
+
 /-- The name the elaborator gives, as a tag, to a structure or union
 type without a tag (§6.7.2.3p6) in the scope of its declaration
 (`structCore`): no tag of the source is `.anon`, which has a `.`

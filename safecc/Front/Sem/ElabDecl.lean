@@ -294,12 +294,6 @@ theorem isComplete_plain {t : CType} (ht : plainTy t = true) (s : Elab.St) :
   simp [isComplete, e, get, getThe, MonadStateOf.get, StateT.get,
     bind, StateT.bind, Except.bind, pure, StateT.pure, Except.pure]
 
-theorem alignedType_plain {t : CType} (ht : plainTy t = true) (s : Elab.St) :
-    alignedType t 0 s = .ok (t, s) := by
-  obtain ⟨sz, a, e⟩ := plain_sizeAlign (dm := s.dm) (E := s.tenv) ht
-  simp [alignedType, alignOf, e, get, getThe, MonadStateOf.get,
-    StateT.get, bind, StateT.bind, Except.bind, pure, StateT.pure, Except.pure]
-
 theorem ptrDecl_scalar : ∀ (ptrs : List (List String)) (t : CType) (c : Qual),
     scalarTy t = true → scalarTy (ptrDecl (t, c) ptrs).1 = true
   | [], _, _, h => h
@@ -344,11 +338,6 @@ theorem isComplete_scalar {t : CType} (ht : scalarTy t = true) (s : Elab.St) :
     isComplete t s = .ok (true, s) := by
   cases t <;> simp_all [scalarTy, isComplete, sizeAlign_flt, sizeAlign, get, getThe, MonadStateOf.get, StateT.get,
     bind, StateT.bind, Except.bind, pure, StateT.pure, Except.pure]
-
-theorem alignedType_scalar {t : CType} (ht : scalarTy t = true) (s : Elab.St) :
-    alignedType t 0 s = .ok (t, s) := by
-  cases t <;> simp_all [scalarTy, alignedType, alignOf, sizeAlign_flt, sizeAlign, get, getThe, MonadStateOf.get,
-    StateT.get, bind, StateT.bind, Except.bind, pure, StateT.pure, Except.pure]
 
 /-- The scopes after `x` is declared as `b` in the innermost one. -/
 def bindIds (ids : List (List (String × Binding))) (x : String) (b : Binding) :
@@ -606,24 +595,45 @@ theorem bitZero_lnoBits {E : TypeEnv} {t : CType} (h : lnoBits E fuel t = true) 
 theorem isComplete_eq (t : CType) (s : Elab.St) :
     isComplete t s = .ok ((sizeAlign s.dm s.tenv t).isSome, s) := rfl
 
-theorem alignedType_complete {t : CType} {dm : DataModel} {E : TypeEnv}
-    (h : (sizeAlign dm E t).isSome = true) {s : Elab.St} (hd : s.dm = dm) (hE : s.tenv = E) :
-    alignedType t 0 s = .ok (t, s) := by
-  subst hd hE
-  obtain ⟨⟨sz, a⟩, e⟩ := Option.isSome_iff_exists.1 h
-  simp [alignedType, alignOf, e, get, getThe, MonadStateOf.get,
-    StateT.get, bind, StateT.bind, Except.bind, pure, StateT.pure, Except.pure]
-
 theorem objTy_isFunc {E : TypeEnv} {t : CType} (h : objTy E t = true) : isFunc t = false := by
   cases t <;> simp_all [objTy, isFunc]
 
+/-- What the elaborator does with the declarators of the declaration `d` of the
+fragment in a block, whose declaration specifiers name a type (`lbaseP`), from the
+state `s`: `out`, and then `s'`. -/
+def DeclRun (st : String → Option (CompositeKind × String)) (td : String → Option (CType × Qual))
+    (d : Ast.Decl) (s : Elab.St) (out : List Stmt) (s' : Elab.St) : Prop :=
+  ∃ specs ds info, d = .decl specs ds ∧
+    (∀ ps t0 c0, lbaseP st td specs ps = some (t0, c0) →
+      info = { ty := { ty := t0, const := c0.const, volatile := c0.volatile } }) ∧
+    elabDeclarators false info ds s = .ok (out, s')
+
+/-- A declaration in a block with declarators: its declaration specifiers, then the
+declarators. -/
+theorem elabDecl_run {specs : List Ast.Spec} {ds : List Ast.InitDeclarator} {s s' : Elab.St}
+    {out : List Stmt} (hl : 2 ≤ s.ids.length) (hds : ds ≠ [])
+    (h : elabDecl (.decl specs ds) s = .ok (out, s')) :
+    ∃ info s1, elabSpecs fuel specs s = .ok (info, s1) ∧
+      (if info.alignas && !info.threadLocal && (info.storage.isNone || info.storage == some "auto") then
+        elabAligned info ds else elabDeclarators false info ds) s1 = .ok (out, s') := by
+  unfold elabDecl at h
+  simp only [bind, StateT.bind, Except.bind, atFileScope, get, getThe, MonadStateOf.get,
+    StateT.get, pure, StateT.pure, Except.pure] at h
+  have hf : decide (s.ids.length ≤ 1) = false := by simp; omega
+  cases ds with
+  | nil => exact absurd rfl hds
+  | cons d ds =>
+    simp only [hf, List.isEmpty_cons, Bool.false_and, Bool.false_eq_true, ↓reduceIte, Bool.not_false,
+      Bool.true_and] at h
+    simp only [StateT.bind] at h
+    obtain ⟨⟨info, s1⟩, h1, h⟩ := bind_ok.1 h
+    exact ⟨info, s1, h1, h⟩
+
 /-- A declaration without an initializer, in a block, whose specifiers
-give the type `t0` (`hb`), of an object type of the fragment: as
+give the type `t0`, of an object type of the fragment: as
 `elabDecl_prim`, for structure and union types too (§6.2.4p6, §6.7p7). -/
-theorem elabDecl_base {specs : List Ast.Spec} {d : Ast.Declarator}
+theorem elabDecl_base {d : Ast.Declarator}
     {x : String} {t : CType} {c : Qual} {s s' : Elab.St} {out : List Stmt} {t0 : CType} {c0 : Qual}
-    (hb : ∀ n info s1, elabSpecs n specs s = .ok (info, s1) →
-      s1 = s ∧ info = { ty := { ty := t0, const := c0.const, volatile := c0.volatile } })
     (hl : 2 ≤ s.ids.length)
     (hd : DeclrAs s { ty := t0, const := c0.const, volatile := c0.volatile } d x t c)
     (hot : objTy s.tenv t = true)
@@ -632,7 +642,8 @@ theorem elabDecl_base {specs : List Ast.Spec} {d : Ast.Declarator}
         { s with used := core :: s.used, ids := bindIds s.ids x (.var core ⟨t, c.const, c.volatile⟩ false) } = .ok (r, s2) →
       s2 =
         { s with used := core :: s.used, ids := bindIds s.ids x (.var core ⟨t, c.const, c.volatile⟩ false) })
-    (h : elabDecl (.decl specs [⟨d, none⟩]) s = .ok (out, s')) :
+    (h : elabDeclarators false { ty := { ty := t0, const := c0.const, volatile := c0.volatile } } [⟨d, none⟩] s =
+      .ok (out, s')) :
     ∃ core zs, out = [seqs (.uninit core t :: zs.map Stmt.expr)] ∧ core ∉ s.used ∧
       s.isGlobalName core = false ∧
       (∃ s2, bitZero fuel t (.var core)
@@ -641,15 +652,10 @@ theorem elabDecl_base {specs : List Ast.Spec} {d : Ast.Declarator}
         used := core :: s.used
         ids := bindIds s.ids x (.var core ⟨t, c.const, c.volatile⟩ false)
         blocks := addBlock s.blocks core t } := by
-  unfold elabDecl elabDeclarators at h
-  simp only [bind, StateT.bind, Except.bind, atFileScope, get, getThe, MonadStateOf.get, StateT.get, pure, StateT.pure, Except.pure] at h
-  simp only [List.isEmpty_cons, Bool.false_and, Bool.false_eq_true, ↓reduceIte] at h
-  simp only [StateT.bind] at h
-  obtain ⟨⟨info, s1⟩, h1, h⟩ := bind_ok.1 h
-  obtain ⟨rfl, rfl⟩ := hb _ _ _ h1
-  have hf : decide (s1.ids.length ≤ 1) = false := by simp; omega
-  simp only [hf, Bool.or_self, Bool.false_eq_true, ↓reduceIte, Option.isSome_none, bne_self_eq_false,
-    reduceCtorEq, Bool.false_and, Bool.not_false, Bool.and_false,
+  unfold elabDeclarators at h
+  simp only [bind, StateT.bind, Except.bind, get, getThe, MonadStateOf.get, StateT.get, pure, StateT.pure, Except.pure] at h
+  simp only [List.isEmpty_cons, Bool.false_and, Bool.or_self, Bool.false_eq_true, ↓reduceIte, Option.isSome_none, bne_self_eq_false,
+    reduceCtorEq, Bool.not_false, Bool.and_false,
     beq_iff_eq, List.forIn_cons, List.forIn_nil] at h
   simp only [bind, StateT.bind, Except.bind] at h
   obtain ⟨⟨out', s3⟩, h3, h⟩ := bind_ok.1 h
@@ -684,11 +690,10 @@ theorem elabDecl_base {specs : List Ast.Spec} {d : Ast.Declarator}
   · simp only [hsa, Bool.not_false, ↓reduceIte] at h4
     exact absurd h4 err_bind_ok
   simp only [hsa, Bool.not_true, Bool.false_eq_true, ↓reduceIte, StateT.bind] at h4
-  simp only [alignedType_complete hsa] at h4
   simp only [modify, modifyGet, MonadStateOf.modifyGet, StateT.modifyGet, StateT.pure,
     pure, Except.pure] at h4
   obtain ⟨rfl, rfl⟩ := h4
-  clear h1 h3 h5 h6 h7
+  clear h3 h5 h6 h7
   simp only [List.nil_append] at h
   rcases hb : s5.blocks with _ | ⟨b, bs⟩ <;> simp only [hb] at h <;>
     simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h <;>
@@ -931,14 +936,13 @@ theorem declInit_ok {x : String} {t : QType} {c : Ident} {i : Ast.Init} {s s' : 
 the type `t0`: as `elabDecl_auto`, for structure and union types too, and
 for an array of unknown size, whose type the initializer completes
 (`T`, §6.7.9p22, p23). -/
-theorem elabDecl_baseAuto {specs : List Ast.Spec} {d : Ast.Declarator}
+theorem elabDecl_baseAuto {d : Ast.Declarator}
     {x : String} {t : CType} {c : Qual} {s s' : Elab.St} {out : List Stmt} {t0 : CType} {c0 : Qual}
-    (hb : ∀ n info s1, elabSpecs n specs s = .ok (info, s1) →
-      s1 = s ∧ info = { ty := { ty := t0, const := c0.const, volatile := c0.volatile } })
     (hl : 2 ≤ s.ids.length)
     (hd : DeclrAs s { ty := t0, const := c0.const, volatile := c0.volatile } d x t c)
     (hfn : isFunc t = false) {i : Ast.Init}
-    (h : elabDecl (.decl specs [⟨d, some i⟩]) s = .ok (out, s')) :
+    (h : elabDeclarators false { ty := { ty := t0, const := c0.const, volatile := c0.volatile } } [⟨d, some i⟩] s =
+      .ok (out, s')) :
     ∃ core, core ∉ s.used ∧ s.isGlobalName core = false ∧ ∃ stmts T s3,
       autoInit { ty := t, const := c.const, volatile := c.volatile } (.var core) i { s with
         used := core :: s.used
@@ -950,15 +954,10 @@ theorem elabDecl_baseAuto {specs : List Ast.Spec} {d : Ast.Declarator}
       s' = { s4 with
         ids := bindIds s4.ids x (.var core ⟨T, c.const, c.volatile⟩ false)
         blocks := addBlock s4.blocks core T } := by
-  unfold elabDecl elabDeclarators at h
-  simp only [bind, StateT.bind, Except.bind, atFileScope, get, getThe, MonadStateOf.get, StateT.get, pure, StateT.pure, Except.pure] at h
-  simp only [List.isEmpty_cons, Bool.false_and, Bool.false_eq_true, ↓reduceIte] at h
-  simp only [StateT.bind] at h
-  obtain ⟨⟨info, s1⟩, h1, h⟩ := bind_ok.1 h
-  obtain ⟨rfl, rfl⟩ := hb _ _ _ h1
-  have hf : decide (s1.ids.length ≤ 1) = false := by simp; omega
-  simp only [hf, Bool.or_self, Bool.false_eq_true, ↓reduceIte, Option.isSome_none, bne_self_eq_false,
-    reduceCtorEq, Bool.false_and, Bool.not_false, Bool.and_false,
+  unfold elabDeclarators at h
+  simp only [bind, StateT.bind, Except.bind, get, getThe, MonadStateOf.get, StateT.get, pure, StateT.pure, Except.pure] at h
+  simp only [List.isEmpty_cons, Bool.false_and, Bool.or_self, Bool.false_eq_true, ↓reduceIte, Option.isSome_none, bne_self_eq_false,
+    reduceCtorEq, Bool.not_false, Bool.and_false,
     beq_iff_eq, List.forIn_cons, List.forIn_nil] at h
   simp only [bind, StateT.bind, Except.bind] at h
   obtain ⟨⟨out', s3⟩, h3, h⟩ := bind_ok.1 h
@@ -995,7 +994,6 @@ theorem elabDecl_baseAuto {specs : List Ast.Spec} {d : Ast.Declarator}
     · simp only [hsa, Bool.not_false, ↓reduceIte] at h4
       exact absurd h4 err_bind_ok
     simp only [hsa, Bool.not_true, Bool.false_eq_true, ↓reduceIte, StateT.bind] at h4
-    simp only [alignedType_complete hsa] at h4
     simp only [StateT.modifyGet, StateT.pure, pure, Except.pure] at h4
     obtain ⟨rfl, rfl⟩ := h4
     refine ⟨core, by simpa using hfr.1, hfr.2, stmts0, T, s90, ?_, ?_⟩
@@ -1008,13 +1006,12 @@ theorem elabDecl_baseAuto {specs : List Ast.Spec} {d : Ast.Declarator}
 /-- A declaration with an expression as initializer, in a block, whose
 specifiers give the type `t0`: as `elabDecl_primI`, for structure and
 union types too (§6.2.1p7, §6.7.9p11, p13). -/
-theorem elabDecl_baseI {specs : List Ast.Spec} {d : Ast.Declarator} {x : String} {t : CType} {c : Qual}
+theorem elabDecl_baseI {d : Ast.Declarator} {x : String} {t : CType} {c : Qual}
     {s s' : Elab.St} {out : List Stmt} {t0 : CType} {c0 : Qual}
-    (hb : ∀ n info s1, elabSpecs n specs s = .ok (info, s1) →
-      s1 = s ∧ info = { ty := { ty := t0, const := c0.const, volatile := c0.volatile } })
     (hd : DeclrAs s { ty := t0, const := c0.const, volatile := c0.volatile } d x t c) (hl : 2 ≤ s.ids.length)
     {e : Ast.Expr} {i : Ast.Init} (hvi : c.volatile = true → VolInit t) (hi : ExprInit t i e)
-    (h : elabDecl (.decl specs [⟨d, some i⟩]) s = .ok (out, s')) :
+    (h : elabDeclarators false { ty := { ty := t0, const := c0.const, volatile := c0.volatile } } [⟨d, some i⟩] s =
+      .ok (out, s')) :
     ∃ core, core ∉ s.used ∧ s.isGlobalName core = false ∧
       ∃ n v0 s1 v s2 val s3,
       elabExpr n e { s with
@@ -1028,15 +1025,10 @@ theorem elabDecl_baseI {specs : List Ast.Spec} {d : Ast.Declarator} {x : String}
       s' = { s4 with
         ids := bindIds s4.ids x (.var core ⟨t, c.const, c.volatile⟩ false)
         blocks := addBlock s4.blocks core t } := by
-  unfold elabDecl elabDeclarators at h
-  simp only [bind, StateT.bind, Except.bind, atFileScope, get, getThe, MonadStateOf.get, StateT.get, pure, StateT.pure, Except.pure] at h
-  simp only [List.isEmpty_cons, Bool.false_and, Bool.false_eq_true, ↓reduceIte] at h
-  simp only [StateT.bind] at h
-  obtain ⟨⟨info, s1⟩, h1, h⟩ := bind_ok.1 h
-  obtain ⟨rfl, rfl⟩ := hb _ _ _ h1
-  have hf : decide (s1.ids.length ≤ 1) = false := by simp; omega
-  simp only [hf, Bool.or_self, Bool.false_eq_true, ↓reduceIte, Option.isSome_none, bne_self_eq_false,
-    reduceCtorEq, Bool.false_and, Bool.not_false, Bool.and_false,
+  unfold elabDeclarators at h
+  simp only [bind, StateT.bind, Except.bind, get, getThe, MonadStateOf.get, StateT.get, pure, StateT.pure, Except.pure] at h
+  simp only [List.isEmpty_cons, Bool.false_and, Bool.or_self, Bool.false_eq_true, ↓reduceIte, Option.isSome_none, bne_self_eq_false,
+    reduceCtorEq, Bool.not_false, Bool.and_false,
     beq_iff_eq, List.forIn_cons, List.forIn_nil] at h
   simp only [bind, StateT.bind, Except.bind] at h
   obtain ⟨⟨out', s3⟩, h3, h⟩ := bind_ok.1 h
@@ -1077,7 +1069,6 @@ theorem elabDecl_baseI {specs : List Ast.Spec} {d : Ast.Declarator} {x : String}
     · simp only [hsa, Bool.not_false, ↓reduceIte] at h4
       exact absurd h4 err_bind_ok
     simp only [hsa, Bool.not_true, Bool.false_eq_true, ↓reduceIte, StateT.bind] at h4
-    simp only [alignedType_complete hsa] at h4
     simp only [StateT.modifyGet, StateT.pure, pure, Except.pure] at h4
     obtain ⟨rfl, rfl⟩ := h4
     refine ⟨core, by simpa using hfr.1, hfr.2, N, v0, s10, v, s11, val, s90, ?_, h11, h12, ?_⟩

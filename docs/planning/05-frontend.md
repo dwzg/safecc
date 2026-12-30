@@ -309,6 +309,15 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
      alignment than its type is, in the core program, a structure with
      that least alignment and the object as its one member: the object
      is at its start, so the lvalue that names the one names the other.
+     For an automatic object the elaborator defines that structure before
+     the declaration (`padType`), and the surface semantics has the same one
+     (`PEnv.padTy`, `lalignD`, since 2026-12-30): the block allocates it, and the
+     declaration does what it does without the specifiers. So neither the
+     semantics nor the interpreter sees a pointer that leaves the object
+     for its padding (up to 15 bytes) as undefined. Outside the proved
+     fragment stay an array whose size its initializer gives, specifiers
+     that define a structure type besides, and the declaration of a `for`
+     statement.
    - *Flexible array members* (§6.7.2.1p18). The core type has no such
      member: its alignment is a least alignment of the type, and the
      member expression is the lvalue of an array of unknown size at the

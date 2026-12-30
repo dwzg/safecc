@@ -6823,7 +6823,7 @@ kind: def
 universes: []
 axioms: Classical.choice, Quot.sound, propext
 type-digest: b6bfdb2fc2b2622cd6ea476710b2465475a0bdcf3fda5754377e170bedf02c87
-body-digest: a806d6f5250093dffab0eee606a98206d0ae6fd9ceeda9212e76825e445b1180
+body-digest: 3a467a0765a933e85914348f20fa47fdca5e68681385b8627878b0bf23ac62df
 body-aux: safecc.Front.Sem.evalR._f, safecc.Front.Sem.evalR._sparseCasesOn_1, safecc.Front.Sem.evalR._sparseCasesOn_2, safecc.Front.Sem.evalR._sparseCasesOn_3, safecc.Front.Sem.evalR.match_1
 type:
     safecc.C.DataModel →
@@ -7368,7 +7368,7 @@ kind: def
 universes: []
 axioms: Classical.choice, Quot.sound, propext
 type-digest: 3a70de5f1b2c96806b8a570daea873dc0137c67d26d8907326098cfbd01f239b
-body-digest: 4741a0b9077bc562a78f93c24d03ced584d6f9b028f0423acfebb635bdaabe70
+body-digest: 2261afee5a4e05a4f908bd23fbe7aaccbdab076d860be149b3b1e82644876859
 body-aux: safecc.Front.Ast.outSpecs._f, safecc.Front.Ast.outSpecs.match_1, safecc.Front.Ast.outSpecs.match_3, safecc.Front.Ast.outSpecs.match_5, safecc.Front.Ast.outSpecs.match_7
 type:
     Bool →

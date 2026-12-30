@@ -88,6 +88,8 @@ inductive LoopTurns : PEnv → List Pointer → Mem → List Ast.BlockItem → N
   | tagDef {σ ps m l u o members ds rest σ1 n m'} : σ.defBlock dm u o members = some σ1 →
       LoopTurns σ1 ps m (.decl l (.decl [.suRef u (tagOf o)] ds) :: rest) n m' →
       LoopTurns σ ps m (.decl l (.decl [.su u o members] ds) :: rest) n m'
+  | alignD {σ ps m l d d' rest σ1 n m'} : lalignD dm σ d = some (σ1, d') →
+      LoopTurns σ1 ps m (.decl l d' :: rest) n m' → LoopTurns σ ps m (.decl l d :: rest) n m'
   | enumD {σ ps m l o items c rest σ1 n m'} : lenumerators dm (σ.enumTag o) items 0 = some σ1 →
       LoopTurns σ1 ps m rest n m' → LoopTurns σ ps m (.decl l (.decl [.enum o items c] []) :: rest) n m'
   | tdefD {σ ps m l d rest x t c n m'} : ltdef dm σ d = some (x, t, c) →
