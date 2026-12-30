@@ -1,7 +1,7 @@
 # scripts/difftest-surface.sh with SURFACE_LIMIT=60, SURFACE_JOBS=2: the test
 # programs in the surface semantics. Recorded from its output (SURFACE_OUT), since
 # a run takes an hour. Rerun before publication. Read by scripts/paper-numbers.sh.
-#@ dca3431 2026-12-24
+#@ 182324e 2026-12-24
 file	target	verdict	seconds	semantics	expected
 tests/Heldout/arena.c	rv32	ok	0	20	20
 tests/Heldout/arena.c	rv64	ok	0	20	20

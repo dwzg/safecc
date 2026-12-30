@@ -1,10 +1,10 @@
 # The first measurement of tests/Heldout3, taken after the programs were
-# committed (a50b7ff5) and before anything was changed because of them:
+# committed (341890fd) and before anything was changed because of them:
 # lake exe paper-fragment --why (RV64). On RV32 the same programs are inside.
 # The last column is 1 for those in the safe profile (safecc --profile), on RV64
 # and on RV32 the same 12.
 # Do not edit or regenerate.
-#@a50b7ff 2026-12-27
+#@341890f 2026-12-27
 path	stage	category	line	detail	safe
 tests/Heldout3/01_student_textbook.c	lunit	fundef:old-style	14		1
 tests/Heldout3/02_contest.c	inside	inside	0		1

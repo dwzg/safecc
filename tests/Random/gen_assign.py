@@ -8,7 +8,7 @@ in `d[(int)x++] *= y++` (C17 6.5.16p3, 6.5.16.2p3: E1 is evaluated once, and its
 evaluation and that of E2 are unsequenced), on elements of integer and floating
 types and on bit-fields. Which object of the implementation keeps the address of
 E1 or the value of E2 depends on the forms of both, so the forms are combined at
-random. Written after a miscompilation of just that had gone unnoticed (d995b75):
+random. Written after a miscompilation of just that had gone unnoticed (3eea51d):
 the compiler before it fails for 28 of the seeds 0 to 199.
 The last statements nest: up to four assignments, each the right operand of the one
 before, with calls in all operands and more assignments in the left ones, so that an

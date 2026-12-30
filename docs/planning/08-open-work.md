@@ -22,7 +22,7 @@ worked on in turn; its state is kept here.
 | 14 | **Type names with function and array declarators** in casts, `sizeof`, `_Alignof` and generic associations (`_Generic(f, int (*)(void): 1)`, `((void (*)(void))p)()`, §6.7.7) in the proved fragment: `Ast.typeUnit` gives them a typedef name, for which the proofs existed, so the reader of declarators did not have to move in front of the expressions. Outside are types that name something the function declares itself, sizes that name something (`sizeof(int[N])`), and such types in `case` labels. | done, but for these |
 | 15 | **The time of the elaborator for many declarations.** It grows with the square of their number: 2.1 s of CPU for 2,500 objects and functions in one file, 43 s for 10,000. The design is in docs/planning/15-tokens-and-names.md, section 3; it changes `Elab.St`, so it waits until no other work touches `Elab` and `Sem`. | designed |
 | 16 | **A theorem for sources whose `main` does not return** (a control loop): the process never fails, never terminates, and its accesses to devices are those of the source up to each turn. `main` has no parameters; the loop is a `while`, `do` or `for` statement in its body, in a block, an `if` or a labeled statement there, or in a function that an expression statement calls by its name, `run();`, at any depth of calls (`StmtTurns`, `LProg.CallTurns`). Left: `main` with `argc` and `argv`, a loop reached from the body of another loop after some turns of it, in a `switch`, after a `goto`, or through `(void)f()`, `return f();` or a pointer to a function. Programs with 64-bit integers on RV32 are in it (`Wide.forTarget_behaves`), and those with run-time checks (`Guard.loopAt_rel`). | done, but for these |
-| 17 | **Devices in the surface semantics.** Done (2fc4fab4, docs/planning/10-volatile.md). Arrays of registers and a second unit in a run of bit-fields since 2026-12-27 (`Mem.move`). Left: registers of 64 bits on RV32 (item 7); in the safe profile a register reached through a parameter, and its bit-fields. | done, but for these |
+| 17 | **Devices in the surface semantics.** Done (3e326826, docs/planning/10-volatile.md). Arrays of registers and a second unit in a run of bit-fields since 2026-12-27 (`Mem.move`). Left: registers of 64 bits on RV32 (item 7); in the safe profile a register reached through a parameter, and its bit-fields. | done, but for these |
 | 18 | **The check for null at a call, in the back end.** It stands before the arguments now, and by §6.5.2.2p10 these come first. With it `t[i++]()` and a stored pointer passed for a parameter would come into the safe profile (docs/planning/07-safe-profile.md). | open |
 | 19 | **The objects of the implementation, automatic instead of static** (§5.2.3; docs/planning/16-implementation-objects.md). Done: each function has its own, so a handler that assigns to a bit-field changes none of the function that it interrupts, and the elaborator rejects declarations of their names. What the entry of a handler has to do is in the safety manual, section 4. To do, with an entry: the buffers for structure values, which lie at fixed places from `gp`. To prove: that `Err.clobbered` never occurs. | done |
 | 20 | **Members of structure values that need a copy** in the proved fragment: an element of an array in the value of an assignment or of `?:` (`(t = u).a[i]`, `(c ? t : u).a[i]`), and any member of the value of an assignment to an lvalue that is no name (`(*g() = u).m`). The rewriting that names the objects for the values of calls (`safecc.Front.NameLits`) works before types are known, and knows no type name for these. Also `f(x).m` in a block that declares the tag of the type of `f(x)` again. All of them are compiled and tested. | open |
@@ -139,12 +139,12 @@ the code.
 - **`elabUnit_runStatic` was vacuous.** Its conclusion `∃ m0, … ∀ v m',
   RunsFrom … m0 v m' → …` could be met by a memory whose frame counter
   was already past the room.
-  - **Fixed** in 904e806. The theorem now holds for every memory that
+  - **Fixed** in b25a3cf. The theorem now holds for every memory that
     satisfies `InitMem`, which is defined from the source and has exactly
     one solution; the theorem proves that the solution exists.
   - Witnesses for concrete programs are in `safecc_tests/Witness.lean`.
   - The auditor's proof no longer type-checks against the new statement.
-  - **Initialisation proved** in 91dce8b. `linitObjs` could fail on that
+  - **Initialisation proved** in d64ad38. `linitObjs` could fail on that
     memory for units the elaborator, the start-up and `lunit` accepted,
     such as `int a[3]; int *p = a + 5;`, `(int*)0 + 1` and the misaligned
     `(int*)((char*)a + 1)`. The elaborator folded these address constants
@@ -156,7 +156,7 @@ the code.
 - **The back-end theorems start from the core program, not the C source,
   and the front end was missing from the trusted base.**
   - The source-to-ELF theorem `elabUnit_compile_exit` is proved, in
-    5ed2546. `elabUnit_compile_exit_src` (cde99be) states it from the
+    0e2614f. `elabUnit_compile_exit_src` (61f93bb) states it from the
     memory `InitMem` defines from the source, for every device input.
   - The safety manual's table needs a row for the front end. Its "Sail
     model" row overstates the bridge, which covers RV64 on bare metal
@@ -164,7 +164,7 @@ the code.
 
 - **The front end is proved in one direction only** (surface run ⇒ core
   run). The source-level safe-profile theorem `Safe.elabUnit_compileBounded`
-  (ff84d92) proves that the executable never faults and behaves as the
+  (9e78523) proves that the executable never faults and behaves as the
   checked core program, and that it exits with `v` when the surface run of
   `main` returns `v`. When the surface semantics has no returning run
   (undefined behaviour, or a run that does not end), nothing ties the
@@ -180,7 +180,7 @@ the code.
 **Moderate**
 
 - `lunit` accepted constraint violations that only the elaborator
-  rejected. **Fixed** in a5f49a1 and 5d465ac (`lunitOk`, `lswOk`): it now
+  rejected. **Fixed** in d2b01cf and 447057a (`lunitOk`, `lswOk`): it now
   rejects all of these itself:
   - jumps outside their statement (`case`, `break`, `continue`);
   - duplicate labels and duplicate `case` values;
@@ -201,7 +201,7 @@ the code.
     (`tests/Run/safe/static_pointer_objects.c` shows as
     `unit:twin-accepts` in `paper-fragment --why`); `&v.b` and `&b[1]`
     alone are accepted, so `lunitOk`'s address-constant check
-    (`laddrLv`) is the likely cause. **Fixed** in 048f13b: `lconstK`
+    (`laddrLv`) is the likely cause. **Fixed** in 54595f3: `lconstK`
     takes an array-typed member, subscript or indirection of an address
     constant as an address constant (§6.6p9).
 - The surface semantics is stricter than C17 in two places:
@@ -216,7 +216,7 @@ the code.
   pointer first, as the elaborator does. `run_order` covers only the
   integer fragment without side effects.
 - `compile_correct` fixed a single device-input function. **Fixed** in
-  0fec4c4: `compile_correct_input`, `compile_timed`,
+  d3f3da4: `compile_correct_input`, `compile_timed`,
   `toRv_elf_exit_input` and `toRv_elf_exit_timed` cover every input, and
   inputs that change with time. The end-to-end theorems quantify over
   every input.

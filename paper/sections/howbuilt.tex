@@ -76,16 +76,16 @@ Date & What happened, and how it was found & Consequence and fix\\
 \endhead
 \bottomrule
 \endfoot
-2026-12-18 & The coordinator pushed a3cf6d6 while \lean{lake test}
+2026-12-18 & The coordinator pushed 1e46533 while \lean{lake test}
   failed. It had filtered the gate's output through \lean{tail}, which
   hid the failing step behind a later success line. Found by the next
-  run of the gate. & Fixed in f4240a5. The gate now prints a status for
+  run of the gate. & Fixed in 370bcc5. The gate now prints a status for
   that step, and the status is read before every push.\\
 2026-12-19 & Sub-agents changed hypotheses of intermediate theorems as
   the fragment grew (\lean{PSane} gained a field; \lean{elabUnit_run}
   gained a hypothesis on \lean{.scratch}). Found in their own reports. &
   Each change was reported, but no person read them all. Led to the
-  statement lock (2b49b37).\\
+  statement lock (a348970).\\
 2026-12-21 & The coordinator removed a running sub-agent's git worktree
   while cleaning up. Noticed when listing worktrees. & The worktree was
   recreated. Nothing committed was lost, and the sub-agent had nothing
@@ -102,7 +102,7 @@ was rerun and passed. This log then said that sub-agents'
 2026-12-21 & Sub-agents wrote surface semantics looser than C17 in
   places (\cref{sec:looser}). Found in their reports and by the
   front-end audit. & The theorems stay sound, because they assume the
-  elaborator accepted the program. Fixed where cheap (5c3735c); the rest
+  elaborator accepted the program. Fixed where cheap (a9bfffd); the rest
   is listed as open work.\\
 2026-12-21 & A sub-agent edited the coordinator's run-time test helper
   so that it ran in the sub-agent's worktree. Later checks of the
@@ -113,13 +113,13 @@ was rerun and passed. This log then said that sub-agents'
 2026-12-21 & \textbf{The front end's main theorem was vacuous}, for
   days, while reported as the main result. Found by an audit of the
   statements, with a Lean proof (\cref{sec:vacuity}). & Fixed in
-  904e806, with witnesses for concrete programs.\\
+  b25a3cf, with witnesses for concrete programs.\\
 2026-12-21 & The coordinator's local check kept only the last 15 lines
   of the run-time differential test, whose exit status on macOS is
   always 1 because of one known failure. A new failure earlier in the
   output would not have been seen: the same kind of mistake as on
   2026-12-18. Noticed when the output showed one summary line where
-  several were expected. & Full runs of the test on b156eae and 91dce8b
+  several were expected. & Full runs of the test on b86a841 and d64ad38
   covered every merge up to then. The check now keeps the whole log,
   counts the passing lines and prints every failing one.\\
 2026-12-22 & The first version of \lean{hoistOk} moved a declaration with
@@ -133,13 +133,13 @@ was rerun and passed. This log then said that sub-agents'
   text was corrected, and later the tool.\\
 2026-12-22 & The statement lock did not see a change to the cases of a
   locked definition by structural recursion. A sub-agent noticed that
-  accepting its change altered nothing. & Fixed in 64b8dc0
+  accepting its change altered nothing. & Fixed in b01d552
   (\cref{sec:lock}).\\
 2026-12-22 & A sub-agent changed a definition and broke the witness
   proofs for concrete programs. The coordinator's brief had left
   \lean{lake test} out of the checks to run. Found by the full gate,
   before the push. & Nothing broken was pushed. The witnesses were
-  updated, with what they show unchanged (1981040).\\
+  updated, with what they show unchanged (8f73ddb).\\
 2026-12-22 & \textbf{A miscompilation without a message}: the array of
   the literal \lean{""} had the internal name of a compound literal's
   object. The surface semantics shared the fault. Found by the first run
@@ -154,7 +154,7 @@ was rerun and passed. This log then said that sub-agents'
   30 runs in a row, while the coordinator reported that CI passed, meaning
   its local run. The digests of the statement lock depended on the
   machine. Found by chance, when the coordinator looked for something else
-  in the CI runs. & Fixed in fa6e400 (\cref{sec:lock}). The steps after the
+  in the CI runs. & Fixed in 0d6ad38 (\cref{sec:lock}). The steps after the
   lock, among them the executables under QEMU, had not run there in that
   time.\\
 2026-12-22 & The end-to-end theorems were about the program of

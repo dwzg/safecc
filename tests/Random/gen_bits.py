@@ -7,7 +7,7 @@ Assignments, compound assignments, ++ and -- to bit-fields of random
 layouts, where the structure is often found through the very bit-fields that
 the assignment changes, as in `a[a[0].f & 7].f = 257` (C17 6.5.16p3: the left
 operand is evaluated once). Written after a miscompilation of just that had
-gone unnoticed (28aa17c): the compiler before it fails for 25 of the seeds 0
+gone unnoticed (e201e3a): the compiler before it fails for 25 of the seeds 0
 to 199. All arithmetic is on unsigned types, the side effects of
 operands do not depend on their order, and no member is a plain `char`, whose
 signedness differs between hosts. main returns a checksum.

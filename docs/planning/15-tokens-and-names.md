@@ -174,7 +174,7 @@ data models. Four mutants. Comparison with gcc and clang: `tests/Random/gen_toke
 
 The parser keeps the names of a scope in a map. The elaborator keeps them in lists (`Elab.St`), so its time grows
 with the square of the number of declarations. One file with this many `static` objects, each with a function
-that uses it, takes (CPU time of the whole compiler, at `44192f2`):
+that uses it, takes (CPU time of the whole compiler, at `daedd06`):
 
 | Objects and functions | Seconds |
 |---|---|

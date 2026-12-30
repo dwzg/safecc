@@ -102,7 +102,7 @@ and the source and the core program allocate the same objects in the same
 order. That decision shaped the elaborator. The elaborator was changed to
 avoid block-scope temporaries, so that the core memory stays the surface
 memory: a bit-field store keeps its operand in the elaborator's own
-object \lean{.scratch}, which the surface semantics has too (9cf0ccb).
+object \lean{.scratch}, which the surface semantics has too (b7f03ac).
 The first version of that change evaluated the lvalue again for each byte
 stored, which is wrong where the bit-field lies in what the lvalue reads:
 after \lean{v[v[0].f].f = 257} the second byte was in another element.
@@ -156,8 +156,8 @@ and by the front-end audit.
 version of \lean{lunit} left several constraints of the standard to the
 elaborator, so that the set of programs ``in the fragment'' was in effect
 defined by the elaborator. The front-end audit listed them. \lean{lunit}
-now keeps what it reads only if it meets them (\lean{lunitOk}, a5f49a1,
-5d465ac): \lean{case} and \lean{default} only in a \lean{switch}
+now keeps what it reads only if it meets them (\lean{lunitOk}, d2b01cf,
+447057a): \lean{case} and \lean{default} only in a \lean{switch}
 (§6.8.1p2), \lean{break} only in a loop or \lean{switch} (§6.8.6.3p1),
 \lean{continue} only in a loop (§6.8.6.2p1); no two \lean{case} values
 equal after promotion and at most one \lean{default} in a \lean{switch}

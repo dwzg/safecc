@@ -196,7 +196,7 @@ affected programs, and one of the last.
 
 \begin{itemize}
 \item \emph{An untagged structure in a declaration with two declarators}
-  (e432db7). In
+  (9cf9bcf). In
 \begin{Verbatim}
 struct { struct { char b; } in; long b; } x, y;
 \end{Verbatim}
@@ -204,12 +204,12 @@ struct { struct { char b; } in; long b; } x, y;
   bind \lean{anonTag} again after the definition of an untagged type in a
   member list. Found while proving file-scope member lists
   (\lean{ldefine_elab}).
-\item \emph{The fold of \lean{&p->m} at an integer address} (d542af7).
+\item \emph{The fold of \lean{&p->m} at an integer address} (8307525).
   The elaborator added the member's offset without bound, while the core
   takes the address modulo the address space. So
   \lean{!&((struct s *)(size_t)-1)->m} folded to 0 and the core computed
   1. Found by the proof of \lean{constVal_eval}.
-\item \emph{Null pointer constants} (a9846b2). A null pointer constant is
+\item \emph{Null pointer constants} (b9aebe6). A null pointer constant is
   an integer constant expression with value 0 (§6.3.2.3p3, §6.6p6). The
   elaborator took \lean{1 ? 0 : z} and \lean{0 && z}, with \lean{z} an
   object, for null pointer constants.
@@ -218,7 +218,7 @@ struct { struct { char b; } in; long b; } x, y;
   complement, not on the low bit, that a compound assignment read its
   old value without checking the lvalue's kind, and that the value
   relation needed addresses below $2^{\mathrm{XLEN}}$.
-\item \emph{A local object with the name of a global one} (bf97c8c). The
+\item \emph{A local object with the name of a global one} (52360e0). The
   elaborator gives a local \lean{x} that hides a global one another name in
   the core program. It looked for a free name among too few candidates, and
   took the last one without a check. In
@@ -229,13 +229,13 @@ int main(void) { int x = 3; return x__1; }
   \lean{main} returned 3: the wrong value, without a message. No proof
   failed. The function was read to plan the proof about declarations,
   and the program above confirmed the suspicion.
-\item \emph{Tentative arrays of unknown size} (a5da49e). \lean{int a[];}
+\item \emph{Tentative arrays of unknown size} (508db37). \lean{int a[];}
   with external linkage and no initializer in the unit was rejected,
   though §6.9.2p2 and EXAMPLE~2 of §6.9.2p5 complete it to one element
   set to zero. No proof failed here, and no existing test covered it: an
   agent extending the proved fragment to such declarations ran small
   examples through the elaborator first, and one was rejected.
-\item \emph{Undefined address constants} (91dce8b). The elaborator
+\item \emph{Undefined address constants} (d64ad38). The elaborator
   folded address constants without checking bounds or alignment, so
   \lean{int a[3]; int *p = a + 5;}, \lean{&a[5]}, \lean{(int *)0 + 1}
   and \lean{(int *)((char *)a + 1)} were compiled, though the pointer
@@ -245,7 +245,7 @@ int main(void) { int x = 3; return x__1; }
   the unit too, and the surface initialization then fails, so the
   theorem that the initialization succeeds could not be proved. Found
   while stating the end-to-end theorem from \lean{InitMem}, when that
-  success could not be shown, and recorded in cde99be. The elaborator now rejects
+  success could not be shown, and recorded in 61f93bb. The elaborator now rejects
   such address constants, and \lean{lunit} checks that each constant
   initializer is evaluated without undefined behaviour (\lean{linitC}).
 \end{itemize}

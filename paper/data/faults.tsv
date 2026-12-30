@@ -1,6 +1,6 @@
 # Faults of the compiler that were in a commit and were found later, with how
-# each was found. Collected by hand on 2026-12-23 (28aa17c: 2026-12-24) from the commit messages, the
-# agent log and, for bf97c8c, the session record. Read by
+# each was found. Collected by hand on 2026-12-23 (e201e3a: 2026-12-24) from the commit messages, the
+# agent log and, for 52360e0, the session record. Read by
 # scripts/paper-numbers.sh. A fault that was found and mended before its first
 # commit is not in the history and not here.
 # how: proof     a proof failed, or a theorem could not be stated
@@ -13,38 +13,38 @@
 # fixed in	how	fault
 aa19154	proof	the complement of a _Bool was selected on the whole word
 3a3337f	proof	the check of the last pass accepted a return of sp
-d542af7	proof	the fold of &p->m at an integer address did not wrap
-e432db7	proof	an untagged type in a member list took the name of the outer one
-91dce8b	proof	undefined address constants were folded
-bf97c8c	planning	a local object could take the core name of a global one
-a5da49e	planning	a tentative array of unknown size was rejected
-8935a3e	compare	a compound literal designated the array of ""
-aabe468	compare	a compound assignment read its object before the right operand
-6a8cdf3	compare	a floating compound assignment determined its object twice
-4eb030c	unknown	the safe profile accepted unsequenced side effects
-a9846b2	unknown	1 ? 0 : z was taken for a null pointer constant
-6754867	unknown	static int a[]; in a block was completed to one element
-214cea5	unknown	struct x; was accepted where x is an enumeration or a union
-28aa17c	compare	the bytes of an assigned bit-field could go to different structures
-bc69051	compare	macros that recur by delaying a name gave other tokens, as names stayed hidden after their replacement
-bc69051	compare	white space around a macro replaced by nothing was lost, which # shows
-bc69051	compare	#line read a number with a leading 0 as octal, and miscounted after a directive over several lines
-fe6ad09	compare	restrict on a pointer to a function, and two parameters of a prototype with one name, were accepted
-d995b75	planning	the right operand of a compound assignment was lost if the lvalue has x++ on a floating object
-482d6fa	planning	a character constant out of the range of its type was accepted in #if
-f85b581	planning	the parser did not know the enumeration constants of a parameter list in the body, and read T * x as a declaration
-0af174c	planning	a type declared in the condition of a loop or an if stayed in scope behind the statement
-0af174c	planning	types declared in a parameter list were not in scope in the body of the function
-0af174c	planning	a parameter was not in scope in the later parameters of its list
-6d1ac7f	planning	the address of a _Thread_local object was accepted in an initializer that has to be constant
-f310b2e	planning	a string literal without an encoding prefix before one with a prefix was encoded by itself
-64df41c	planning	a wide character constant with several characters was checked for its range at the last one only
-64df41c	planning	a function definition with more than two pairs of parentheses around its name was rejected
-fe01944	compare	an assignment to a volatile bit-field read the bytes it shares before the right operand was evaluated, and lost what that stored to the members beside it
-92f0815	planning	a volatile pointer was read with two loads and assigned with two stores and a load, so that an interrupt between them could change the value that the event has
-1a01911	planning	__VA_ARGS__ was accepted in #pragma, in the string of _Pragma and from ##
-1a01911	planning	an #include with a quote between < and > was macro-replaced if something stood behind the >
-b0407588	planning	--safe accepted a program that declares a name of the implementation and is unsequenced
-8e841f2e	planning	an object declared with register had its address taken 20,000 parentheses deep, and safecc accepted it
-41cf248f	compare	--safe on RV32 cut an index of 64 bits to 32 before it was checked
-01d45302	outside	the time to read a string literal grew threefold with each three-digit octal escape
+8307525	proof	the fold of &p->m at an integer address did not wrap
+9cf9bcf	proof	an untagged type in a member list took the name of the outer one
+d64ad38	proof	undefined address constants were folded
+52360e0	planning	a local object could take the core name of a global one
+508db37	planning	a tentative array of unknown size was rejected
+0bba69a	compare	a compound literal designated the array of ""
+bccd247	compare	a compound assignment read its object before the right operand
+5e6526f	compare	a floating compound assignment determined its object twice
+e7eb827	unknown	the safe profile accepted unsequenced side effects
+b9aebe6	unknown	1 ? 0 : z was taken for a null pointer constant
+58e1b00	unknown	static int a[]; in a block was completed to one element
+11bef86	unknown	struct x; was accepted where x is an enumeration or a union
+e201e3a	compare	the bytes of an assigned bit-field could go to different structures
+5a90753	compare	macros that recur by delaying a name gave other tokens, as names stayed hidden after their replacement
+5a90753	compare	white space around a macro replaced by nothing was lost, which # shows
+5a90753	compare	#line read a number with a leading 0 as octal, and miscounted after a directive over several lines
+03a9783	compare	restrict on a pointer to a function, and two parameters of a prototype with one name, were accepted
+3eea51d	planning	the right operand of a compound assignment was lost if the lvalue has x++ on a floating object
+d447c10	planning	a character constant out of the range of its type was accepted in #if
+510cbfb	planning	the parser did not know the enumeration constants of a parameter list in the body, and read T * x as a declaration
+527f43f	planning	a type declared in the condition of a loop or an if stayed in scope behind the statement
+527f43f	planning	types declared in a parameter list were not in scope in the body of the function
+527f43f	planning	a parameter was not in scope in the later parameters of its list
+0bb27b6	planning	the address of a _Thread_local object was accepted in an initializer that has to be constant
+5e3a452	planning	a string literal without an encoding prefix before one with a prefix was encoded by itself
+6d2e5e4	planning	a wide character constant with several characters was checked for its range at the last one only
+6d2e5e4	planning	a function definition with more than two pairs of parentheses around its name was rejected
+344c813	compare	an assignment to a volatile bit-field read the bytes it shares before the right operand was evaluated, and lost what that stored to the members beside it
+1522374	planning	a volatile pointer was read with two loads and assigned with two stores and a load, so that an interrupt between them could change the value that the event has
+ef4124d	planning	__VA_ARGS__ was accepted in #pragma, in the string of _Pragma and from ##
+ef4124d	planning	an #include with a quote between < and > was macro-replaced if something stood behind the >
+52671a6f	planning	--safe accepted a program that declares a name of the implementation and is unsequenced
+14d6ab7f	planning	an object declared with register had its address taken 20,000 parentheses deep, and safecc accepted it
+958edcfa	compare	--safe on RV32 cut an index of 64 bits to 32 before it was checked
+852d94d6	outside	the time to read a string literal grew threefold with each three-digit octal escape

@@ -107,8 +107,8 @@ Candidate program: a struct with a bit-field stored through `->`, a
 - **Evaluation order:** all orders, plus the §6.5p2 check.
 - **Memory:** TS 6010 provenance (`safecc/C/Memory.lean`). The source and
   the core allocate the same blocks. This decided several designs: the
-  elaborator was changed to avoid temporaries (9cf0ccb), and compound
-  literals are allocated where the core allocates them (c652097).
+  elaborator was changed to avoid temporaries (b7f03ac), and compound
+  literals are allocated where the core allocates them (1299788).
 - **Where the source semantics is looser than the standard** (honest
   list). The theorems are unaffected because they assume the elaborator
   accepted the program:
@@ -202,7 +202,7 @@ The author:
 
 **Where the agent went wrong.** All are recorded in this session's
 history; check each against the commits before writing:
-- **A regression pushed past the gate:** a3cf6d6, fixed in f4240a5. The
+- **A regression pushed past the gate:** 1e46533, fixed in 370bcc5. The
   agent read a summary of the check's output that hid a failing step. The
   check's script now prints a status for that step, and it is always
   read.
@@ -215,7 +215,7 @@ history; check each against the commits before writing:
   sub-agent checked §6.7p3 and corrected it.
 - **Surface semantics looser than the standard**, found by the agents
   themselves (Section 3), and fixed where cheap, for example for arrays of
-  structures with flexible array members (5c3735c).
+  structures with flexible array members (a9bfffd).
 - **Hypotheses of intermediate theorems changed** as the fragment grew.
   Each was reported; no person checked them all (see 8a).
 

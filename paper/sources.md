@@ -482,9 +482,9 @@ All read on 2026-12-23.
     "interleavings of the evaluations of two operands below that are not".
 - `docs/paper/agent-log.md` and `docs/audits/README.md`:
   - `elabUnit_runStatic` was vacuous, found by a fresh agent instance's audit
-    with a Lean proof, and fixed in 904e806 (`InitMem`);
+    with a Lean proof, and fixed in b25a3cf (`InitMem`);
   - the audits are a second reading, not independent review.
-- Commits 2b49b37 (statement lock) and 6a370ca / 5ed2546
+- Commits a348970 (statement lock) and ecc733d / 0e2614f
   (`elabUnit_compile_exit`).
 
 ## Searches behind "we found no …"

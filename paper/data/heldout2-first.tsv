@@ -2,7 +2,7 @@
 # committed and before anything was changed because of them:
 # lake exe paper-fragment --why (RV64). On RV32 the same programs are inside.
 # Do not edit or regenerate.
-#@9b75537 2026-12-23
+#@8b88bef 2026-12-23
 path	stage	category	line	detail
 tests/Heldout2/01_uart_driver.c	inside	inside	0	
 tests/Heldout2/02_hdlc_link.c	inside	inside	0	
