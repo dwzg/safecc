@@ -5,9 +5,11 @@ path	stage	category	line	detail
 tests/Run/algorithms.c	inside	inside	0	
 tests/Run/alignas_extern.c	inside	inside	0	
 tests/Run/alignas_flex.c	inside	inside	0	
+tests/Run/alignas_local_out.c	lunit	decl:alignas	9	_Alignas(..) char text
+tests/Run/alignas_local.c	inside	inside	0	
 tests/Run/alignas_members.c	inside	inside	0	
 tests/Run/alignas_static.c	inside	inside	0	
-tests/Run/alignas.c	lunit	decl:alignas	27	_Alignas(..) char l16
+tests/Run/alignas.c	inside	inside	0	
 tests/Run/anonymous.c	lunit	decl:block-extern	21	extern int counter
 tests/Run/arith.c	inside	inside	0	
 tests/Run/array_param.c	lunit	file:prototype	4	typedef int f:1:1

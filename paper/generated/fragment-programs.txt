@@ -3,8 +3,10 @@
 tests/Run/algorithms.c
 tests/Run/alignas_extern.c
 tests/Run/alignas_flex.c
+tests/Run/alignas_local.c
 tests/Run/alignas_members.c
 tests/Run/alignas_static.c
+tests/Run/alignas.c
 tests/Run/arith.c
 tests/Run/assigned_on_path.c
 tests/Run/bit_bases.c
