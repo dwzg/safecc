@@ -3,7 +3,8 @@
 Status (2026-12-27): steps 1 to 4 are proved, for volatile objects of
 integer type in ordinary memory; the recommendations below were followed.
 Step 6 is proved too: whole structures, bit-fields, and pointers, but for `op=`, `++`
-and `--` on a pointer; and step 7, the registers of devices ("Devices" below). Steps 5 and 8 are open. The compiler handles `volatile`, and the back end
+and `--` on a pointer; and step 7, the registers of devices ("Devices" below). Of step 8, reads, stores and
+initializations of `float` and `double` objects are proved since 2026-12-31. Step 5 is open. The compiler handles `volatile`, and the back end
 is proved for it. This note says what it takes to bring programs with
 `volatile` into the end-to-end theorems of `safecc.EndToEnd`, in which
 order, and what had to be decided first. It was written before the code:
@@ -26,6 +27,11 @@ where it says "today", it means before step 1.
   the initialization of an automatic one is a store too (`linitVP`). In `E->f` and
   `*E` the pointer `E` is read, so where the implementation would evaluate `E` more
   than once, `volBase` counts that access.
+- **`float` and `double`.** Read by `readFlt`, stored by `vasgnP` (and `linitVP`), in one access each;
+  the event has the encoding (`vseen`), as the elaborator accesses the object by the unsigned integer
+  type of its size (`Elab.Fp.repr`: `QR.vloadF`, `QR.vstoreF`). In a register of a device such an access is
+  undefined in the semantics. Outside: `op=`, `++` and `--`, which the compiler does through temporary
+  objects, and `long double`, which it accesses in two halves.
 - **Bit-fields** (`safecc.Front.Sem.VolBit`). `bfUnit` is the rule for the unit (below),
   written for the semantics on its own; `bfUnit_elab` proves that the elaborator has the same.
   A read is `unitGet`, an assignment `unitStore`, and `op=`, `++` and `--` are `unitUpd`; each makes
@@ -46,8 +52,8 @@ where it says "today", it means before step 1.
   (`linitV`); that of the others is before the program starts.
 
 Outside, and rejected by `lunit` (tests in `safecc_tests/Sem.lean`,
-`volOut`): volatile pointers, floating objects, bit-fields, anonymous
-members and parameters; the volatile members of the value of an assignment or of `?:`
+`volOut`): `op=`, `++` and `--` on volatile pointers and floating objects, volatile
+`long double`, anonymous volatile members and volatile parameters; the volatile members of the value of an assignment or of `?:`
 (those of a call's value are read from the object that keeps it, `Ast.derefKept`);
 volatile arrays and structures with an
 initializer in a block, and volatile compound literals; `op=`, `++` and
@@ -373,7 +379,7 @@ is a member of a flexible array, *medium* is bit-fields in initializers,
    such a pointer is undefined in the core, so `*(volatile T *)A` and
    members of it are the forms to support, as in the safe profile. Done ("Devices" above).
 8. **Volatile floating objects.** *Small* after 09-floats, one or two
-   accesses by the encoding.
+   accesses by the encoding. Done for `float` and `double`, but for `op=`, `++` and `--`.
 
 Steps 1 to 4 bring in the programs we have. Step 7 brings in the programs
 `volatile` is for.

@@ -362,14 +362,18 @@ theorem unbrace_expr {i : Ast.Init} {e : Ast.Expr} (h : unbrace i = .expr e) :
   · exact .inl h
 
 /-- A type of the volatile objects of the fragment that an initializer sets. -/
-def VolInit (t : CType) : Prop := (∃ k, t = .int k) ∨ ∃ q u, t = .pointer q u
+def VolInit (t : CType) : Prop :=
+  (∃ k, t = .int k) ∨ (∃ q u, t = .pointer q u) ∨ t = .float .float ∨ t = .float .double
 
 /-- The store that initializes the object `core` of type `t` with `val`
-(`autoStores`): an access, if it is volatile, of integer or pointer type (§6.7.3p7). -/
+(`autoStores`): an access, if it is volatile, of integer or pointer type, or the integer
+of the encoding of a floating one (§6.7.3p7). -/
 def initStore (t : CType) (vol : Bool) (core : Ident) (val : Expr) : Expr :=
   match t, vol with
   | .int k, true => .vstore (.int k) (.var core) val
   | .pointer q u, true => .vstore (.pointer q u) (.var core) val
+  | .float .float, true => .vstore (.int .uint) (.var core) val
+  | .float .double, true => .vstore (.int .ullong) (.var core) val
   | t, _ => .assign t (.var core) val
 
 @[simp] theorem initStore_nv {t : CType} {core : Ident} {val : Expr} :
@@ -409,9 +413,9 @@ theorem autoInit_scalar {t : CType} {c' : Qual} {core : Ident} {e : Ast.Expr} {i
   revert h
   cases hv : c'.volatile
   rotate_left
-  · obtain ⟨k, rfl⟩ | ⟨q, u, rfl⟩ := hvi hv <;>
+  · obtain ⟨k, rfl⟩ | ⟨q, u, rfl⟩ | rfl | rfl := hvi hv <;>
     intro h <;>
-    simp [hv, resolveUnions, completeArray, bind, StateT.bind, Except.bind, pure, StateT.pure,
+    simp [hv, Elab.Fp.repr, resolveUnions, completeArray, bind, StateT.bind, Except.bind, pure, StateT.pure,
       Except.pure, assignEV, List.forIn_cons, List.forIn_nil] at h <;>
     obtain ⟨rfl, rfl⟩ := h <;>
     exact ⟨h4, rfl⟩

@@ -722,10 +722,21 @@ mutant spec-volatile-pointer
 kind spec
 what reading a volatile pointer is no access to it (§5.1.2.3p2)
 edit safecc/Front/Sem/PBase.lean
--    | .int _ | .pointer .. => some t
+-    | .int _ | .pointer .. | .float .float | .float .double => some t
 -    | _ => none
 -  | _ => none
-+    | .int _ => some t
++    | .int _ | .float .float | .float .double => some t
++    | _ => none
++  | _ => none
+
+mutant spec-volatile-float
+kind spec
+what reading a volatile floating object is no access to it (§5.1.2.3p2)
+edit safecc/Front/Sem/PBase.lean
+-    | .int _ | .pointer .. | .float .float | .float .double => some t
+-    | _ => none
+-  | _ => none
++    | .int _ | .pointer .. => some t
 +    | _ => none
 +  | _ => none
 

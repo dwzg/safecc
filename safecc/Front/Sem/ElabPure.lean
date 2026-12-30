@@ -222,10 +222,9 @@ theorem rval_vol {v v1 : EV} {s s1 : Elab.St} {t : CType} {q : Qual} (ht : v.t =
     · exact absurd hr err_bind_ok
     · cases hr; simp [effectFree]
   | float k =>
-    have : q.volatile = false := by simpa [volTy] using hw
-    rw [this] at hv
-    simp only [hv] at hr
-    cases k <;> (cases hr; simp [effectFree])
+    obtain ⟨qc, qv⟩ := q
+    cases k <;> cases qv <;> first | (simp [volTy] at hw; done) |
+      (simp only [hv, Elab.Fp.repr, Bool.false_eq_true, ↓reduceIte, Bool.not_false] at hr; cases hr; simp [effectFree])
   | _ => exact absurd hr err_ok
 
 theorem VolRes.of {v : EV} {s : Elab.St} {b : Bool} {t : CType} {q : Qual} (h : effectFree v.e = !b)

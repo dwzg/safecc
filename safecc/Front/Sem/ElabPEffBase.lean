@@ -825,6 +825,80 @@ theorem QR.vloadP (hc : ctx.dm = dm) {q : Quals} {t : CType} {ce : Expr}
     ev_simp [act, volatileRead, volatilePtrLoad, Interp.loadVal, Interp.sizeAlignOf, sizeAlign, hc, h1, hx, toVal,
       SV.toPtr, asPtr, emit, emitEv, modify, modifyGet, MonadStateOf.modifyGet, StateT.modifyGet]
 
+/-- As `vloadRun`, of a floating object that is accessed by the integer of its encoding. -/
+def vloadFRun (k : FloatKind) (r : Mem → Except Err (SV × Mem × BFoot)) : Mem → Except Err (SV × Mem × BFoot) :=
+  qmapM r fun m v => do
+    let b ← readFlt m k v.toPtr
+    pure (.flt k b, emitEv m (.vread v.toPtr.addr (fltSize k) b))
+
+theorem vloadFRun_of {k : FloatKind} {rk : IntKind} (hk : Elab.Fp.repr k = some rk)
+    {r : Mem → Except Err (SV × Mem × BFoot)} {m m1 : Mem} {v w : SV}
+    {f : BFoot} {a : Bool} (h1 : r m = .ok (v, m1, f))
+    (h2 : lconv dm σ m1 (some (.lv (.float k) ⟨a, true⟩)) v = .ok w) :
+    vloadFRun k r m = .ok (w, vrdMem dm (some (.lv (.float k) ⟨a, true⟩)) v w m1, f) := by
+  simp only [lconv] at h2
+  cases hx : readFlt m1 k v.toPtr with
+  | error u => simp [hx, Functor.map, Except.map] at h2
+  | ok x =>
+    simp only [hx, Functor.map, Except.map, Except.ok.injEq] at h2
+    subst h2
+    cases k <;> cases hk <;>
+      simp [vloadFRun, qmapM, h1, hx, lift, Except.mapError, bind, Except.bind, pure, Except.pure, vrdMem,
+        vsize, vseen, SV.toBits]
+
+/-- The core reads a floating object as the integer of its encoding. -/
+theorem loadVal_fltI (hs : PSane dm) (hc : ctx.dm = dm) {k : FloatKind} {rk : IntKind}
+    (hk : Elab.Fp.repr k = some rk) {m : Mem} {p : Pointer} {b : Nat} (h : readFlt m k p = .ok b) :
+    loadVal ctx (.int rk) p m = .ok (fltVal k b, m) ∧ fltVal k b = .int rk b ∧ dm.sizeOf rk = fltSize k ∧
+      b < 2 ^ (8 * fltSize k) := by
+  obtain ⟨-, hb⟩ := loadVal_flt (ctx := ctx) hs hc (k := k) (by cases k <;> first | rfl | cases hk) h
+  refine ⟨?_, ?_, ?_, hb⟩
+  · unfold readFlt at h
+    obtain ⟨bs, hld, h⟩ := mbind_ok.1 h
+    obtain ⟨vs, h2, rfl, -⟩ := decodeFlt_ok h
+    obtain ⟨c1, c2⟩ := convert_enc hs hb
+    cases k <;> cases hk
+    · have h1 : m.loadBytes p 4 4 = .ok bs := hld
+      ev_simp [Interp.loadVal, Interp.sizeAlignOf, sizeAlign, DataModel.sizeOf, hs.i32, h1, decodeIntVal, IntKind.isChar,
+        Mem.decodeInt, h2, hc, c1 rfl, fltVal]
+    · have h1 : m.loadBytes p 8 8 = .ok bs := hld
+      ev_simp [Interp.loadVal, Interp.sizeAlignOf, sizeAlign, DataModel.sizeOf, hs.i64, h1, decodeIntVal, IntKind.isChar,
+        Mem.decodeInt, h2, hc, c2 rfl, fltVal]
+  · cases k <;> cases hk <;> rfl
+  · cases k <;> cases hk <;> simp [DataModel.sizeOf, hs.i32, hs.i64, fltSize]
+
+/-- A volatile load of a floating object of the core language: one access (§6.7.3p7) of the
+integer of its encoding. -/
+theorem QR.vloadF (hs : PSane dm) (hc : ctx.dm = dm) {k : FloatKind} {rk : IntKind}
+    (hk : Elab.Fp.repr k = some rk) {ce : Expr}
+    {r : Mem → Except Err (SV × Mem × BFoot)} (h : QL dm ctx env ce r) :
+    QR dm ctx env (.vload (.int rk) ce) (.float k) (vloadFRun k r) := by
+  refine fun m hm w m' fp hv => ?_
+  unfold vloadFRun qmapM at hv
+  obtain ⟨⟨v, m1, f⟩, hr, hv⟩ := qbind_ok.1 hv
+  obtain ⟨⟨w', m2⟩, h2, hv⟩ := qbind_ok.1 hv
+  simp only [pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hv
+  obtain ⟨rfl, rfl, rfl⟩ := hv
+  obtain ⟨x, hx, h2⟩ := mbind_ok.1 (lift_ok h2)
+  simp only [pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h2
+  obtain ⟨rfl, rfl⟩ := h2
+  obtain ⟨p, rfl, hm1, N, hN⟩ := h m hm _ _ _ hr
+  simp only [SV.toPtr] at hx
+  obtain ⟨h3, h4, h5, hb⟩ := loadVal_fltI (ctx := ctx) hs hc hk hx
+  refine ⟨⟨rfl, hb⟩, hm1.emit _, N + 1, fun f hf => ?_⟩
+  obtain ⟨f, rfl⟩ : ∃ g, f = g + 1 := ⟨f - 1, by omega⟩
+  have hp := hN f (by omega)
+  have hd : isDeviceAccess ctx p (dm.sizeOf rk) = false := by
+    unfold readFlt at hx
+    obtain ⟨bs, hbs, -⟩ := mbind_ok.1 hx
+    simp [isDeviceAccess, prov_of_load hbs]
+  rw [evalRv]
+  simp only [bind, StateT.bind, hp]
+  rw [h4] at h3
+  rw [h5] at hd
+  ev_simp [act, volatileRead, volatileLoad, Interp.sizeAlignOf, sizeAlign, hc, hd, h3, h4, h5, asInt, toVal, SV.toPtr,
+    SV.toBits, emit, emitEv, modify, modifyGet, MonadStateOf.modifyGet, StateT.modifyGet]
+
 theorem QR.load_ptr (hc : ctx.dm = dm) {q : Quals} {t : CType} {ce : Expr}
     {r : Mem → Except Err (SV × Mem × BFoot)} (h : QL dm ctx env ce r) :
     QR dm ctx env (.load (.pointer q t) ce) (.pointer q t)
@@ -4780,8 +4854,21 @@ theorem rval_qval (hs : PSane dm) (hc : ctx.dm = dm) {e : Ast.Expr} {c : Cl} {s 
         simp only [hp, lconv, hsa] at h2
         exact ⟨f, by simpa [hp, vrdMem] using qmap_of h1 h2⟩
     | float k =>
-      have hqv : q.volatile = false := by simpa [volTy] using hvt
-      rw [hqv] at hvol
+      obtain ⟨qc, qv⟩ := q
+      cases qv with
+      | true =>
+        -- a volatile object: one access (§6.7.3p7)
+        obtain ⟨rk, hrk⟩ : ∃ rk, Elab.Fp.repr k = some rk := by
+          cases k with
+          | longDouble => simp [volTy] at hvt
+          | _ => exact ⟨_, rfl⟩
+        refine ⟨{ e := .vload (.int rk) v.e, t := .float k }, ?_, rfl, rfl, rfl, rfl, ?_⟩
+        · unfold rval; simp [hf, hl, hb, ht, hvol, hrk, pure, StateT.pure, Except.pure]
+        · refine (QR.vloadF hs hc hrk hr).mono fun m _ w m' fp hw => ?_
+          obtain ⟨v, m1, f, h1, h2, rfl⟩ := qval_ok hw
+          rw [hp] at h2 ⊢
+          exact ⟨f, vloadFRun_of (σ := σ) hrk h1 h2⟩
+      | false =>
       refine ⟨{ e := .load (.float k) v.e, t := .float k }, ?_, rfl, rfl, rfl, rfl, ?_⟩
       · unfold rval; cases k <;> simp [hf, hl, hb, ht, hvol, Elab.Fp.repr, pure, StateT.pure, Except.pure]
       · refine (QR.load_flt hs hc hw hr).mono fun m _ w m' fp hw => ?_

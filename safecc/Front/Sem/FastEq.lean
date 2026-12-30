@@ -1741,6 +1741,9 @@ theorem linitD_eq (hc : CallsEq c σ.call) (m : FMem) (x : String) (t : CType) (
     | pointer q u => cases i with
       | expr e => exact linitVP_eq hc m _ p e
       | list _ _ => rfl
+    | float k => cases i with
+      | expr e => exact linitVP_eq hc m _ p e
+      | list _ _ => rfl
     | _ => rfl
   · exact linitI_eq hc m t p i
 

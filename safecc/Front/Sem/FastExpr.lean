@@ -198,7 +198,9 @@ def vasgn (k : IntKind) (m : FMem) (p : Pointer) (v : SV) : Except UB (SV × FMe
 /-- `Sem.vasgnP`, on an `FMem`. -/
 def vasgnP (t : CType) (m : FMem) (p : Pointer) (v : SV) : Except UB (SV × FMem) := do
   let m' ← pstore dm σ m t p v
-  pure (.ptr v.toPtr, m'.emit (.vwrite p.addr dm.sizeofPointer v.toPtr.addr))
+  pure ((match t with
+    | .float _ => v
+    | _ => .ptr v.toPtr), m'.emit (.vwrite p.addr (vsize dm t) (vseen t v)))
 
 /-- `Sem.vupd`, on an `FMem`. -/
 def vupd (k : IntKind) (aop : DataModel.ArithOp) (kr : IntKind) (post : Bool) (m : FMem) (p : Pointer)
@@ -1547,6 +1549,7 @@ def linitD (m : FMem) (x : String) (t : CType) (p : Pointer) (i : Ast.Init) :
     match t, i with
     | .int k, .expr e => linitV dm σ fstF callF m k p e
     | .pointer q u, .expr e => linitVP dm σ fstF callF m (.pointer q u) p e
+    | .float k, .expr e => linitVP dm σ fstF callF m (.float k) p e
     | _, _ => .ok m
   else linitI dm σ fstF callF m t p i
 

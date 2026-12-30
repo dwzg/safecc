@@ -1124,24 +1124,27 @@ def vkind : Option Cl → Option IntKind
 
 /-- The type of the volatile object that an lvalue of the classification `c`
 designates, where its conversion accesses it (§5.1.2.3p2, §6.7.3p7): an integer or
-a pointer type. -/
+a pointer type, or `float` or `double`. -/
 def vty : Option Cl → Option CType
   | some (.lv t ⟨_, true⟩) =>
     match t with
-    | .int _ | .pointer .. => some t
+    | .int _ | .pointer .. | .float .float | .float .double => some t
     | _ => none
   | _ => none
 
 /-- The size of the volatile object of type `t` (§6.5.3.4p2), one of `vty`. -/
 def vsize : CType → Nat
   | .int k => dm.sizeOf k
+  | .float k => fltSize k
   | _ => dm.sizeofPointer
 
 /-- The number with which the access to a volatile object of type `t`, one of `vty`, is
-observed (§5.1.2.3p6): the value, or the address that a pointer has. -/
+observed (§5.1.2.3p6): the value, the address that a pointer has, or the encoding of a
+floating value (§6.2.6.1p1). -/
 def vseen (t : CType) (v : SV) : Int :=
   match t with
   | .int _ => v.toInt
+  | .float _ => v.toBits
   | _ => v.toPtr.addr
 
 /-- The memory `m` with the event `e` after those before it
@@ -1234,8 +1237,10 @@ theorem vty_none {t : CType} {c : Qual} (h : c.volatile = false) : vty (some (.l
 @[simp] theorem vty_agg {k : CompositeKind} {tag : String} {c : Qual} :
     vty (some (.lv (.composite k tag) c)) = none := by
   obtain ⟨a, b⟩ := c; cases b <;> rfl
-@[simp] theorem vty_flt {k : FloatKind} {c : Qual} : vty (some (.lv (.float k) c)) = none := by
+@[simp] theorem vty_ld {c : Qual} : vty (some (.lv (.float .longDouble) c)) = none := by
   obtain ⟨a, b⟩ := c; cases b <;> rfl
+@[simp] theorem vty_f {a : Bool} : vty (some (.lv (.float .float) ⟨a, true⟩)) = some (.float .float) := rfl
+@[simp] theorem vty_d {a : Bool} : vty (some (.lv (.float .double) ⟨a, true⟩)) = some (.float .double) := rfl
 @[simp] theorem vty_nv {t : CType} {a : Bool} : vty (some (.lv t ⟨a, false⟩)) = none := rfl
 @[simp] theorem vty_rv {t : CType} : vty (some (.rv t)) = none := rfl
 
@@ -1277,11 +1282,15 @@ def vasgn (k : IntKind) (m : Mem) (p : Pointer) (v : SV) : Except UB (SV × Mem)
   let m' ← vput dm σ k m p (v.conv dm k)
   pure (v.conv dm k, m')
 
-/-- As `vasgn`, for a volatile object of the pointer type `t` (§6.5.16.1p2): the bytes of
-the pointer are stored in one access, which is observed with its address. -/
+/-- As `vasgn`, for a volatile object of the type `t` that is a pointer type, `float` or
+`double` (§6.5.16.1p2): the bytes of the pointer, or of the encoding, are stored in one
+access, which is observed with the address or the encoding (`vseen`). The value of the
+expression is the value stored. -/
 def vasgnP (t : CType) (m : Mem) (p : Pointer) (v : SV) : Except UB (SV × Mem) := do
   let m' ← pstore dm σ m t p v
-  pure (.ptr v.toPtr, emitEv m' (.vwrite p.addr dm.sizeofPointer v.toPtr.addr))
+  pure ((match t with
+    | .float _ => v
+    | _ => .ptr v.toPtr), emitEv m' (.vwrite p.addr (vsize dm t) (vseen t v)))
 
 /-- The update of a compound assignment `E op= y` (`post` false), or of
 `E++` (`post` true, `y` 1), of the volatile object of type `k` at `p`, `y`

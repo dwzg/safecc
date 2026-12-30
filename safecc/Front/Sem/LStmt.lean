@@ -3894,7 +3894,7 @@ def linitV (σ : PEnv) (m : Mem) (k : IntKind) (p : Pointer) (e : Ast.Expr) : Ex
     (settled (ptrConvRun dm (σ.fpAt dm e) (.int k) (qty dm σ e) fun m => qval dm σ m e))
     (fun m p v => vasgn dm σ k m p v) m).map (·.2.1)
 
-/-- As `linitV`, for a volatile object of the pointer type `t`. -/
+/-- As `linitV`, for a volatile object of the pointer or floating type `t`. -/
 def linitVP (σ : PEnv) (m : Mem) (t : CType) (p : Pointer) (e : Ast.Expr) : Except Err Mem :=
   (qstore dm σ t false (fun m => .ok (.ptr p, m, {}))
     (settled (ptrConvRun dm (σ.fpAt dm e) t (qty dm σ e) fun m => qval dm σ m e))
@@ -3914,6 +3914,7 @@ def linitD (σ : PEnv) (m : Mem) (x : String) (t : CType) (p : Pointer) (i : Ast
     match t, i with
     | .int k, .expr e => linitV dm σ m k p e
     | .pointer q u, .expr e => linitVP dm σ m (.pointer q u) p e
+    | .float k, .expr e => linitVP dm σ m (.float k) p e
     | _, _ => .ok m
   else linitI dm σ m t p i
 
@@ -3944,10 +3945,10 @@ def linitIOk (σ : PEnv) (t : CType) : Ast.Init → Bool
 
 /-- Whether the initializer `i` may initialize the automatic object `x` of
 type `t` (`linitIOk`); a volatile object is of the fragment with an
-initializer only if it is of integer or pointer type (`linitV`, `linitVP`). -/
+initializer only if it is of integer or pointer type, or `float` or `double` (`linitV`, `linitVP`). -/
 def linitDOk (σ : PEnv) (x : String) (t : CType) (i : Ast.Init) : Bool :=
   linitIOk dm σ t i && (!σ.volId x || match t, i with
-    | .int _, .expr _ | .pointer .., .expr _ => true
+    | .int _, .expr _ | .pointer .., .expr _ | .float .float, .expr _ | .float .double, .expr _ => true
     | _, _ => false)
 
 /-- `linitIOk` for an object with static storage duration (§6.7.9p4): a leaf of a

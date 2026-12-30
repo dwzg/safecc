@@ -1655,7 +1655,7 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
             obtain ⟨rfl, rfl⟩ := assignEV_volP t1 b1 vol1 hae
             refine ⟨k1.trans k2, rfl, rfl, rfl, rfl, ?_⟩
             refine (QR.vstoreP (σ := σ) hc ev1 ev).mono fun m _ x m' fp hx => ⟨fp, ?_⟩
-            simpa [qrun, qval, qrun_qconvN, hpl, qstore_qmap, vasgnP, pstore, SV.toPtr, ptrConvRun_nullc _ hmapR] using hx
+            simpa [qrun, qval, qrun_qconvN, hpl, qstore_qmap, vasgnP, vseen, pstore, SV.toPtr, ptrConvRun_nullc _ hmapR] using hx
           | false =>
           unfold assignEV at hae
           simp only [b1, vol1, Option.isSome_none, Bool.false_eq_true, ↓reduceIte, Bool.not_false,
@@ -1691,7 +1691,7 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
           fun m _ x m' fp hx => ⟨fp, ?_⟩
         simpa [qrun, qval, qrun_qconvN, hpl, ptrConvRun] using hx
       · -- a floating object, assigned an integer or a floating value
-        rename_i k cr hpl hpr
+        rename_i k vq cr hpl hpr
         have hw : fragFlt k = true := (qty_wf l hpl).1
         have hft : fltConv (.float k) cr.vt = true ∧ c = .rv (.float k) := by
           split at ht
@@ -1705,6 +1705,21 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
         rw [t1] at h5
         obtain ⟨k5, q5⟩ := convertTo_fp hs hc (ha1.keep k2) hpr hft (show objTy σ.tags (.float k) = true from hw) t2 ev2 h5
         have hae : assignEV l1 x5 (bfWay (nfVar s5) l r) (placeNm (formWay (nfVar s5) l r) r) s5 = .ok (v, s') := by assumption
+        cases vq with
+        | true =>
+          -- a volatile object: one access (§6.7.3p7)
+          have hvt := (qty_wf l hpl).2
+          obtain ⟨rk, hrk⟩ : ∃ rk, Elab.Fp.repr k = some rk := by
+            cases k with
+            | longDouble => simp [volTy] at hvt
+            | _ => exact ⟨_, rfl⟩
+          have hvs : (vty (some (.lv (.float k) ⟨false, true⟩))).isSome = true := by
+            cases k <;> first | rfl | cases hrk
+          obtain ⟨rfl, rfl⟩ := assignEV_volF hrk t1 b1 vol1 hae
+          refine ⟨(k1.trans k2).trans k5, rfl, rfl, rfl, rfl, ?_⟩
+          refine (QR.vstoreF (σ := σ) hs hc hrk ev1 q5).mono fun m _ x m' fp hx => ⟨fp, ?_⟩
+          simpa [qrun, qval, qrun_qconvN, hpl, hvs] using hx
+        | false =>
         unfold assignEV at hae
         simp only [b1, vol1, Option.isSome_none, Bool.false_eq_true, ↓reduceIte, Bool.not_false,
           pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hae

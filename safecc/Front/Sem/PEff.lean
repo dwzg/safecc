@@ -978,7 +978,7 @@ def qty : Ast.Expr → Option Cl
       | some (.lv (.composite k tag) ⟨false, _⟩), some cr =>
         if cr.vt = .composite k tag ∧ constFree σ (σ.tags.length + 1) (.composite k tag) = true
         then some (.rv (.composite k tag)) else none
-      | some (.lv (.float k) ⟨false, false⟩), some cr =>
+      | some (.lv (.float k) ⟨false, _⟩), some cr =>
         match cr.vt with
         | .int _ | .float _ => some (.rv (.float k))
         | _ => none
@@ -1506,7 +1506,7 @@ def qrun (m : Mem) : Ast.Expr → Except Err (SV × Mem × BFoot)
         qstore dm σ t false (fun m => qrun m l)
           (ptrConvRun dm (σ.fpAt dm r) t (qty dm σ r) fun m => qrun m r >>= qconv dm σ (qty dm σ r))
           (fun m2 p v => do
-            -- a volatile pointer, accessed once: what is stored is not read back
+            -- a volatile pointer or floating object, accessed once: what is stored is not read back
             if (vty (some (.lv t q))).isSome then vasgnP dm σ t m2 p v else
             let m' ← pstore dm σ m2 t p (match t with
               | .int k => v.conv dm k

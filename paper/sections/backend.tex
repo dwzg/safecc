@@ -169,7 +169,7 @@ definition, what the call in the linked program leaves behind
 no storage, and say nothing of a run that computes with floating types.
 
 Not in the fragment are: compound assignments with a floating operand and calls
-on both sides that nest more than four deep; volatile objects of floating type,
+on both sides that nest more than four deep; compound assignments, \lean{++} and \lean{--} on volatile objects of floating type,
 and compound assignments of floating operands to volatile integers;
 arguments of type \lean{long double} for an ellipsis; and \lean{sizeof} of an
 expression in the static initializer of a floating object. The semantics also defines too little in one case: it takes a read of a \lean{long
