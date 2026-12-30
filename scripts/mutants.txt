@@ -1499,14 +1499,19 @@ edit safecc/Front/Elab/Conv.lean
 
 mutant spec-call-compat
 kind spec
-what a function may be called through any function type (§6.5.2.2p9)
-edit safecc/Front/Sem/PBase.lean
--  (σ.sigs g).any fun s => callable (.function s.1 s.2 false) (.function r ps false)
-+  (σ.sigs g).any fun s => callable (.function s.1 s.2 false) (.function r ps false) || true
+what a function may be called through a type with other types of parameters (§6.5.2.2p9)
+follow the surface semantics (`sigFits`), the core language and the stack machine all ask `callable`
+edit safecc/C/Types.lean
+-  | .function r ps v, .function r' ps' v' => sameSlot r r' && sameSlots ps ps' && v == v'
++  | .function r ps v, .function r' ps' v' => sameSlot r r' && ps.length == ps'.length && v == v'
 
 mutant spec-generic-qualified
 kind spec
 what a generic selection takes an association of a qualified type (§6.5.1.1p3, §6.7.3p10)
+follow the elaborator has a definition of its own (`genSel`)
 edit safecc/Front/Sem/PEff.lean
 -    | .mk (some tn) _ => (ltyNameQ σ.stags σ.tds tn).any fun t => t.2 == {} && compatible t.1 ct
 +    | .mk (some tn) _ => (ltyNameQ σ.stags σ.tds tn).any fun t => compatible t.1 ct
+edit safecc/Front/Elab/Expr.lean
+-      | some t => !t.const && !t.volatile && compatible t.ty ct
++      | some t => compatible t.ty ct
