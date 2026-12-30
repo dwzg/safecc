@@ -303,7 +303,7 @@ theorem elabFun_state (hs : PSane dm) {specs : List Ast.Spec} {d : Ast.Declarato
     obtain ⟨k, hw, -⟩ := (lstmtClaim hs hc fuel _ _).2 body _ css sQ [] [] hok1 ha1 hh ht1 rfl hl2 h9
     have kp := k.prog
     simp only [progOf', FunSt, Prod.mk.injEq] at kp
-    obtain ⟨p1, p2, p3, p4, p5, p7, p8, p9⟩ := kp
+    obtain ⟨p1, p2, p3, p4, p5, p7, p8, p9, -⟩ := kp
     have kty : TyAg (tagsF dm (σ0.bind x (.fn g ret (params.map (·.2)))) params cs body) s1 :=
       (k.ty.of e13 e14 e15 e11 e20 e7 e21).peq hTI.tags.symm hTI.cq.symm hTI.ntag.symm
         hTI.bits.symm hTI.flex.symm

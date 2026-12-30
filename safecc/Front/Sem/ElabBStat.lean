@@ -586,6 +586,35 @@ theorem isGlobalName_push {s s' : Elab.St} {g : GlobalObj} (ho : s'.objs = s.obj
   · subst e; simp [hg]
   · rw [show (g.name == c) = false by simpa using e, Bool.or_false]
 
+/-- The types of the objects of file scope stay when one with a name that has
+a `.` is added. -/
+theorem fileTy_push {s s' : Elab.St} {g : GlobalObj} (ho : s'.objs = s.objs.push g)
+    (hu : s'.unit = s.unit) (hg : dotted g.name = true) : fileTy s' = fileTy s := by
+  funext c
+  unfold fileTy
+  split
+  · rfl
+  · rename_i hc
+    have : (g.name == c) = false := by
+      rw [beq_eq_false_iff_ne]; rintro rfl; exact hc hg
+    rw [ho, hu, Array.find?_push, this]
+    simp
+
+/-- An alignment changes no type. -/
+theorem fileTy_setAl (x : Ident) (a : Nat) (s : Elab.St) : fileTy (setAl x a s) = fileTy s := by
+  funext c
+  unfold fileTy
+  split
+  · rfl
+  · simp only [setAl, Array.find?_map, Option.map_map]
+    rw [show ((fun o : GlobalObj => o.name == c && o.unit == s.unit) ∘ fun o =>
+        if (o.name == x && o.unit == s.unit) = true then { o with align := max o.align a } else o) =
+        fun o => o.name == c && o.unit == s.unit from funext fun o => by
+      simp only [Function.comp]; split <;> rfl]
+    congr 1
+    funext o
+    simp only [Function.comp]; split <;> rfl
+
 theorem TyAg.nextStat {s s' : Elab.St} (h : TyAg σ s) (h1 : s'.tenv = s.tenv) (h2 : s'.flex = s.flex)
     (h3 : s'.memberQuals = s.memberQuals) (h4 : s'.dm = s.dm) (h5 : s'.tagCount = s.tagCount + 1)
     (h6 : s'.composites = s.composites) (h7 : s'.bitFields = s.bitFields) : TyAg σ.nextStat s' :=
@@ -733,7 +762,8 @@ theorem statDecl_state (hs : PSane dm) (hc : ctx.dm = dm) {σ2 : PEnv} {S s2 : E
       fun _ h => h, fun c' h => (hgl c').trans h, rfl, rfl, by
         have := funext hgl
         simp only [progOf']
-        rw [show (statMid S x t c ib).isGlobalName = S.isGlobalName from this]; rfl,
+        rw [show (statMid S x t c ib).isGlobalName = S.isGlobalName from this,
+          fileTy_push (s := S) (s' := statMid S x t c ib) rfl rfl (dotted_statName _ _)]; rfl,
       haM.tyAg, TExt.refl _, fun _ _ => ⟨fun _ => rfl, fun _ _ => rfl, fun _ _ => rfl, Iff.rfl⟩⟩
   cases i with
   | none =>
@@ -814,7 +844,11 @@ theorem statDecl_state (hs : PSane dm) (hc : ctx.dm = dm) {σ2 : PEnv} {S s2 : E
               (S.links.any fun l => l.2.1 == statName x S.tagCount && l.2.2) with
             ty := ⟨ty', c.const, c.volatile⟩, init := (some items).or none, tentative := true || false } rfl)
         simp only [progOf']
-        exact congrArg (fun f => (f, _)) this,
+        refine Prod.ext this (congrArg (fun g : Ident → Option QType => (s9.funSigs, s9.funs, s9.funUnits,
+          s9.links, s9.unit, s9.multi, s9.tagNext, g)) ?_)
+        refine Eq.trans (b := fileTy { s9 with objs := S.objs }) ?_ ?_
+        · exact fileTy_push rfl rfl (dotted_statName x S.tagCount)
+        · exact (fileTy_push (s := { s9 with objs := S.objs }) hobj rfl (dotted_statName x S.tagCount)).symm,
         ha3.tyAg, TExt.refl _, fun _ _ => ⟨fun _ => rfl, fun _ _ => rfl, fun _ _ => rfl, Iff.rfl⟩⟩,
       hA, k9.tags, k9.blocks, by simp [bindIds, hi9, hids], fun nm => ⟨_, rfl, ?_⟩⟩
     refine ⟨by rw [hcn]; rfl, ?_, rfl, rfl, rfl, .inr ⟨t, _, i0, _, _, _, env, items, rfl, rfl, rfl,
@@ -840,7 +874,7 @@ theorem statDecl_al {σ2 σ3 : PEnv} {S s2 : Elab.St} {n : Ident} {a : Nat}
     hk.ext, hk.undot⟩, h1⟩
   rw [← hk.prog]
   simp only [progOf', show (setAl n a s2).isGlobalName = s2.isGlobalName from
-    funext (setAl_isGlobalName n a s2)]
+    funext (setAl_isGlobalName n a s2), fileTy_setAl]
   rfl
 
 /-- The object that a block declares, with the alignment `a` that its

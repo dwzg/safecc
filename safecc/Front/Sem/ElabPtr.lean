@@ -1823,19 +1823,28 @@ theorem tdTy_ext {E E' : TypeEnv} (hx : TExt E E') {t : CType} {c : Qual} (h : t
   simp only [tdTy, Bool.or_eq_true, Bool.and_eq_true] at h ⊢
   exact h.imp (fun h => h.imp_left fun h => h.imp (objTy_ext hx t) fun h => ⟨fnTy_ext hx t h.1, h.2⟩) (flexTy_ext hx t)
 
+/-- The type that the declarations of the translation unit give the object
+with the core name `c` (§6.2.7p4), but for a name with a `.`, as those of the
+objects with static storage duration that blocks declare have
+(`Elab.statName`). -/
+def fileTy (s : Elab.St) (c : Ident) : Option QType :=
+  if dotted c then none else (s.objs.find? fun o => o.name == c && o.unit == s.unit).map (·.ty)
+
 /-- What the elaborator has of the program but for its structure and
 union types, and for its objects only which names they may have
-(`Elab.St.isGlobalName`): a statement may declare objects with static
-storage duration in its blocks (§6.2.4p3), which have names that no
-object of a function has (`Elab.statName`). -/
+(`Elab.St.isGlobalName`) and the types of those of file scope (`fileTy`): a
+statement may declare objects with static storage duration in its blocks
+(§6.2.4p3), which have names that no object of a function has
+(`Elab.statName`). -/
 def progOf' (s : Elab.St) : (Ident → Bool) × Array FunSig × Array FunDef × Array Nat ×
-    List (String × Ident × Bool) × Nat × Bool × List (String × Nat) :=
-  (s.isGlobalName, s.funSigs, s.funs, s.funUnits, s.links, s.unit, s.multi, s.tagNext)
+    List (String × Ident × Bool) × Nat × Bool × List (String × Nat) × (Ident → Option QType) :=
+  (s.isGlobalName, s.funSigs, s.funs, s.funUnits, s.links, s.unit, s.multi, s.tagNext, fileTy s)
 
 theorem progOf'_eq {s s' : Elab.St} (h : progOf s' = progOf s) : progOf' s' = progOf' s := by
   have hg : s'.isGlobalName = s.isGlobalName := funext (isGlobalName_prog h)
   simp only [progOf, Prod.mk.injEq] at h
-  simp only [progOf', hg, h]
+  have ht : fileTy s' = fileTy s := funext fun c => by simp only [fileTy, h]
+  simp only [progOf', hg, ht, h]
 
 /-- The structure and union types of the elaborator are those of the
 surface semantics `σ`, as `PAgrees` says (§6.7.2.1, §6.7.2.3). -/
