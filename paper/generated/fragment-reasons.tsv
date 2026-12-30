@@ -778,7 +778,9 @@ tests/Run/trap/sub_assign.c	inside	inside	0
 tests/Run/trap/ullong_div_zero.c	inside	inside	0	
 tests/Run/trap/ullong_rem_zero.c	inside	inside	0	
 tests/Run/trap/ullong_shr_count.c	inside	inside	0	
-tests/Run/type_names_inner.c	lunit	expr:sizeof-type	7	return: sizeof(struct ops) [struct ops]
+tests/Run/type_name_enum_inner.c	lunit	expr:sizeof-type	6	return: sizeof(char) [char]
+tests/Run/type_name_enum.c	inside	inside	0	
+tests/Run/type_names_inner.c	lunit	expr:sizeof-type	14	return: sizeof(T) [T]
 tests/Run/type_names.c	inside	inside	0	
 tests/Run/typedef_open.c	inside	inside	0	
 tests/Run/typedef_params.c	inside	inside	0	

@@ -6076,6 +6076,15 @@ def tdParam : List (String × Int) := [
 #guard bothReject "typedef int A[]; A a[2]; int main(void) { return 0; }"
 #guard bothReject "typedef int A[]; int main(void) { return sizeof(A); }"
 
+/-! ## Enumeration constants in type names (§6.7.7, §6.7.6.2p1) -/
+
+#guard inRun "enum { N = 4 }; int main(void) { return sizeof(int[N]) + ((int[N]){ 1, 2 })[1]; }" 18
+#guard inRun "enum { N = 4 }; int main(void) { int a[N]; int (*p)[N] = (int (*)[N])&a; (*p)[1] = 3; return a[1]; }" 3
+-- one that the function declares again is another (§6.2.1p4): outside, and no size of an array if it is an object
+#guard outRun "enum { N = 4 }; int main(void) { enum { N = 7 }; return sizeof(char[N]); }" 7
+#guard bothReject "enum { N = 4 }; int main(void) { int N = 3; return sizeof(char[N]); }"
+#guard bothReject "int main(void) { return sizeof(char[N]); } enum { N = 4 };"
+
 /-! ## Declarations with `extern` in a block (§6.2.2p4) -/
 
 -- the object of file scope, also where an inner declaration hides it (§6.2.1p4)
@@ -6843,6 +6852,7 @@ One construct in each program, which exits with 0. They were chosen to look for 
 what is covered. The first list is of the fragment. -/
 
 def everyday : List String := [
+  "enum { N = 3 }; int main(void) { return sizeof(int[N]) != 12; }",
   "struct s { int a; }; static struct s *p = &(struct s){ 9 }; int main(void) { return p->a - 9; }",
   "struct s { int a; }; int main(void) { struct s x, y = {3}; return (x = y).a - 3; }",
   "int main(void) { double m = 2; return (int)(const double)m - 2; }",
@@ -6921,9 +6931,9 @@ def everyday : List String := [
 def everydayOut : List (String × List String) := [
   ("declarators of parameters, and declarators in parentheses", [
     "static int inc(int x) { return x + 1; } static int app(int (*g)(int), int x) { return g(x); } static int call(int (*f)(int (*)(int), int), int x) { return f(inc, x); } int main(void) { return call(app, 2) - 3; }"]),
-  ("type names with array and function declarators that name something of the function, or whose size does", [
+  ("type names with array and function declarators that name something of the function", [
     "int main(void) { struct s { int a; } x[2] = {{0}}; struct s *p = x; return (*(struct s (*)[2])p)[1].a; }",
-    "enum { N = 3 }; int main(void) { return sizeof(int[N]) != 12; }"]),
+    "int main(void) { enum { N = 3 }; return sizeof(int[N]) != 12; }"]),
   ("`_Alignas` in a block, `register` structures", [
     "int main(void) { _Alignas(16) char b[16]; b[0] = 0; return b[0]; }",
     "struct s { int a; }; int main(void) { register struct s v = { 4 }; return v.a - 4; }"]),

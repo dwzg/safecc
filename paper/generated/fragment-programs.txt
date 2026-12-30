@@ -414,6 +414,7 @@ tests/Run/trap/sub_assign.c
 tests/Run/trap/ullong_div_zero.c
 tests/Run/trap/ullong_rem_zero.c
 tests/Run/trap/ullong_shr_count.c
+tests/Run/type_name_enum.c
 tests/Run/type_names.c
 tests/Run/typedef_open.c
 tests/Run/typedef_params.c

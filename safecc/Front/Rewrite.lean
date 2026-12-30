@@ -1755,7 +1755,8 @@ with the expression, by a name that no source has: the text of the type (`typeTe
 * The operand of a cast, of `sizeof` or of `_Alignof`, or the type of a generic association: the type of a compound literal may be an array of
   unknown size, which the literal completes (§6.5.2.5p4).
 * The type name defines no type, and what it names means the same there: a typedef name or a tag that an external declaration before declares
-  (§6.2.1p7), and that the external declaration with the expression does not declare again (§6.2.1p4). It names nothing else but its own
+  (§6.2.1p7), and that the external declaration with the expression does not declare again (§6.2.1p4). So does an enumeration constant
+  (§6.7.2.2p3), which the size of an array may name (§6.7.6.2p1). It names nothing else but its own
   parameters, once each (§6.2.1p4), so no size is that of a variable length array (§6.7.6.2p4).
 * The declarator says nothing that it may not say (`Declarator.wf`), so that the messages on others stay. -/
 
@@ -1775,12 +1776,18 @@ def ExtDecl.typedef? : ExtDecl → Option String
   | .decl _ (.decl (.storage "typedef" :: _) [⟨d, _⟩]) => d.name?
   | _ => none
 
+/-- The enumeration constants that the specifiers of an external declaration declare at file scope (§6.7.2.2p3). -/
+def ExtDecl.constants (e : ExtDecl) : List String :=
+  e.specs.flatMap fun
+    | .enum _ items _ => items.map fun | .mk x _ => x
+    | _ => []
+
 /-- The name that `typeUnit` gives a type. -/
 def TypeName.typeId : TypeName → String
   | .mk ss d => typeText ss d ++ ":type"
 
 /-- Whether `typeUnit` may give the type name in the external declaration `e` a name, where the declarations before say `k` of types and declare
-the typedef names `tds`. -/
+the typedef names and enumeration constants `tds`. -/
 def TypeName.nameable (k : Known) (tds : List String) (e : ExtDecl) : TypeName → Bool
   | .mk ss d =>
     let t := (TypeName.mk ss d).tree
@@ -1810,7 +1817,7 @@ def ExtDecl.line : ExtDecl → Nat
   | .fn l .. | .decl l _ => l
 
 /-- The external declarations with typedef names for the type names in their expressions, after declarations that say `k` of types and declare the
-typedef names `tds`; those for `seen` are declared. -/
+typedef names and enumeration constants `tds`; those for `seen` are declared. -/
 def typeExts (k : Known) (tds seen : List String) : TransUnit → TransUnit
   | [] => []
   | e :: rest =>
@@ -1818,7 +1825,7 @@ def typeExts (k : Known) (tds seen : List String) : TransUnit → TransUnit
     let new := (ts.map (·.1)).eraseDups.filter (!seen.contains ·)
     new.filterMap (fun x => (ts.lookup x).map fun
       | .mk ss d => .decl e.line (.decl (.storage "typedef" :: ss) [⟨d.fill x, none⟩])) ++
-      (if ts.isEmpty then e else e.mapE (Expr.nameTypes (ts.map (·.1)))) :: typeExts (k.add e) (e.typedef?.toList ++ tds) (new ++ seen) rest
+      (if ts.isEmpty then e else e.mapE (Expr.nameTypes (ts.map (·.1)))) :: typeExts (k.add e) (e.typedef?.toList ++ e.constants ++ tds) (new ++ seen) rest
 
 /-- Whether an expression of the unit has such a type name. -/
 def typeAny (tu : TransUnit) : Bool := tu.any fun e => !(gatherX Expr.typeNames e).isEmpty

@@ -455,7 +455,8 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
        where the size names something or an initializer list does not show it.
      - `typeUnit`: a type name with a function or array declarator in a cast, `sizeof`,
        `_Alignof` or `_Generic`, as in `((void (*)(void))p)()`, gets a typedef name
-       (§6.7.8p3), declared before the function. What the type names has to be
+       (§6.7.8p3), declared before the function. What the type names, an
+       enumeration constant in the size of an array too, has to be
        declared at file scope before, and not again in the function.
      - `oldUnit`: a definition with an identifier list gets a prototype, and
        its calls a mark (`Ast.oldCallee`), if the unit has no other use of the
