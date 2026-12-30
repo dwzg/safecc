@@ -16,6 +16,7 @@ tests/Run/bit_wide.c
 tests/Run/bitfields_wide.c
 tests/Run/bitfields.c
 tests/Run/block_constants.c
+tests/Run/block_extern.c
 tests/Run/boundaries.c
 tests/Run/byte_copy.c
 tests/Run/call_pointer_member.c
@@ -102,6 +103,7 @@ tests/Run/reject/reserved_param.c
 tests/Run/reject/reserved_tag.c
 tests/Run/rewrite_h_enum_hidden.c
 tests/Run/rewrite_h_inline.c
+tests/Run/rewrite_h_local_typedef.c
 tests/Run/rewrite_h_param_name.c
 tests/Run/rewrite_h_static.c
 tests/Run/rewrite_l_ok.c

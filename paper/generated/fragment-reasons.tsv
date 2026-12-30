@@ -22,6 +22,7 @@ tests/Run/bitfield_generic.c	lunit	expr:generic	9	initializer: _Generic(…) [bi
 tests/Run/bitfields_wide.c	inside	inside	0	
 tests/Run/bitfields.c	inside	inside	0	
 tests/Run/block_constants.c	inside	inside	0	
+tests/Run/block_extern.c	inside	inside	0	
 tests/Run/boundaries.c	inside	inside	0	
 tests/Run/byte_copy.c	inside	inside	0	
 tests/Run/call_member.c	lunit	expr:member-base-type	27	statement: mk(1, 1).year [struct date]
@@ -452,7 +453,7 @@ tests/Run/reject/wide_char_range.c	parse	parse	0	line 2: a character constant is
 tests/Run/rewrite_h_complete.c	lunit	decl:block-extern	3	extern int a
 tests/Run/rewrite_h_enum_hidden.c	inside	inside	0	
 tests/Run/rewrite_h_inline.c	inside	inside	0	
-tests/Run/rewrite_h_local_typedef.c	lunit	decl:block-extern	3	extern int v
+tests/Run/rewrite_h_local_typedef.c	inside	inside	0	
 tests/Run/rewrite_h_param_name.c	inside	inside	0	
 tests/Run/rewrite_h_same.c	lunit	decl:block-extern	3	extern int a
 tests/Run/rewrite_h_static.c	inside	inside	0	
