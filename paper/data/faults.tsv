@@ -48,3 +48,4 @@ ef4124d	planning	an #include with a quote between < and > was macro-replaced if 
 14d6ab7f	planning	an object declared with register had its address taken 20,000 parentheses deep, and safecc accepted it
 958edcfa	compare	--safe on RV32 cut an index of 64 bits to 32 before it was checked
 852d94d6	outside	the time to read a string literal grew threefold with each three-digit octal escape
+0c99baa8	planning	in a block, the declarators after a qualified definition of a structure without a tag got the type without a tag before it

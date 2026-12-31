@@ -10,7 +10,7 @@
 # without a mutant too) and `random` (stopped at the time limit) among the suites that caught it. The
 # script now asks for a baseline and takes a time limit for no result. Rows recorded before may have
 # the same fault in this column; no row is known to have no true catch beside it.
-#@ 30ccf487	2026-12-31
+#@ 18c6000f	2026-12-31
 # mutant	kind	proofs	where	proof s	tests	first	test s	changed
 sub-swap	elaborator	caught	safecc/Front/Sem/ElabInt.lean:elab_int	22	unit,run,random,heldout,surface	unit: safecc_tests/FpHelpers.lean:40	660	-
 conv-drop	elaborator	caught	safecc/Front/Sem/ElabAssign.lean:convertTo_int	70	unit,run,random,heldout,surface	unit: safecc_tests/Link.lean:177	505	-
@@ -184,3 +184,6 @@ spec-align-lost	spec	caught	safecc/Front/Sem/ElabTagBase.lean:TyAg.pad	246	unit,
 spec-volatile-float	spec	caught	safecc/Front/Sem/PBase.lean:vty_f	5	unit	unit: safecc_tests/Sem.lean:5888	1699	-
 spec-volatile-halves	spec	caught	safecc/Front/Wide/GenVol.lean:accessEvents_wide	258	unit	unit: safecc_tests/Wide.lean:196	1663	-
 spec-volatile-param	spec	caught	safecc/Front/Sem/ElabFunDef.lean:lfunDecl_elab	340	unit	unit: safecc_tests/Sem.lean:5760	1701	-
+spec-volatile-init	spec	caught	safecc/Front/Sem/ElabLit.lean:listStores	97	unit	unit: safecc_tests/Surface.lean:245	1682	-
+spec-volatile-definition	spec	caught	safecc/Front/Sem/LStmt.lean:lsuDef_some	19	unit	unit: safecc_tests/Sem.lean:5844	1711	-
+spec-untagged-later	spec	survived	-	721	unit,run	unit: safecc_tests/Sem.lean:5850	1249	-

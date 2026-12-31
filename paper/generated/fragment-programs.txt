@@ -24,6 +24,7 @@ tests/Run/byte_copy.c
 tests/Run/call_pointer_member.c
 tests/Run/call_value_order.c
 tests/Run/cast_place.c
+tests/Run/compound_call.c
 tests/Run/compound_literal_items.c
 tests/Run/compound_literal_jumps.c
 tests/Run/compound_literal_lists.c
@@ -98,6 +99,7 @@ tests/Run/place_left.c
 tests/Run/pointer_to_bool.c
 tests/Run/pointers.c
 tests/Run/ptr_open.c
+tests/Run/qualified_definition.c
 tests/Run/reject/reserved_enum.c
 tests/Run/reject/reserved_member.c
 tests/Run/reject/reserved_object.c
@@ -455,6 +457,7 @@ tests/Run/ub/va_arg_end.c
 tests/Run/ub/va_arg_none.c
 tests/Run/ub/va_arg_type.c
 tests/Run/unassigned_paths.c
+tests/Run/untagged_declarators.c
 tests/Run/va_skipped.c
 tests/Run/varargs32.c
 tests/Run/variadic_lists.c
@@ -464,6 +467,7 @@ tests/Run/volatile_bitfield_order.c
 tests/Run/volatile_bitfield_unit.c
 tests/Run/volatile_bitfield.c
 tests/Run/volatile_float.c
+tests/Run/volatile_init.c
 tests/Run/volatile_list.c
 tests/Run/volatile_ops.c
 tests/Run/volatile_param.c
