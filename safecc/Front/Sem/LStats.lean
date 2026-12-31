@@ -283,12 +283,12 @@ theorem statsI_facts : ∀ (σ : PEnv) (nm : String → Option String) (items : 
 end
 
 theorem lfunIn_stats (S : String → Option Pointer) (σ : PEnv) (ret : CType)
-    (params : List (String × CType)) (cs : List String) :
+    (params : List (String × CType)) (cs : List (String × Qual)) :
     lfunIn { σ with stats := S } ret params cs = { lfunIn σ ret params cs with stats := S } := by
   unfold lfunIn
   suffices h : ∀ (l : List (String × CType)) (τ : PEnv),
-      l.foldl (fun σ xt => σ.bind xt.1 (.obj xt.2 { const := cs.contains xt.1 } default)) { τ with stats := S } =
-        { l.foldl (fun σ xt => σ.bind xt.1 (.obj xt.2 { const := cs.contains xt.1 } default)) τ with stats := S } from
+      l.foldl (fun σ xt => σ.bind xt.1 (.obj xt.2 (pqual cs xt.1) default)) { τ with stats := S } =
+        { l.foldl (fun σ xt => σ.bind xt.1 (.obj xt.2 (pqual cs xt.1) default)) τ with stats := S } from
     h params { σ with ret := ret, here := [], file := σ.fileObjs }
   intro l
   induction l with
@@ -299,7 +299,7 @@ theorem lfunIn_stats (S : String → Option Pointer) (σ : PEnv) (ret : CType)
 for the pointers in their scopes, those it declares with the pointers
 that `lunitA` then gives it (`PEnv.withStats`). -/
 theorem lfunStats_with {ptrs : String → Pointer} {σ : PEnv} {ret : CType}
-    {params : List (String × CType)} {cs : List String} {body : List Ast.BlockItem} :
+    {params : List (String × CType)} {cs : List (String × Qual)} {body : List Ast.BlockItem} :
     lfunStats dm ptrs σ ret params cs body =
       (statsI dm (lfunIn (σ.withStats ptrs (lfunStats dm ptrs σ ret params cs body)) ret params cs)
         (fun y => if y ∈ params.map (·.1) then none else some y) body).map
@@ -321,19 +321,19 @@ theorem lfunStats_with {ptrs : String → Pointer} {σ : PEnv} {ret : CType}
 /-- Each object of the blocks of a function is in a scope of the types of
 the unit after the function, where calls mean what they mean at it. -/
 theorem lfunStats_facts {ptrs : String → Pointer} {σ : PEnv} {ret : CType}
-    {params : List (String × CType)} {cs : List String} {body : List Ast.BlockItem} :
+    {params : List (String × CType)} {cs : List (String × Qual)} {body : List Ast.BlockItem} :
     ∀ o ∈ lfunStats dm ptrs σ ret params cs body, (o.σ.call, o.σ.fst) = (σ.call, σ.fst) ∧
       TExt o.σ.tags (tagsF dm σ params cs body).tags := by
   intro o ho
   obtain ⟨o', ho', rfl⟩ := List.mem_map.1 ho
   obtain ⟨h1, h2⟩ := statsI_facts _ _ body o' ho'
   have key : ∀ (l : List (String × CType)) (τ : PEnv),
-      (l.foldl (fun σ xt => σ.bind xt.1 (.obj xt.2 { const := cs.contains xt.1 } default)) τ).call = τ.call ∧
-        (l.foldl (fun σ xt => σ.bind xt.1 (.obj xt.2 { const := cs.contains xt.1 } default)) τ).fst = τ.fst := by
+      (l.foldl (fun σ xt => σ.bind xt.1 (.obj xt.2 (pqual cs xt.1) default)) τ).call = τ.call ∧
+        (l.foldl (fun σ xt => σ.bind xt.1 (.obj xt.2 (pqual cs xt.1) default)) τ).fst = τ.fst := by
     intro l
     induction l with
     | nil => intro τ; exact ⟨rfl, rfl⟩
-    | cons a l ih => intro τ; exact ih (τ.bind a.1 (.obj a.2 { const := cs.contains a.1 } default))
+    | cons a l ih => intro τ; exact ih (τ.bind a.1 (.obj a.2 (pqual cs a.1) default))
   refine ⟨h1.trans (Prod.ext (key params _).1 (key params _).2), ?_⟩
   rw [(tagsI_sim (lfunIn_sim (stats_sim _ σ) ret .void params cs) body).tags] at h2
   exact h2

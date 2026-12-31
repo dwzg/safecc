@@ -753,24 +753,24 @@ theorem lunitA_fn {σ : PEnv} {os : List (LObj × Bool)} {l : Nat} {specs : List
     {d : Ast.Declarator} {kr : List Ast.Decl} {body : List Ast.BlockItem} {rest : Ast.TransUnit}
     {fs : List (String × LFun)} {os' : List LObj}
     (h : lunitA dm frame ptrs σ os (.fn l specs d kr body :: rest) = some (fs, os')) :
-    kr = [] ∧ ∃ x ret params consts fs', lfunDecl dm σ.ecs σ.stags σ.tds (lnoStatic specs) d =
-        some (x, ret, params, consts) ∧
+    kr = [] ∧ ∃ x ret params quals fs', lfunDecl dm σ.ecs σ.stags σ.tds (lnoStatic specs) d =
+        some (x, ret, params, quals) ∧
       ((σ.ids x).isNone && !lknown os x || ldeclared σ x ret (params.map (·.2))) = true ∧
-      lfunOk dm ((σ.bind x (.fn x ret (params.map (·.2)))).withStats ptrs (lfunStats dm ptrs (σ.bind x (.fn x ret (params.map (·.2)))) ret params consts body)) ret params consts body = true ∧
+      lfunOk dm ((σ.bind x (.fn x ret (params.map (·.2)))).withStats ptrs (lfunStats dm ptrs (σ.bind x (.fn x ret (params.map (·.2)))) ret params quals body)) ret params quals body = true ∧
       implName x = false ∧
-      lunitA dm frame ptrs (tagsF dm (σ.bind x (.fn x ret (params.map (·.2)))) params consts body)
-        (os ++ (lfunStats dm ptrs (σ.bind x (.fn x ret (params.map (·.2)))) ret params consts body).map (·, true)) rest = some (fs', os') ∧
+      lunitA dm frame ptrs (tagsF dm (σ.bind x (.fn x ret (params.map (·.2)))) params quals body)
+        (os ++ (lfunStats dm ptrs (σ.bind x (.fn x ret (params.map (·.2)))) ret params quals body).map (·, true)) rest = some (fs', os') ∧
       x ∉ fs'.map (·.1) ∧
-      fs = (x, LFun.mk ((σ.bind x (.fn x ret (params.map (·.2)))).withStats ptrs (lfunStats dm ptrs (σ.bind x (.fn x ret (params.map (·.2)))) ret params consts body)) ret params body (frame x) consts (lregs d)) ::
+      fs = (x, LFun.mk ((σ.bind x (.fn x ret (params.map (·.2)))).withStats ptrs (lfunStats dm ptrs (σ.bind x (.fn x ret (params.map (·.2)))) ret params quals body)) ret params body (frame x) quals (lregs d)) ::
         fs' ∧
-      lstatsOk dm (σ.bind x (.fn x ret (params.map (·.2)))) os (lfunStats dm ptrs (σ.bind x (.fn x ret (params.map (·.2)))) ret params consts body) = true := by
+      lstatsOk dm (σ.bind x (.fn x ret (params.map (·.2)))) os (lfunStats dm ptrs (σ.bind x (.fn x ret (params.map (·.2)))) ret params quals body) = true := by
   cases kr with
   | cons _ _ => simp [lunitA] at h
   | nil =>
     refine ⟨rfl, ?_⟩
     simp only [lunitA] at h
     split at h
-    · rename_i x ret params consts hd
+    · rename_i x ret params quals hd
       split at h
       · rename_i hc
         simp only [Bool.and_eq_true, Bool.not_eq_true'] at hc
@@ -780,7 +780,7 @@ theorem lunitA_fn {σ : PEnv} {os : List (LObj × Bool)} {l : Nat} {specs : List
         · rename_i hx
           simp only [Option.some.injEq, Prod.mk.injEq] at h2
           obtain ⟨rfl, rfl⟩ := h2
-          exact ⟨x, ret, params, consts, r.1, hd, hc.1.1.1, hc.1.1.2, hc.1.2, h1, hx, rfl, hc.2⟩
+          exact ⟨x, ret, params, quals, r.1, hd, hc.1.1.1, hc.1.1.2, hc.1.2, h1, hx, rfl, hc.2⟩
       · cases h
     · cases h
 
@@ -830,7 +830,7 @@ theorem lunitA_mem :
     ∀ {σ : PEnv} {os : List (LObj × Bool)} {tu : Ast.TransUnit} {fs : List (String × LFun)}
       {os' : List LObj},
     lunitA dm frame ptrs σ os tu = some (fs, os') →
-    ∀ x f, fs.lookup x = some f → f.frame = frame x ∧ lfunOk dm f.σ f.ret f.params f.consts f.body = true
+    ∀ x f, fs.lookup x = some f → f.frame = frame x ∧ lfunOk dm f.σ f.ret f.params f.quals f.body = true
   | _, _, [], fs, os', h, x, f, hx => by
     obtain ⟨rfl, -⟩ := lunitA_nil h; simp at hx
   | _, _, .decl _ _ :: _, _, _, h, x, f, hx => by
@@ -1541,7 +1541,7 @@ theorem lunit_names (tu : Ast.TransUnit) (σ : PEnv) (fs : List (String × LFun)
 
 theorem lunit_mem {σ : PEnv} {tu : Ast.TransUnit} {fs : List (String × LFun)} {os : List LObj}
     (h : lunit dm frame ptrs σ tu = some (fs, os)) :
-    ∀ x f, fs.lookup x = some f → f.frame = frame x ∧ lfunOk dm f.σ f.ret f.params f.consts f.body = true :=
+    ∀ x f, fs.lookup x = some f → f.frame = frame x ∧ lfunOk dm f.σ f.ret f.params f.quals f.body = true :=
   lunitA_mem (lunit_some h)
 
 theorem lunit_noImpl {σ : PEnv} {tu : Ast.TransUnit} {fs : List (String × LFun)} {os : List LObj}
@@ -1658,14 +1658,14 @@ theorem statsI_fnsIn {F : List String} : ∀ (σ : PEnv) (nm : String → Option
       · cases ho
 end
 
-theorem lfunIn_fnsIn {F : List String} {ret : CType} {cs : List String} :
+theorem lfunIn_fnsIn {F : List String} {ret : CType} {cs : List (String × Qual)} :
     ∀ (params : List (String × CType)) {σ : PEnv}, FnsIn F σ →
-      FnsIn F (params.foldl (fun σ xt => σ.bind xt.1 (.obj xt.2 { const := cs.contains xt.1 } default)) σ)
+      FnsIn F (params.foldl (fun σ xt => σ.bind xt.1 (.obj xt.2 (pqual cs xt.1) default)) σ)
   | [], _, h => h
   | _ :: ps, _, h => lfunIn_fnsIn (ret := ret) ps (h.bind (fun _ _ _ e => by cases e))
 
 theorem lfunStats_fnsIn {F : List String} {σ : PEnv} {ret : CType} {params : List (String × CType)}
-    {cs : List String} {body : List Ast.BlockItem} (h : FnsIn F σ) :
+    {cs : List (String × Qual)} {body : List Ast.BlockItem} (h : FnsIn F σ) :
     ∀ o ∈ lfunStats dm ptrs σ ret params cs body, FnsIn F o.σ := by
   intro o ho
   obtain ⟨o', ho', rfl⟩ := List.mem_map.1 ho

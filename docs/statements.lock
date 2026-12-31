@@ -6477,7 +6477,7 @@ kind: def
 universes: []
 axioms: Classical.choice, Quot.sound, propext
 type-digest: e1f0e46b4dd60317e48c9964fd19a0d028cddb9ac003709a5b643b31d993a6bc
-body-digest: 20687a5695360e73c2d6b0227b9738aea5be6aba5de0199c361544d2c2a40534
+body-digest: 42f4e6926caa049073a9386dc795242e04db5251540ea309ab15ac0ba5b97382
 body-aux: safecc.Front.Sem.lunitA._f, safecc.Front.Sem.lunitA.match_1, safecc.Front.Sem.lunitA.match_11, safecc.Front.Sem.lunitA.match_13, safecc.Front.Sem.lunitA.match_15, safecc.Front.Sem.lunitA.match_3, safecc.Front.Sem.lunitA.match_5, safecc.Front.Sem.lunitA.match_7, safecc.Front.Sem.lunitA.match_9
 type:
     safecc.C.DataModel →
@@ -6691,18 +6691,20 @@ body:
 kind: def
 universes: []
 axioms: Classical.choice, Quot.sound, propext
-type-digest: 35e537da917fbf9c0bf8070c2400cec4cb8eb5eadd513c3408f42e170953d525
-body-digest: 77b6a319ac60934b4b85c9217f1916bc6f60c72fa31d595db6d582e39a639885
+type-digest: 76978eea6a4a001dd39fb651d771fe486d83488a04b0a6d928ea09bb990af74b
+body-digest: 76273b68ae9a2759c533d5048666af38f4863bbaa1683db6b5a33bdd2d2b07dd
 body-aux: safecc.Front.Sem.lfunStats._proof_1
 type:
     safecc.C.DataModel →
       (String → safecc.C.Pointer) →
         safecc.Front.Sem.PEnv →
           safecc.C.CType →
-            List (Prod String safecc.C.CType) → List String → List safecc.Front.Ast.BlockItem → List safecc.Front.Sem.LObj
+            List (Prod String safecc.C.CType) →
+              List (Prod String safecc.Front.Sem.Qual) → List safecc.Front.Ast.BlockItem → List safecc.Front.Sem.LObj
 body:
     fun (dm : safecc.C.DataModel) (ptrs : String → safecc.C.Pointer) (σ : safecc.Front.Sem.PEnv) (ret : safecc.C.CType)
-        (params : List (Prod String safecc.C.CType)) (consts : List String) (body : List safecc.Front.Ast.BlockItem) =>
+        (params : List (Prod String safecc.C.CType)) (quals : List (Prod String safecc.Front.Sem.Qual))
+        (body : List safecc.Front.Ast.BlockItem) =>
       List.map
         (fun (o : safecc.Front.Sem.LObj) =>
           { name := o.name, ty := o.ty, init := o.init,
@@ -6717,7 +6719,7 @@ body:
             { ids := σ.ids, tags := σ.tags, cq := σ.cq, ret := σ.ret, stags := σ.stags, ntag := σ.ntag, here := σ.here,
               call := σ.call, pf := σ.pf, bits := σ.bits, flex := σ.flex, sigs := σ.sigs,
               stats := fun (y : String) => Option.some (ptrs y), file := σ.file, fst := σ.fst }
-            ret params consts)
+            ret params quals)
           (fun (y : String) =>
             ite (List.instMembership.mem (List.map (fun (x : Prod String safecc.C.CType) => x.fst) params) y) Option.none
               (Option.some y))

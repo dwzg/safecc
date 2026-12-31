@@ -5903,14 +5903,20 @@ def volFltSrc (e : String) : String := "volatile float f, g; int main(void) { re
 #guard coreTrace .rv64 "int x[2]; int *volatile p = x; int main(void) { p++; return p - x; }" |>.any fun (r, tr) =>
   r == 1 && tr.map (fun e => (e.1, e.2.1, e.2.2.1)) == [rdE 0 8 0, wrE 0 8 0, rdE 0 8 0].map fun e => (e.1, e.2.1, e.2.2.1)
 
+-- volatile parameters (§6.9.1p9): the accesses in the body are effects, the call has none
+#guard inRun "int f(int *volatile p, volatile int n, volatile double d) { p += n; n--; d *= 2; return *p * 100 + n * 10 + (int)d; } int x[3] = {1, 2, 3}; int main(void) { return f(x, 2, 1.5) - 100; }" 213
+#guard inRun "int f(int a[volatile const 2], const volatile unsigned char c) { return a[1] + c; } int x[2] = {1, 2}; int main(void) { return f(x, 300); }" 46
+#guard inRun "struct s { int a; char b; }; int f(volatile struct s s, struct s volatile *p) { s.a += p->a; return s.a + s.b; } int main(void) { struct s x = {3, 4}; return f(x, &x); }" 10
+#guard bothReject "int f(const volatile int n) { n = 1; return n; } int main(void) { return f(1); }"
+-- unsequenced (§6.5p2)
+#guard lunitOf "int f(volatile int n) { return n + n; } int main(void) { return f(1); }" != none
+
 -- outside the fragment:
--- volatile `long double` objects and parameters, and `op=` with a floating operand on a volatile bit-field
+-- volatile `long double` objects, and `op=` with a floating operand on a volatile bit-field
 def volOut : List String := [
-  "int f(int *volatile p) { return *p; } int x; int main(void) { return f(&x); }",
   "int x; int main(void) { int *volatile p[1] = {&x}; return *p[0]; }",
   "volatile long double d; int main(void) { return d; }",
   "struct s { volatile int b : 3; } a; int main(void) { a.b += 1.5; return 0; }",
-  "int f(volatile int x) { return x; } int main(void) { return f(1); }",
   -- a volatile aggregate that is initialized while the program runs
   "int main(void) { volatile int a[2] = {1, 2}; return a[0]; }",
   "struct s { int x; }; int main(void) { volatile struct s a = {1}; return a.x; }",
@@ -6999,10 +7005,9 @@ def everydayOut : List (String × List String) := [
   ("`long double` and large structures for `...`", [
     "#include <stdarg.h>\nstatic int f(int n, ...) { va_list a; va_start(a, n); int x = va_arg(a, int); va_end(a); return x; } struct p { int x[9]; }; int main(void) { struct p q = {{1, 2}}; return f(1, 0, q); }",
     "#include <stdarg.h>\nstatic int f(int n, ...) { va_list a; va_start(a, n); long double x = va_arg(a, long double); va_end(a); return (int)x; } int main(void) { return f(1, 2.0L) - 2; }"]),
-  ("volatile floating objects, pointers and parameters, and wide string literals", [
+  ("volatile `long double`, and wide string literals", [
     "struct s { volatile unsigned a : 3; }; int main(void) { struct s s = {0}; s.a += 1.5; return s.a - 1; }",
     "volatile long double g; int main(void) { g = 1.5L; return g != 1.5L; }",
-    "static int f(volatile int n) { return n; } int main(void) { return f(0); }",
     "#include <stddef.h>\nint main(void) { const wchar_t *s = L\"ab\"; return s[1] != 98; }"]),
   ("types of functions without a prototype", [
     "static int f(int x) { return x; } int (*g)() = 0; int main(void) { g = f; return g(0); }"])]

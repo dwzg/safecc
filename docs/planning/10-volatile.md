@@ -53,12 +53,13 @@ where it says "today", it means before step 1.
   no volatile objects, and stands as it was.
 - **Where they are**: named objects at file scope, `static` or automatic,
   members (declared volatile, or of a volatile structure), elements, and
-  through pointers. The initialization of an automatic object is a store
+  through pointers; and parameters (`pqual`), which the call gives their values without an
+  access. The initialization of an automatic object is a store
   (`linitV`); that of the others is before the program starts.
 
 Outside, and rejected by `lunit` (tests in `safecc_tests/Sem.lean`,
 `volOut`): volatile
-`long double`, anonymous volatile members and volatile parameters; the volatile members of the value of an assignment or of `?:`
+`long double`, anonymous volatile members; the volatile members of the value of an assignment or of `?:`
 (those of a call's value are read from the object that keeps it, `Ast.derefKept`);
 volatile arrays and structures with an
 initializer in a block, and volatile compound literals; the postfix operators

@@ -2317,13 +2317,13 @@ theorem evalAll_eq : ∀ n, EvalEq dm fs c n
 
 /-! ## Programs -/
 
-theorem foldl_bind_call (cs : List String) : ∀ (l : List ((String × CType) × Pointer)) (σ : PEnv),
-    (l.foldl (fun σ (xt, p) => σ.bind xt.1 (.obj xt.2 { const := cs.contains xt.1 } p)) σ).call = σ.call
+theorem foldl_bind_call (cs : List (String × Qual)) : ∀ (l : List ((String × CType) × Pointer)) (σ : PEnv),
+    (l.foldl (fun σ (xt, p) => σ.bind xt.1 (.obj xt.2 (pqual cs xt.1) p)) σ).call = σ.call
   | [], _ => rfl
   | _ :: l, _ => foldl_bind_call cs l _
 
-theorem foldl_bind_fst (cs : List String) : ∀ (l : List ((String × CType) × Pointer)) (σ : PEnv),
-    (l.foldl (fun σ (xt, p) => σ.bind xt.1 (.obj xt.2 { const := cs.contains xt.1 } p)) σ).fst = σ.fst
+theorem foldl_bind_fst (cs : List (String × Qual)) : ∀ (l : List ((String × CType) × Pointer)) (σ : PEnv),
+    (l.foldl (fun σ (xt, p) => σ.bind xt.1 (.obj xt.2 (pqual cs xt.1) p)) σ).fst = σ.fst
   | [], _ => rfl
   | _ :: l, _ => foldl_bind_fst cs l _
 

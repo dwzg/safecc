@@ -116,12 +116,12 @@ theorem map_modify_sigKey (a : Array FunSig) (i : Nat) (f : FunSig → FunSig)
 
 /-- The parameters of a function, at no object yet, are in scope in its body
 as `lfunOk` reads it. -/
-theorem bindParams_lfunIn (cs : List String) (σ : PEnv) (ret : CType) (l : List (String × CType)) :
+theorem bindParams_lfunIn (cs : List (String × Qual)) (σ : PEnv) (ret : CType) (l : List (String × CType)) :
     (bindParams cs { σ with ret := ret, file := σ.fileObjs } l (l.map fun _ => default)).enter = lfunIn σ ret l cs := by
   unfold lfunIn
   suffices h : ∀ (l : List (String × CType)) (τ : PEnv),
       (bindParams cs τ l (l.map fun _ => default)).enter =
-        l.foldl (fun σ xt => σ.bind xt.1 (.obj xt.2 { const := cs.contains xt.1 } default)) τ.enter from h l _
+        l.foldl (fun σ xt => σ.bind xt.1 (.obj xt.2 (pqual cs xt.1) default)) τ.enter from h l _
   intro l
   induction l with
   | nil => intro τ; rfl
@@ -130,7 +130,7 @@ theorem bindParams_lfunIn (cs : List String) (σ : PEnv) (ret : CType) (l : List
 set_option maxHeartbeats 1200000 in
 theorem elabFun_state (hs : PSane dm) {specs : List Ast.Spec} {d : Ast.Declarator}
     {body : List Ast.BlockItem} {s0 s1 : Elab.St} {σ0 : PEnv} {x : String} {ret : CType}
-    {params : List (String × CType)} {cs : List String} (g : String)
+    {params : List (String × CType)} {cs : List (String × Qual)} (g : String)
     (hd : lfunDecl dm σ0.ecs σ0.stags σ0.tds (lnoStatic specs) d = some (x, ret, params, cs))
     (hok : lfunOk dm (σ0.bind x (.fn g ret (params.map (·.2)))) ret params cs body = true)
     (ht : TagsOk σ0.stags s0) (htd : TdOk σ0.tds s0.ids) (hsh : TdShape σ0.tds) {lk : List (String × Ident × Bool)} {sigs : Array FunSig}
@@ -504,7 +504,7 @@ def FunOk (dm : DataModel) (ptrs : String → Pointer) (FS : List (String × LFu
     (OS : List LObj) (fd : FunDef) (f : LFun) : Prop :=
   fd.ret = f.ret ∧ fd.params.map (·.2) = f.tys ∧ (fd.params.map (·.1)).Nodup ∧
     ∀ (ctx : Ctx Stmt) (call' : String → List SV → Mem → Except Err (Option SV × Mem)),
-      ctx.dm = dm → TExt (tagsF dm f.σ f.params f.consts f.body).tags ctx.tenv → GlobalsAt ptrs OS ctx →
+      ctx.dm = dm → TExt (tagsF dm f.σ f.params f.quals f.body).tags ctx.tenv → GlobalsAt ptrs OS ctx →
       CallsAt dm FS ctx call' →
       ∀ st : FpStore, StoreOk ctx st → ∀ pf : Platform, DevOk pf ctx.platform → ∀ qs : List Pointer, qs.length = f.params.length →
         AgreeL dm (f.env (sigsOf FS) call' qs st pf) .int ctx (benv fd.params qs []) fd.body
@@ -596,7 +596,7 @@ theorem lookup_map_const {β γ : Type} (c : γ) :
 /-- The function definitions of the fragment do not depend on the return
 type of the identifiers in scope: `return` converts to the return type
 of the function (§6.8.6.4p3). -/
-theorem lfunOk_ret (σ : PEnv) (a ret : CType) (params : List (String × CType)) (cs : List String)
+theorem lfunOk_ret (σ : PEnv) (a ret : CType) (params : List (String × CType)) (cs : List (String × Qual))
     (body : List Ast.BlockItem) :
     lfunOk dm { σ with ret := a } ret params cs body = lfunOk dm σ ret params cs body := rfl
 
@@ -1093,7 +1093,7 @@ structure UInv (dm : DataModel) (ptrs : String → Pointer) (FS pre : List (Stri
   obound : ∀ o ∈ opre, σ.ids o.1.name = some (.obj o.1.ty o.1.qual (ptrs o.1.name)) ∨
     ((∀ t c p, σ.ids o.1.name ≠ some (.obj t c p)) ∧
       (∀ g r ps, σ.ids o.1.name ≠ some (.fn g r ps)) )
-  ftags : ∀ yf ∈ pre, TExt (tagsF dm yf.2.σ yf.2.params yf.2.consts yf.2.body).tags σ.tags ∧
+  ftags : ∀ yf ∈ pre, TExt (tagsF dm yf.2.σ yf.2.params yf.2.quals yf.2.body).tags σ.tags ∧
     ∀ ci ∈ yf.2.σ.tags, 0 < ci.size
   otags : ∀ o ∈ opre, TExt o.1.σ.tags σ.tags
   /-- The objects have distinct identifiers (§6.2.2p2). -/
@@ -1365,15 +1365,15 @@ theorem UInv.obound_bindNon {ptrs : String → Pointer} {FS pre : List (String �
 /-- The function definition of the identifier `x` with the return type
 `ret`, the parameters `params` and the body `body`, in the scope `σ` and
 of itself (§6.2.1p4, §6.9.1), whose frame takes `fr` (§5.2.4.1), whose
-parameters `cs` are `const`-qualified and `rs` declared with `register`,
+parameters have the qualifiers `cs` and `rs` are declared with `register`,
 and whose blocks declare the objects `lfunStats` with static storage
 duration, at `ptrs` (§6.2.4p3). -/
 def LFun.ofDef (dm : DataModel) (ptrs : String → Pointer) (σ : PEnv) (x : String) (ret : CType)
-    (params : List (String × CType)) (body : List Ast.BlockItem) (fr : Nat) (cs rs : List String) :
+    (params : List (String × CType)) (body : List Ast.BlockItem) (fr : Nat) (cs : List (String × Qual)) (rs : List String) :
     LFun :=
   { σ := (σ.bind x (.fn x ret (params.map (·.2)))).withStats ptrs
       (lfunStats dm ptrs (σ.bind x (.fn x ret (params.map (·.2)))) ret params cs body)
-    ret := ret, params := params, body := body, frame := fr, consts := cs, regs := rs }
+    ret := ret, params := params, body := body, frame := fr, quals := cs, regs := rs }
 
 /-- The objects of the program keep their core names as the functions'
 declarations change, if their core names stay. -/
@@ -1548,7 +1548,7 @@ definitions before it and it, with its identifier in scope (§6.2.1p4). -/
 theorem UInv.stepGen (hs : PSane dm) {ptrs : String → Pointer} {FS pre : List (String × LFun)}
     {OS : List LObj} {opre : List (LObj × Bool)} {σ : PEnv} {s s1 : Elab.St}
     {specs : List Ast.Spec} {d : Ast.Declarator} {body : List Ast.BlockItem} {x : String}
-    {ret : CType} {params : List (String × CType)} {cs rs : List String} (fr : Nat) (h : UInv dm ptrs FS pre OS opre σ s)
+    {ret : CType} {params : List (String × CType)} {cs : List (String × Qual)} {rs : List String} (fr : Nat) (h : UInv dm ptrs FS pre OS opre σ s)
     (hd : lfunDecl dm σ.ecs σ.stags σ.tds (lnoStatic specs) d = some (x, ret, params, cs))
     (hxo : ∀ t c p, σ.ids x ≠ some (.obj t c p))
     (hxk : (∃ g r ps, σ.ids x = some (.fn g r ps)) ∨ lknown opre x = false)
@@ -1963,7 +1963,7 @@ variable {ptrs : String → Pointer} {FS pre : List (String × LFun)} {OS : List
 declaration before declares (§6.9.1). -/
 theorem UInv.step (hs : PSane dm) {σ : PEnv} {s s1 : Elab.St}
     {specs : List Ast.Spec} {d : Ast.Declarator} {body : List Ast.BlockItem} {x : String}
-    {ret : CType} {params : List (String × CType)} {cs rs : List String} (fr : Nat) (h : UInv dm ptrs FS pre OS opre σ s)
+    {ret : CType} {params : List (String × CType)} {cs : List (String × Qual)} {rs : List String} (fr : Nat) (h : UInv dm ptrs FS pre OS opre σ s)
     (hd : lfunDecl dm σ.ecs σ.stags σ.tds (lnoStatic specs) d = some (x, ret, params, cs)) (hx : σ.ids x = none)
     (hk : lknown opre x = false)
     (hok : lfunOk dm ((σ.bind x (.fn x ret (params.map (·.2)))).withStats ptrs
@@ -1995,7 +1995,7 @@ theorem UInv.step (hs : PSane dm) {σ : PEnv} {s s1 : Elab.St}
 (§6.9.1, §6.2.2p5). -/
 theorem UInv.stepOld (hs : PSane dm) {σ : PEnv} {s s1 : Elab.St}
     {specs : List Ast.Spec} {d : Ast.Declarator} {body : List Ast.BlockItem} {x : String}
-    {ret : CType} {params : List (String × CType)} {cs rs : List String} (fr : Nat) (h : UInv dm ptrs FS pre OS opre σ s)
+    {ret : CType} {params : List (String × CType)} {cs : List (String × Qual)} {rs : List String} (fr : Nat) (h : UInv dm ptrs FS pre OS opre σ s)
     (hd : lfunDecl dm σ.ecs σ.stags σ.tds (lnoStatic specs) d = some (x, ret, params, cs))
     (hx : σ.ids x = some (.fn x ret (params.map (·.2))))
     (hok : lfunOk dm ((σ.bind x (.fn x ret (params.map (·.2)))).withStats ptrs
@@ -4708,7 +4708,7 @@ theorem elabUnit_progG (hs : PSane dm) {tu : Ast.TransUnit} {fs : List (String �
       refine ⟨f, lookup_of_mem hnd hf, h1, h2, h3, fun ctx call' hd ht => h4 ctx call' hd ?_⟩
       exact (hI.ftags _ hf).1.trans ht
   have hft : ∀ yf ∈ fs, TExt yf.2.σ.tags σ'.tags ∧ ∀ ci ∈ yf.2.σ.tags, 0 < ci.size :=
-    fun yf hyf => ⟨(tagsF_ext (dm := dm) _ yf.2.params yf.2.consts yf.2.body).trans (hI.ftags yf hyf).1,
+    fun yf hyf => ⟨(tagsF_ext (dm := dm) _ yf.2.params yf.2.quals yf.2.body).trans (hI.ftags yf hyf).1,
       (hI.ftags yf hyf).2⟩
   -- the structure that holds a `long double`, if the unit names the type,
   -- is below the unit's types (`Fp.ldDef`)

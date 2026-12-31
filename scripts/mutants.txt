@@ -740,6 +740,13 @@ edit safecc/Front/Sem/PBase.lean
 +    | _ => none
 +  | _ => none
 
+mutant spec-volatile-param
+kind spec
+what the accesses to a volatile parameter are no accesses to a volatile object (§6.9.1p9, §6.7.3p7)
+edit safecc/Front/Sem/Fun.lean
+-def pqual (qs : List (String × Qual)) (x : String) : Qual := (qs.lookup x).getD {}
++def pqual (qs : List (String × Qual)) (x : String) : Qual := { (qs.lookup x).getD {} with volatile := false }
+
 mutant spec-bits-ignored
 kind spec
 what two bit-fields that share a byte are one object for unsequenced accesses (§6.5p2)
