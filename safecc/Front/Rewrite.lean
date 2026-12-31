@@ -1402,6 +1402,39 @@ def tdefItems (l : Nat) (d : Decl) : List BlockItem :=
     | _, _ => [.decl l d]
   | d => [.decl l d]
 
+/-- The tag that `tdefItems` gives a structure or union type without one that the declaration
+`d` defines, if it does. -/
+def tdefTag (d : Decl) : Option String :=
+  match d with
+  | .decl ss [⟨dr, _⟩] =>
+    match suWith ss, dr.name? with
+    | some (_, none, _), some x => some (x ++ ":type")
+    | _, _ => none
+  | _ => none
+
+/-- Whether the declaration defines a structure or union type without a tag. -/
+def Decl.untagged : Decl → Bool
+  | .decl ss _ => ss.any fun
+    | .su _ none _ => true
+    | _ => false
+  | _ => false
+
+/-- The items after a declaration whose type without a tag now has the tag `tag`
+(`tdefItems`): the declarations after it that name the type by `Elab.anonTag`, as those
+of the other declarators do (`splitDecl`, §6.7.2.3p6), name it by its tag, up to
+the next definition of a type without one, of which `Elab.anonTag` is the name then. -/
+def anonAs (tag : String) : List BlockItem → List BlockItem
+  | [] => []
+  | .decl l d :: is =>
+    if d.untagged then .decl l d :: is
+    else
+      .decl l (match d with
+        | .decl ss ds => .decl (ss.map fun
+          | .suRef u y => .suRef u (if y == Elab.anonTag then tag else y)
+          | s => s) ds
+        | d => d) :: anonAs tag is
+  | i :: is => i :: anonAs tag is
+
 mutual
 /-- `dropReg` and `tdefItems` on the declarations of a statement. -/
 def Stmt.dropReg (k : Known) (p : List Spec → Declarator → Bool) : Stmt → Stmt
@@ -1420,7 +1453,11 @@ def Stmt.dropReg (k : Known) (p : List Spec → Declarator → Bool) : Stmt → 
 
 def BlockItem.dropReg (k : Known) (p : List Spec → Declarator → Bool) : List BlockItem → List BlockItem
   | [] => []
-  | .decl l d :: is => tdefItems l (d.dropReg k p) ++ BlockItem.dropReg k p is
+  | .decl l d :: is =>
+    let is' := BlockItem.dropReg k p is
+    tdefItems l (d.dropReg k p) ++ (match tdefTag (d.dropReg k p) with
+      | some tag => anonAs tag is'
+      | none => is')
   | .stmt l s :: is => .stmt l (s.dropReg k p) :: BlockItem.dropReg k p is
 end
 

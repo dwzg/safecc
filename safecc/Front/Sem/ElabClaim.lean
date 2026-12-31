@@ -761,7 +761,7 @@ theorem scopeD_noTag {σ : PEnv} {d : Ast.Decl} (h : declTag d = false) :
           · rfl
           · have h3 : specs.any isSu = true := by
               rw [lalign_any (by intro x hx; cases x <;> first | rfl | cases hx) hal]
-              rcases hpre with rfl | rfl <;> rfl
+              rcases hpre with rfl | rfl | rfl | rfl | rfl <;> rfl
             rw [declTag, h3] at h
             cases h
         · split

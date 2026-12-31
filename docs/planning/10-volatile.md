@@ -66,8 +66,7 @@ Outside, and rejected by `lunit` (tests in `safecc_tests/Sem.lean`,
 a list in a block that initializes a bit-field or a `long double` of a volatile
 object, and volatile compound literals; the postfix operators
 on a volatile `_Bool`, which the compiler does through temporary objects; `sizeof` of a
-volatile object in an integer constant expression; the qualifier before
-the definition of a structure (`volatile struct {...} x;`). An object of
+volatile object in an integer constant expression. An object of
 such a type may be declared; it is an access to it that is not of the
 fragment.
 

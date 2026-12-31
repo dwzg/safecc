@@ -10,7 +10,9 @@ without an initializer, and in the initializers of static objects; functions tha
 are only declared, whose names the program gives to other things as well;
 pointers at file scope to a structure that is completed later; and arrays at file
 scope that are used before a declaration gives them a size; and type names with function
-and array declarators in casts, sizeof and generic selections. All behaviour is defined: arithmetic is unsigned, and
+and array declarators in casts, sizeof and generic selections; and structure and union types,
+with a tag or without, that a declaration with several declarators defines, after qualifiers,
+typedef or static, in nested blocks and in for statements. All behaviour is defined: arithmetic is unsigned, and
 converted by assignment.
 
 usage: gen_decls.py FROM TO DIR   writes DIR/rSSSS.c for the seeds FROM to TO-1
@@ -28,6 +30,7 @@ class Gen:
         # its own numbers, so that the rest of a program is that of its seed
         self.more = random.Random(f"more{seed}")
         self.sizes = random.Random(f"sizes{seed}")
+        self.types = random.Random(f"types{seed}")
 
     def pick(self, xs):
         return self.r.choice(xs)
@@ -159,6 +162,52 @@ class Gen:
         body = " ".join(f"h = h * 31u + ({u});" for u in use)
         return first + [f"static unsigned opened(unsigned h) {{ {body} return h + (unsigned)lone[0]++; }}"], last
 
+    def define(self, k, use):
+        """A declaration that defines a type and declares up to four things of it, with the uses of them."""
+        m = self.types
+        u = m.choice(["struct", "struct", "union"])
+        ms = [(f"m{i}", m.choice(INTS), m.choice(["", "", "[2]", "[3]"])) for i in range(m.randrange(1, 4))]
+        su = f"{u} {m.choice(['', '', f't{k} '])}{{ {' '.join(f'{ty} {x}{a};' for x, ty, a in ms)} }}"
+        x, ty, a = ms[0]
+        elem = f".{x}" + ("[1]" if a else "")
+        val = lambda: "{ " + (f"{{ {m.randrange(100)}, {self.small(ty)} }}" if a else self.small(ty)) + " }"
+        if m.random() < 0.35:
+            q = m.choice(["", "", "const ", "volatile "])
+            out = [f"typedef {q}{su} T{k}, *P{k}, A{k}[2];", f"T{k} v{k} = {val()}; A{k} a{k} = {{ {val()}, {val()} }}; P{k} p{k} = a{k} + 1;"]
+            use += [f"v{k}{elem}", f"(*p{k}){elem}", f"a{k}[0]{elem}", f"sizeof(T{k})", f"sizeof *p{k}"]
+            return out
+        q = m.choice(["", "const ", "volatile ", "const volatile ", "volatile const ", "static ", "static const ", "static volatile "])
+        ds = [f"v{k} = {val()}"]
+        use += [f"v{k}{elem}", f"sizeof v{k}"]
+        for d in m.sample("wpa", m.randrange(4)):
+            if d == "w":
+                ds.append(f"w{k} = {val()}")
+                use += [f"w{k}{elem}", f"sizeof w{k}"]
+            elif d == "p":
+                ds.append(f"*p{k} = &v{k}")
+                use += [f"p{k}->{elem[1:]}", f"sizeof *p{k}"]
+            else:
+                ds.append(f"a{k}[2] = {{ {val()}, {val()} }}")
+                use += [f"a{k}[1]{elem}", f"sizeof a{k}"]
+        return [f"{q}{su} {', '.join(ds)};"]
+
+    def small(self, ty):
+        return str(self.types.choice([0, 1] if ty == "_Bool" else [0, 1, 2, 77, 127] if "char" in ty else [3, 255, 300, 1000, 32767]))
+
+    def kinds(self):
+        """A function whose blocks define such types."""
+        m = self.types
+        b, use, end = [], [], ""
+        for k in range(m.randrange(2, 7)):
+            if m.random() < 0.25:
+                b += [f"  h = h * 31u + (unsigned)({u});" for u in use] + ["  {"]
+                use, end = [u for u in use if m.random() < 0.5], end + "  }"
+            b += [f"  {l}" for l in self.define(k, use)]
+        b += [f"  h = h * 31u + (unsigned)({u});" for u in use]
+        if m.random() < 0.5:
+            b.append(f"  for ({m.choice(['', 'const '])}struct {{ short i, n; }} lo = {{ 1, 2 }}, hi = {{ {m.randrange(9)}, 3 }}, *e = &hi; h % 16u > (unsigned)e->i; ) h = h / 2u + (unsigned)lo.i - 1u;")
+        return "static unsigned kinds(unsigned h)\n{\n" + "\n".join(b) + f"\n{end}\n  return h;\n}}"
+
     def program(self):
         r = self.r
         self.args = {}
@@ -202,7 +251,10 @@ class Gen:
             if r.random() < 0.5:
                 m.append(f"  h ^= mk(h).b + (h % 3u ? mk(h + 1u) : mk(2)).b;")
         m += use
-        m += ["  h = opened(opened(h));"]
+        funs = [self.kinds()]
+        k = m.index("int main(void)")
+        m[k:k] = funs
+        m += ["  h = opened(opened(h));", "  h = kinds(h);"]
         m += ["  h += (unsigned)(ga[0] + gl[0] + later) + gs.a + (unsigned)chain.v[1] + (unsigned)*chain.next->v;",
               "  return (int)((h ^ h >> 8 ^ h >> 16) & 127u);", "}",
               f"int later = {r.randrange(50)};", "unsigned beyond(unsigned x) { return x >> 3; }"]

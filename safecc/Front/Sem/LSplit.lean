@@ -281,7 +281,7 @@ theorem lfields_single {dm : DataModel} : ∀ {blk : Bool} {σ σ2 : PEnv}
     rcases hd with ⟨-, rfl⟩ | ⟨u, x, members, pre, hpre, rfl, hx, rfl, hlt⟩
     · simp only [fieldsSingle, Bool.and_true, Bool.and_eq_true] at h1
       simp [fieldsSingle, lalign_single hal h1.2, h1.1, h2]
-    rcases hpre with rfl | rfl <;>
+    rcases hpre with rfl | rfl | rfl | rfl | rfl <;>
     · have h3 := ldefine_single hx
       simp only [fieldsSingle, Bool.and_true, Bool.and_eq_true] at h1
       have h4 : specsSingle specs = true := lalign_single hal (by simp [specsSingle, specSingle, h3])
@@ -299,20 +299,25 @@ theorem ltagDecl_single {dm : DataModel} {σ σ1 : PEnv} {d : Ast.Decl}
       rcases hr with ⟨-, rfl, -, -⟩ | ⟨-, r', -, hr⟩
       · simp
       · exact ldecl_suRef_len hpr hr
-    rcases hpr with rfl | rfl <;> simp [declSingle, specsSingle, specSingle, hf, hl]
+    rcases hpr with rfl | rfl | rfl | rfl | rfl <;> simp [declSingle, specsSingle, specSingle, hf, hl]
   · have hf := ldefine_single hd
     have hl : ds.length ≤ 1 := ldecl_suRef_len hpr hr
-    rcases hpr with rfl | rfl <;> simp [declSingle, specsSingle, specSingle, hf, hl]
+    rcases hpr with rfl | rfl | rfl | rfl | rfl <;> simp [declSingle, specsSingle, specSingle, hf, hl]
 
 theorem ltagTdef_single {dm : DataModel} {σ σ1 : PEnv} {d : Ast.Decl} {x : String} {t : CType}
     {c : Qual} (h : ltagTdef dm σ d = some (σ1, x, t, c)) : declSingle d = true := by
   unfold ltagTdef at h
   split at h
-  · split at h
-    · rename_i hd
-      simp [declSingle, specsSingle, specSingle, ldefine_single hd]
-    · cases h
   · simp [declSingle, specsSingle, specSingle]
+  · split at h
+    · rename_i hsu
+      obtain ⟨rfl, hpr⟩ := lsuDef_some hsu
+      split at h
+      · rename_i hd
+        rcases hpr with rfl | rfl | rfl | rfl | rfl <;>
+          simp [declSingle, specsSingle, specSingle, ldefine_single hd]
+      · cases h
+    · cases h
   · cases h
 
 theorem defBlock_single {dm : DataModel} {σ σ2 : PEnv} {u : Bool} {x : Option String}
@@ -364,7 +369,7 @@ theorem lstatItem_single {dm : DataModel} {σ σ1 : PEnv} {d : Ast.Decl}
     simp [declSingle, specsSingle, specSingle, hl, lalign_single hal hs]
   · have hl := ldecl_suRef_len hpre h3
     have hs : specsSingle specs = true := lalign_single hal (by
-      rcases hpre with rfl | rfl <;> simp [specsSingle, specSingle, defBlock_single hb])
+      rcases hpre with rfl | rfl | rfl | rfl | rfl <;> simp [specsSingle, specSingle, defBlock_single hb])
     simp [declSingle, specsSingle, specSingle, hs, hl]
 
 /-- A declaration of the fragment in a block with `extern` has one declarator. -/

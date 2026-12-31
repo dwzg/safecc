@@ -906,8 +906,8 @@ theorem ldefine_elab {dm : DataModel} (hs : PSane dm) (n : Nat) :
               (by rw [PEnv.ecs_of_ids hik]; exact hic0.of_ids hT.ids (by rw [hT.dm, hdm])) (.inl hdef) h2
           obtain ⟨rfl, rfl⟩ := elabSpecs_defP hpr h2 h5
           have : lbase σk1.stags σk1.tds (pr ++ [.suRef u' (tagOf x')]) =
-              some (.composite (if u' then .union else .struct) c', { const := !pr.isEmpty }) := by
-            rcases hpr with rfl | rfl <;> simp [lbase, primSpecs, suSpecs, qualSpecs, qualOf, hsx]
+              some (.composite (if u' then .union else .struct) c', preQual pr) := by
+            rcases hpr with rfl | rfl | rfl | rfl | rfl <;> simp [preQual, Qual.or, lbase, primSpecs, suSpecs, qualSpecs, qualOf, hsx]
           obtain ⟨rfl, rfl⟩ := hb.unique (.inr this)
           exact ⟨rfl, hF', hfr, hX', hN', fun q hq k => (hP' q hq).1 k,
             fun q hq k f => (hP' q hq).2.1 k f, fun q hq k f => (hP' q hq).2.2 k f⟩
@@ -1372,7 +1372,7 @@ theorem ldefine_elab {dm : DataModel} (hs : PSane dm) (n : Nat) :
             exact absurd hf err_bind_ok
           · rcases x' with _ | x'
             · exact ⟨pr, u', mem', hpr, rfl⟩
-            · rcases hpr with rfl | rfl <;>
+            · rcases hpr with rfl | rfl | rfl | rfl | rfl <;>
               simp only [List.nil_append, List.cons_append, List.any_cons, List.any_nil, Bool.or_false, Bool.not_false, ↓reduceIte] at hf <;>
               exact absurd hf err_bind_ok
         obtain ⟨pr, u', mem', hpr, rfl⟩ := hss

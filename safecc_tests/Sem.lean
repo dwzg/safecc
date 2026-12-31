@@ -5832,6 +5832,29 @@ def volInits : List (String × Int × List (Bool × Nat × Nat × Int)) := [
 #guard volInits.all fun (src, r, tr) => (lunitOf src).isSome &&
   coreTrace .rv64 src == some (r, tr) && coreTrace .rv32 src == some (r, halves tr)
 
+-- qualifiers before the definition of a structure or union type are of the type of what is
+-- declared (§6.7.3p5), at file scope, after `typedef` and `static`, and of a member
+def volDefs : List String := [
+  "volatile struct { int x; } v; int main(void) { return v.x; }",
+  "static volatile struct s { int x; } v; int main(void) { return v.x; }",
+  "const volatile union { int x; char c; } v; int main(void) { return v.x; }",
+  "typedef volatile struct { int x; } T; T v; int main(void) { return v.x; }",
+  "typedef volatile const struct s { int x; } T; T v; int main(void) { return v.x; }",
+  "struct o { volatile struct { int x; } in; } v; int main(void) { return v.in.x; }"]
+#guard volDefs.all fun src => surfTrace [("v", [7, 0, 0, 0])] src == some (7, [rdE 0 4 7]) &&
+  [Target.rv64, .rv32].all fun t => (coreTrace t src).map (·.2) == some [rdE 0 4 0]
+-- but not of the type that the tag names
+#guard surfTrace [("v", [7, 0, 0, 0])] "volatile struct s { int x; } w; struct s v; int main(void) { return v.x; }" == some (7, [])
+-- in a block, for an automatic object, whose type has a declaration of its own (`Ast.storeUnit`), and
+-- for one with static storage duration
+#guard (lunitOf "int main(void) { volatile struct { int x; } v = {3}, *p = &v; return p->x; }").isSome
+#guard coreTrace .rv64 "int main(void) { volatile struct { int x; } v = {3}, *p = &v; return p->x; }" == some (3, [wrE 0 4 3, rdE 0 4 3])
+-- the other declarators have the same type, and not that of an earlier definition without a tag (§6.7.2.3p5)
+#guard lunitOf "int main(void) { struct { char c; } q; const struct { int x; } v = {3}, w; _Static_assert(sizeof w == sizeof(int), \"\"); return 0; }" == some ["main"]
+#guard (lunitOf "int main(void) { static volatile struct { int x; } v = {3}; return v.x; }").isSome
+#guard coreTrace .rv64 "int main(void) { static volatile struct { int x; } v = {3}; return v.x; }" == some (3, [rdE 0 4 3])
+#guard bothReject "typedef const struct { int x; } T; T v; int main(void) { v.x = 1; return 0; }"
+
 -- volatile bit-fields: one access is one of the unit of the declared type (§6.7.3p7,
 -- docs/planning/10-volatile.md), with its value as a number
 def volBits : List (String × Int × List (Bool × Nat × Nat × Int)) := [

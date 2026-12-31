@@ -143,7 +143,8 @@ semantics already know (\lean{safecc/Front/Rewrite.lean} and
   elaborator is proved for it;
 \item \lean{storeUnit} leaves out \lean{register}, \lean{auto} and
   \lean{extern} where they say nothing (§6.7.1), and gives a structure that a
-  typedef or the declaration of a qualified object in a block defines a declaration of its own;
+  typedef or the declaration of a qualified object in a block defines a declaration of its own, and the other
+  declarators its tag;
 \item \lean{packUnit} puts parameters of a function with more than eight into
   one structure, as the core language passes at most eight, if no other unit can
   call the function: it is \lean{static}, or the program has one unit;
@@ -337,6 +338,20 @@ in the semantics and in the compiler. All four faults have the same shape: the
 semantics excluded what the compiler did not do right. A condition of the
 semantics that no clause of the standard asks for is the place to look for the
 next one.
+
+The fifth, on the main branch for a week until 2026-12-31, is of another shape. In a block with
+\begin{Verbatim}
+struct { unsigned char a; } q;
+const struct { int a; } v = {1}, w = {300};
+\end{Verbatim}
+\lean{w} had the type of \lean{q}, so \lean{w.a} was 44. One rewrite of the unit (\lean{splitUnit}) gives each
+declarator a declaration of its own and lets the later ones name ``the last type without a tag''. Another,
+\lean{storeUnit}, written on 2026-12-24, gives the type of a qualified object, or of a typedef, in a block a tag of
+its own, so that this name then meant the type before. If there was none, the valid program was rejected. Each rewrite is right
+alone. The semantics reads the rewritten unit, as the compiler does, so the program was in the
+fragment, and the theorem held, of another program than the one written. It was found by trying small programs
+after qualifiers before such a definition were added to the fragment; the first one was rejected, and the search
+for the reason led to the wrong value.
 
 A part without any specification hides faults best. The theorems take what the
 preprocessor gives as the program. It had passed all tests when, on

@@ -179,7 +179,8 @@ theorem lunit_ok : lunit dm frame ptrs { ids := fun _ => none } (Ast.splitUnit t
   have hd : lunitA dm frame ptrs σs [] (Ast.unitDecls (Ast.splitUnit tu)) =
       some unit := by
     have ht : ltagDecl dm σs (.decl [.su false (some "dev") members] []) = some (σ1, none) := by
-      simp only [ltagDecl, define_dev]; rfl
+      have hsu : lsuDef [.su false (some "dev") members] = some ([], false, some "dev", members) := rfl
+      simp only [ltagDecl, hsu, define_dev]; rfl
     show lunitA dm frame ptrs σs []
       (.decl 2 (.decl [.su false (some "dev") members] []) :: rest) = _
     rw [lunitA]

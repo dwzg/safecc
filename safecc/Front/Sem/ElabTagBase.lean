@@ -464,21 +464,18 @@ theorem elabSpecs_def {n : Nat} {u : Bool} {tag : Option String} {members : List
   simp [StateT.pure, pure, Except.pure, bind, Except.bind, PrimCount.total] at h
   exact ⟨h.2.symm, h.1.symm⟩
 
-/-- `elabSpecs_def`, with `const` before the definition (`SuPre`, §6.7.3). -/
+/-- `elabSpecs_def`, with qualifiers before the definition (`SuPre`, §6.7.3). -/
 theorem elabSpecs_defP {n : Nat} {u : Bool} {tag : Option String} {members : List Ast.StructDecl}
     {s s' s2 : Elab.St} {info : SpecInfo} {k : CompositeKind} {c : String} {pre : List Ast.Spec}
     (hp : SuPre pre) (hs : elabStruct n u tag members s = .ok (.composite k c, s2))
     (h : elabSpecs (n + 1) (pre ++ [.su u tag members]) s = .ok (info, s')) :
-    s' = s2 ∧ info = { ty := { ty := .composite k c, const := !pre.isEmpty } } := by
-  rcases hp with rfl | rfl
+    s' = s2 ∧ info = { ty := { ty := .composite k c, const := (preQual pre).const, volatile := (preQual pre).volatile } } := by
+  rcases hp with rfl | hp
   · exact elabSpecs_def hs h
-  rw [List.singleton_append, elabSpecs] at h
-  simp only [bind, List.forIn_cons, List.forIn_nil, Option.isSome_none, Bool.false_eq_true,
-    ↓reduceIte] at h
-  simp only [StateT.bind, hs, pure, StateT.pure, Except.pure, bind, Except.bind, beq_self_eq_true,
-    ↓reduceIte] at h
-  simp [StateT.bind, hs, StateT.pure, pure, Except.pure, bind, Except.bind, PrimCount.total] at h
-  exact ⟨h.2.symm, h.1.symm⟩
+  rw [elabSpecs] at h
+  rcases hp with rfl | rfl | rfl | rfl <;>
+    simp [StateT.bind, hs, StateT.pure, pure, Except.pure, bind, Except.bind, PrimCount.total] at h <;>
+    exact ⟨h.2.symm, h.1.symm⟩
 
 /-! ## Layouts -/
 
@@ -748,15 +745,12 @@ theorem elabSpecs_su_okP {n : Nat} {u : Bool} {tag : Option String} {members : L
     {s s' : Elab.St} {info : SpecInfo} {pre : List Ast.Spec} (hp : SuPre pre)
     (h : elabSpecs (n + 1) (pre ++ [.su u tag members]) s = .ok (info, s')) :
     ∃ t s2, elabStruct n u tag members s = .ok (t, s2) := by
-  rcases hp with rfl | rfl
+  rcases hp with rfl | hp
   · exact elabSpecs_su_ok h
-  rw [List.singleton_append, elabSpecs] at h
-  simp only [bind, List.forIn_cons, List.forIn_nil, Option.isSome_none, Bool.false_eq_true,
-    ↓reduceIte] at h
-  simp only [StateT.bind, pure, StateT.pure, Except.pure, bind, Except.bind, beq_self_eq_true,
-    ↓reduceIte] at h
   rcases h2 : elabStruct n u tag members s with _ | ⟨t, s2⟩
-  · simp [StateT.bind, bind, Except.bind, h2] at h
+  · rw [elabSpecs] at h
+    rcases hp with rfl | rfl | rfl | rfl <;>
+      simp [StateT.bind, StateT.pure, pure, Except.pure, bind, Except.bind, h2] at h
   · exact ⟨t, s2, rfl⟩
 
 

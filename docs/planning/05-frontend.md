@@ -476,7 +476,8 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
      - `storeUnit`: `register` of a scalar object whose address no `&` can
        take (`&(*p)->next` does not take that of `p`), `auto`, and
        `extern` for a function, say nothing and are left out (§6.7.1); a
-       type that a typedef or a qualified object in a block defines is declared before it.
+       type that a typedef or a qualified object in a block defines is declared before it,
+       and the declarations of the other declarators name it by its new tag (`Ast.anonAs`).
      - `packUnit`: the last parameters of scalar type of a function
        that is `static`, or in a program of one unit, and that is only called, but for those that an operand of `&` names, are
        the members of a structure, the last

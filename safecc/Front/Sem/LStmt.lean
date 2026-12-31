@@ -1403,22 +1403,32 @@ identifiers in scope `σ`. -/
 def PEnv.malign (dm : DataModel) (σ : PEnv) : List Ast.Spec → Option (Option Nat × List Ast.Spec) :=
   lalign (lalignOf dm (lsizeM dm σ) σ.stags σ.tds σ.tags)
 
-/-- The specifiers `const`, if `q`. -/
-def constIf (q : Bool) : List Ast.Spec := if q then [.qual "const"] else []
-
 /-- Declaration specifiers of the fragment that define a structure or union
-type (§6.7.2.1p1), with the qualifier `const` before the definition or not
-(§6.7.3p5): whether `const` is there, whether it is a union, its tag, if
+type (§6.7.2.1p1), with the qualifiers `const` and `volatile`, each at most once, before the
+definition or not (§6.7.3p5): the qualifiers, whether it is a union, its tag, if
 any, and its member declarations. -/
-def lsuDef : List Ast.Spec → Option (Bool × Bool × Option String × List Ast.StructDecl)
-  | [.su u tag ms] => some (false, u, tag, ms)
-  | [.qual "const", .su u tag ms] => some (true, u, tag, ms)
+def lsuDef : List Ast.Spec → Option (List Ast.Spec × Bool × Option String × List Ast.StructDecl)
+  | [.su u tag ms] => some ([], u, tag, ms)
+  | [.qual "const", .su u tag ms] => some ([.qual "const"], u, tag, ms)
+  | [.qual "volatile", .su u tag ms] => some ([.qual "volatile"], u, tag, ms)
+  | [.qual "const", .qual "volatile", .su u tag ms] => some ([.qual "const", .qual "volatile"], u, tag, ms)
+  | [.qual "volatile", .qual "const", .su u tag ms] => some ([.qual "volatile", .qual "const"], u, tag, ms)
   | _ => none
 
-theorem lsuDef_some {ss : List Ast.Spec} {q u : Bool} {tag : Option String} {ms : List Ast.StructDecl}
-    (h : lsuDef ss = some (q, u, tag, ms)) : ss = constIf q ++ [.su u tag ms] := by
+/-- The specifiers before the definition of a structure or union type in a
+declaration of the fragment (`lsuDef`), but alignment specifiers and storage classes:
+none, or qualifiers (§6.7.3). -/
+def SuPre (pre : List Ast.Spec) : Prop :=
+  pre = [] ∨ pre = [.qual "const"] ∨ pre = [.qual "volatile"] ∨ pre = [.qual "const", .qual "volatile"] ∨
+    pre = [.qual "volatile", .qual "const"]
+
+/-- The qualifiers that the specifiers before a definition are (`SuPre`). -/
+def preQual (pre : List Ast.Spec) : Qual := (qualSpecs pre).getD {}
+
+theorem lsuDef_some {ss pre : List Ast.Spec} {u : Bool} {tag : Option String} {ms : List Ast.StructDecl}
+    (h : lsuDef ss = some (pre, u, tag, ms)) : ss = pre ++ [.su u tag ms] ∧ SuPre pre := by
   unfold lsuDef at h
-  split at h <;> cases h <;> rfl
+  split at h <;> cases h <;> exact ⟨rfl, by simp [SuPre]⟩
 
 theorem lalign_size {f : Ast.Spec → Option Nat} : ∀ {ss : List Ast.Spec} {o : Option Nat}
     {ss' : List Ast.Spec}, lalign f ss = some (o, ss') → sizeOf ss' ≤ sizeOf ss
@@ -1444,12 +1454,12 @@ theorem lalign_size {f : Ast.Spec → Option Nat} : ∀ {ss : List Ast.Spec} {o 
 
 /-- The members of a definition that the specifiers of a member declaration
 have are smaller than the declaration. -/
-theorem malign_size {dm : DataModel} {σ : PEnv} {specs ss : List Ast.Spec} {al : Option Nat} {q u : Bool}
+theorem malign_size {dm : DataModel} {σ : PEnv} {specs ss : List Ast.Spec} {al : Option Nat} {pre : List Ast.Spec} {u : Bool}
     {tag : Option String} {ms : List Ast.StructDecl} (h1 : σ.malign dm specs = some (al, ss))
-    (h2 : lsuDef ss = some (q, u, tag, ms)) : 1 + sizeOf ms < sizeOf specs := by
+    (h2 : lsuDef ss = some (pre, u, tag, ms)) : 1 + sizeOf ms < sizeOf specs := by
   have := lalign_size h1
-  rw [lsuDef_some h2] at this
-  cases q <;> simp [constIf] at this <;> omega
+  obtain ⟨rfl, hp⟩ := lsuDef_some h2
+  rcases hp with rfl | rfl | rfl | rfl | rfl <;> simp at this <;> omega
 
 mutual
 /-- **The definition of a structure or union type** (§6.7.2.1,
@@ -1510,8 +1520,8 @@ bit-fields, §6.6p6, `lsize`), of
 a member of an object type of the fragment with the types in scope
 there (`lmemOk`, §6.7.2.1p3), not a flexible array member in a block
 (`LMem.inBlock`);
-or one that defines a structure or union type (`ldefine`), with the
-qualifier `const` before it or not (§6.7.3p5), whose name
+or one that defines a structure or union type (`ldefine`), with
+qualifiers before it or not (`lsuDef`, §6.7.3p5), whose name
 is in scope after it (§6.2.1p4, p7) and which then declares the member
 as with that name (§6.7.2.3p9). A declaration may have alignment
 specifiers (`PEnv.malign`, §6.7.5), before the definition of a type if it
@@ -1525,9 +1535,9 @@ def lfields (dm : DataModel) (blk : Bool) (σ : PEnv) :
     | none => none
     | some (al, ss) =>
       match (match h2 : lsuDef ss with
-        | some (q, u, tag, ms) =>
+        | some (pre, u, tag, ms) =>
           (ldefine dm blk σ u tag ms).map fun σ1 =>
-            (σ1, Ast.StructDecl.field (constIf q ++ [Ast.Spec.suRef u (tagOf tag)]) ds)
+            (σ1, Ast.StructDecl.field (pre ++ [Ast.Spec.suRef u (tagOf tag)]) ds)
         | none => some (σ, .field ss ds)) with
       | some (σ1, d) =>
         match lfield al (lsizeM dm σ1) σ1.stags σ1.tds d with
@@ -1704,16 +1714,15 @@ def PEnv.nextStat (σ : PEnv) : PEnv := { σ with ntag := σ.ntag + 1 }
 /-- The declaration specifiers `specs` of a declaration in a block after
 `static`, with the declarators `ds` and the identifiers `σ`: the
 identifiers after the structure or union type they define, if they do
-(`PEnv.defBlock`, §6.7.2.3p6), perhaps after `const` (§6.7.3p5), and the
+(`PEnv.defBlock`, §6.7.2.3p6), perhaps after qualifiers (`lsuDef`, §6.7.3p5), and the
 declaration without `static`, with the type the tag, or `tagOf none`, now
 names (§6.7.2.3p9). -/
-def lstatSpecs (dm : DataModel) (σ : PEnv) (ds : List Ast.InitDeclarator) :
-    List Ast.Spec → Option (PEnv × Ast.Decl)
-  | [.su u o members] =>
-    (σ.defBlock dm u o members).map fun σ1 => (σ1, .decl [.suRef u (tagOf o)] ds)
-  | [.qual "const", .su u o members] =>
-    (σ.defBlock dm u o members).map fun σ1 => (σ1, .decl [.qual "const", .suRef u (tagOf o)] ds)
-  | specs => some (σ, .decl specs ds)
+def lstatSpecs (dm : DataModel) (σ : PEnv) (ds : List Ast.InitDeclarator) (specs : List Ast.Spec) :
+    Option (PEnv × Ast.Decl) :=
+  match lsuDef specs with
+  | some (pre, u, o, members) =>
+    (σ.defBlock dm u o members).map fun σ1 => (σ1, .decl (pre ++ [.suRef u (tagOf o)]) ds)
+  | none => some (σ, .decl specs ds)
 
 /-- A declaration in a block with the storage-class specifier `static`
 first (§6.7.1p1, p3), with the identifiers `σ`, as `lstatSpecs` reads its
@@ -2151,7 +2160,7 @@ theorem lstatTy_some {dm : DataModel} {σ σ1 : PEnv} {d d' : Ast.Decl}
     ∃ specs0 ds al specs, d = .decl (.storage "static" :: specs0) ds ∧
       σ.oalign dm specs0 = some (al, specs) ∧
       ((σ1 = σ ∧ d' = .decl specs ds) ∨
-        ∃ pre u o members, (pre = [] ∨ pre = [.qual "const"]) ∧ specs = pre ++ [.su u o members] ∧
+        ∃ pre u o members, SuPre pre ∧ specs = pre ++ [.su u o members] ∧
           σ.defBlock dm u o members = some σ1 ∧ d' = .decl (pre ++ [.suRef u (tagOf o)]) ds) := by
   unfold lstatTy at h
   split at h
@@ -2161,12 +2170,10 @@ theorem lstatTy_some {dm : DataModel} {σ σ1 : PEnv} {d d' : Ast.Decl}
       refine ⟨specs0, ds, al, ss, rfl, hal, ?_⟩
       unfold lstatSpecs at h
       split at h
-      · obtain ⟨σ2, h1, h2⟩ := Option.map_eq_some_iff.1 h
+      · rename_i hsu
+        obtain ⟨σ2, h1, h2⟩ := Option.map_eq_some_iff.1 h
         cases h2
-        exact .inr ⟨[], _, _, _, .inl rfl, rfl, h1, rfl⟩
-      · obtain ⟨σ2, h1, h2⟩ := Option.map_eq_some_iff.1 h
-        cases h2
-        exact .inr ⟨[.qual "const"], _, _, _, .inr rfl, rfl, h1, rfl⟩
+        exact .inr ⟨_, _, _, _, (lsuDef_some hsu).2, (lsuDef_some hsu).1, h1, rfl⟩
       · cases h
         exact .inl ⟨rfl, rfl⟩
     · cases h
@@ -2615,9 +2622,9 @@ def lfstep (dm : DataModel) (blk : Bool) (σ : PEnv) : Ast.StructDecl → Option
     | none => none
     | some (al, ss) =>
       match (match lsuDef ss with
-        | some (q, u, tag, ms) =>
+        | some (pre, u, tag, ms) =>
           (ldefine dm blk σ u tag ms).map fun σ1 =>
-            (σ1, Ast.StructDecl.field (constIf q ++ [Ast.Spec.suRef u (tagOf tag)]) ds)
+            (σ1, Ast.StructDecl.field (pre ++ [Ast.Spec.suRef u (tagOf tag)]) ds)
         | none => some (σ, .field ss ds)) with
       | some (σ1, d) =>
         match lfield al (lsizeM dm σ1) σ1.stags σ1.tds d with
@@ -2639,13 +2646,13 @@ theorem lfields_cons_eq (blk : Bool) (σ : PEnv) (d : Ast.StructDecl) (rest : Li
     · rename_i al ss h1
       simp only [h1]
       have e : (match h2 : lsuDef ss with
-          | some (q, u, tag, ms) =>
+          | some (pre, u, tag, ms) =>
             (ldefine dm blk σ u tag ms).map fun σ1 =>
-              (σ1, Ast.StructDecl.field (constIf q ++ [Ast.Spec.suRef u (tagOf tag)]) ds)
+              (σ1, Ast.StructDecl.field (pre ++ [Ast.Spec.suRef u (tagOf tag)]) ds)
           | none => some (σ, .field ss ds)) = (match lsuDef ss with
-          | some (q, u, tag, ms) =>
+          | some (pre, u, tag, ms) =>
             (ldefine dm blk σ u tag ms).map fun σ1 =>
-              (σ1, Ast.StructDecl.field (constIf q ++ [Ast.Spec.suRef u (tagOf tag)]) ds)
+              (σ1, Ast.StructDecl.field (pre ++ [Ast.Spec.suRef u (tagOf tag)]) ds)
           | none => some (σ, .field ss ds)) := by
         split <;> rename_i h2 <;> simp only [h2]
       rw [e]
@@ -2655,16 +2662,6 @@ theorem lfields_cons_eq (blk : Bool) (σ : PEnv) (d : Ast.StructDecl) (rest : Li
         | none => rfl
         | some m => simp only; split <;> simp
       · rfl
-
-/-- The specifiers before the definition of a structure or union type in a
-member declaration of the fragment (`lfields`), but alignment specifiers:
-none, or `const` (§6.7.3). -/
-def SuPre (pre : List Ast.Spec) : Prop := pre = [] ∨ pre = [.qual "const"]
-
-theorem SuPre.constIf (q : Bool) : SuPre (Sem.constIf q) := by
-  cases q
-  · exact .inl rfl
-  · exact .inr rfl
 
 /-- What `lfields` reads from a member declaration, of the specifiers `ss`
 but for its alignment specifiers, which ask for the alignment `al`: a
@@ -2696,11 +2693,11 @@ theorem lfstep_some {blk : Bool} {σ σ1 : PEnv} {d : Ast.StructDecl} {m : LMem}
         simp only [Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true'] at hok
         refine ⟨d', al, specs, ss, ds, hm, hok.1, fun hb => hok.2.resolve_left (by simp [hb]), rfl, h1, ?_⟩
         split at hst
-        · rename_i q u tag ms h2
+        · rename_i pre u tag ms h2
           obtain ⟨σ2, h3, he⟩ := Option.map_eq_some_iff.1 hst
           simp only [Prod.mk.injEq] at he
           obtain ⟨rfl, rfl⟩ := he
-          refine .inr ⟨u, tag, ms, _, .constIf q, lsuDef_some h2, h3, rfl, ?_⟩
+          refine .inr ⟨u, tag, ms, _, (lsuDef_some h2).2, (lsuDef_some h2).1, h3, rfl, ?_⟩
           have := malign_size h1 h2
           simp only [Ast.StructDecl.field.sizeOf_spec]
           omega
@@ -3454,8 +3451,6 @@ theorem lstatTy_withTy (dm : DataModel) (σ τ : PEnv) (d : Ast.Decl) (h : σ.SE
   · rfl
   unfold lstatSpecs
   split
-  · rw [PEnv.defBlock_withTy _ _ _ _ _ _ h.ecs h.tds]
-    cases τ.defBlock dm _ _ _ <;> rfl
   · rw [PEnv.defBlock_withTy _ _ _ _ _ _ h.ecs h.tds]
     cases τ.defBlock dm _ _ _ <;> rfl
   · rfl

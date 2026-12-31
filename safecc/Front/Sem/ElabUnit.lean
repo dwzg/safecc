@@ -3184,47 +3184,6 @@ theorem UInv.tagObj (hs : PSane dm) {pre : List (String × LFun)} {σ σ1 σ2 : 
 
 end
 
-/-- The declaration specifiers `typedef` and the definition of a
-structure or union type elaborate the definition (§6.7.1, §6.7.2.1). -/
-theorem elabSpecs_tdefSu_ok {n : Nat} {u : Bool} {tag : Option String}
-    {members : List Ast.StructDecl} {s s' : Elab.St} {info : SpecInfo}
-    (h : elabSpecs (n + 1) [.storage "typedef", .su u tag members] s = .ok (info, s')) :
-    ∃ t s2, elabStruct n u tag members s = .ok (t, s2) := by
-  rw [elabSpecs] at h
-  simp only [bind, StateT.bind, Except.bind] at h
-  rw [List.forIn_cons] at h
-  simp only [bind, StateT.bind, Except.bind] at h
-  simp only [show ("typedef" == "_Thread_local") = false from rfl, Bool.false_eq_true, ↓reduceIte,
-    Option.isSome_none, Bool.false_and, Bool.or_false, pure, StateT.pure, Except.pure] at h
-  simp only [List.forIn_cons, List.forIn_nil, Option.isSome_none, Bool.false_eq_true,
-    ↓reduceIte] at h
-  split at h
-  · cases h
-  · rename_i v hv
-    obtain ⟨a, s1, h1, -⟩ := stbind_ok hv
-    obtain ⟨t, s2, h2, -⟩ := stbind_ok h1
-    exact ⟨t, s2, h2⟩
-
-/-- The declaration specifiers `typedef` and the definition of a
-structure or union type give the type the definition gives, with the
-storage-class specifier `typedef` (§6.7.1, §6.7.2.3p6). -/
-theorem elabSpecs_tdefSu {n : Nat} {u : Bool} {tag : Option String} {members : List Ast.StructDecl}
-    {s s' s2 : Elab.St} {info : SpecInfo} {k : CompositeKind} {c : String}
-    (hs : elabStruct n u tag members s = .ok (.composite k c, s2))
-    (h : elabSpecs (n + 1) [.storage "typedef", .su u tag members] s = .ok (info, s')) :
-    s' = s2 ∧ info = { ty := { ty := .composite k c }, storage := some "typedef" } := by
-  rw [elabSpecs] at h
-  simp only [bind, StateT.bind, Except.bind] at h
-  rw [List.forIn_cons] at h
-  simp only [bind, StateT.bind, Except.bind] at h
-  simp only [show ("typedef" == "_Thread_local") = false from rfl, Bool.false_eq_true, ↓reduceIte,
-    Option.isSome_none, Bool.false_and, Bool.or_false, pure, StateT.pure, Except.pure] at h
-  simp only [List.forIn_cons, List.forIn_nil, Option.isSome_none, Bool.false_eq_true,
-    ↓reduceIte] at h
-  simp only [StateT.bind, hs, pure, StateT.pure, Except.pure, bind, Except.bind] at h
-  simp [StateT.pure, pure, Except.pure, PrimCount.total] at h
-  exact ⟨h.2.symm, h.1.symm⟩
-
 section
 variable {ptrs : String → Pointer} {FS : List (String × LFun)} {OS : List LObj} {opre : List (LObj × Bool)}
 
@@ -3866,7 +3825,6 @@ theorem UInv.tagTdef (hs : PSane dm) {σ σ1 : PEnv} {s s' : Elab.St} {d : Ast.D
     UInv dm ptrs FS pre OS opre (σ1.bind x (.tdef t c)) s' := by
   unfold ltagTdef at htd
   split at htd
-  rotate_left
   · -- a tag that is not declared before (§6.7.2.3p8)
     rename_i u y d0
     split at htd
@@ -3902,8 +3860,13 @@ theorem UInv.tagTdef (hs : PSane dm) {σ σ1 : PEnv} {s s' : Elab.St} {d : Ast.D
       (hD S (sizeOk_lsizeT hs.sane hU.toUScope.sz) hU.ft.tagsOk
         hU.tdef) he
     exact hU.bindTdef (.inl hx) hot
+  rotate_left
   · cases htd
-  rename_i u tag members d0
+  split at htd
+  rotate_left
+  · cases htd
+  rename_i u tag members hsu
+  obtain ⟨rfl, hpre⟩ := lsuDef_some hsu
   split at htd
   rotate_left
   · cases htd
@@ -3912,18 +3875,18 @@ theorem UInv.tagTdef (hs : PSane dm) {σ σ1 : PEnv} {s s' : Elab.St} {d : Ast.D
   cases he'
   obtain ⟨info, S1, hS1⟩ := elabDecl_specs he
   rw [fuel_eq] at hS1
-  obtain ⟨t', S, hS2⟩ := elabSpecs_tdefSu_ok hS1
+  obtain ⟨t', S, hS2⟩ := elabSpecs_storSu_ok (by decide) hpre hS1
   obtain ⟨c', rfl, hst1, hU⟩ := h.tagDef hs hd hS2
   obtain ⟨specs, dr, he0, hdr, hot⟩ := ltdef_some hr
   simp only [Ast.Decl.decl.injEq, List.cons.injEq, and_true, true_and] at he0
   obtain ⟨rfl, rfl⟩ := he0
   obtain ⟨ps0, t0, c0, hb, hD⟩ := ltdeclr_elab hdr
-  simp only [lbaseP, lbase_suRef hst1, restrictFn_comp, Bool.false_eq_true, ↓reduceIte, Option.some.injEq, Prod.mk.injEq] at hb
+  simp only [lbaseP, lbase_suRefP hpre hst1, restrictFn_comp, Bool.false_eq_true, ↓reduceIte, Option.some.injEq, Prod.mk.injEq] at hb
   obtain ⟨rfl, rfl⟩ := hb
   obtain ⟨-, rfl⟩ := elabDecl_tdefAt (s0 := S)
     (fun info' s1 h1 => by
       rw [fuel_eq] at h1
-      exact elabSpecs_tdefSu hS2 h1)
+      exact elabSpecs_storSu (by decide) hS2 hpre h1)
     (hD S (sizeOk_lsizeT hs.sane hU.toUScope.sz) hU.ft.tagsOk
       hU.tdef) he
   exact hU.bindTdef (.inl hx) hot

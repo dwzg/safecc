@@ -347,37 +347,34 @@ theorem ltagDecl_some {σ σ1 : PEnv} {dcl : Ast.Decl}
     obtain ⟨σ2, h2, h3⟩ := Option.map_eq_some_iff.1 h
     cases h3
     exact .inl ⟨u, x, rfl, rfl, h2⟩
-  · rename_i u tag members ds
-    refine .inr ⟨u, tag, members, ds, [], .inl rfl, ?_⟩
+  · rename_i specs ds
     split at h
-    · rename_i σ2 h2
+    · rename_i pre u tag members hsu
+      obtain ⟨rfl, hp⟩ := lsuDef_some hsu
+      obtain ⟨h1, h2⟩ := ltagStatic_some h
+      exact .inr ⟨u, tag, members, ds, pre, hp, h1, .inr ⟨rfl, h2⟩⟩
+    · cases h
+  · rename_i specs ds _ _
+    split at h
+    · rename_i pre u tag members hsu
+      obtain ⟨rfl, hp⟩ := lsuDef_some hsu
+      refine .inr ⟨u, tag, members, ds, pre, hp, ?_⟩
       split at h
-      · rename_i ht
-        simp only [Option.some.injEq, Prod.mk.injEq] at h
-        obtain ⟨rfl, rfl⟩ := h
-        exact ⟨h2, .inl ⟨rfl, .inl ⟨rfl, rfl, ht, rfl⟩⟩⟩
+      · have h2 := ‹ldefineT dm σ u tag members = some _›
+        split at h
+        · rename_i ht
+          simp only [Option.some.injEq, Prod.mk.injEq] at h
+          obtain ⟨rfl, rfl⟩ := h
+          simp only [Bool.and_eq_true, List.isEmpty_iff] at ht
+          exact ⟨h2, .inl ⟨rfl, .inl ⟨ht.1, rfl, ht.2, rfl⟩⟩⟩
+        · cases h
+      · have h2 := ‹ldefineT dm σ u tag members = some _›
+        have hne := ‹_ = [] → False›
+        obtain ⟨r', h3, h4⟩ := Option.map_eq_some_iff.1 h
+        simp only [Prod.mk.injEq] at h4
+        obtain ⟨rfl, rfl⟩ := h4
+        exact ⟨h2, .inl ⟨rfl, .inr ⟨hne, r', rfl, h3⟩⟩⟩
       · cases h
-    · rename_i dsx σ2 h2 hne
-      obtain ⟨r', h3, h4⟩ := Option.map_eq_some_iff.1 h
-      simp only [Prod.mk.injEq] at h4
-      obtain ⟨rfl, rfl⟩ := h4
-      exact ⟨h2, .inl ⟨rfl, .inr ⟨hne, r', rfl, h3⟩⟩⟩
-    · cases h
-  · rename_i u tag members ds
-    obtain ⟨h1, h2⟩ := ltagStatic_some h
-    exact .inr ⟨u, tag, members, ds, [], .inl rfl, h1, .inr ⟨rfl, h2⟩⟩
-  · rename_i u tag members ds
-    obtain ⟨h1, h2⟩ := ltagStatic_some h
-    exact .inr ⟨u, tag, members, ds, [.qual "const"], .inr rfl, h1, .inr ⟨rfl, h2⟩⟩
-  · rename_i u tag members ds
-    refine .inr ⟨u, tag, members, ds, [.qual "const"], .inr rfl, ?_⟩
-    split at h
-    · cases h
-    · rename_i dsx σ2 h2 hne
-      obtain ⟨r', h3, h4⟩ := Option.map_eq_some_iff.1 h
-      simp only [Prod.mk.injEq] at h4
-      obtain ⟨rfl, rfl⟩ := h4
-      exact ⟨h2, .inl ⟨rfl, .inr ⟨hne, r', rfl, h3⟩⟩⟩
     · cases h
   · cases h
 
@@ -425,16 +422,18 @@ theorem ltagTdef_ids {σ σ1 : PEnv} {dcl : Ast.Decl} {x : String} {t : CType} {
   unfold ltagTdef at h
   split at h
   · split at h
-    · rename_i σ1' hd
-      obtain ⟨r, -, he⟩ := Option.map_eq_some_iff.1 h
-      cases he
-      exact (ldefineT_ids hd).imp id (.imp id (·.1))
-    · cases h
-  · split at h
     · rename_i hd
       obtain ⟨r, -, he⟩ := Option.map_eq_some_iff.1 h
       cases he
       exact fwdFile_ids hd
+    · cases h
+  · split at h
+    · split at h
+      · rename_i hd
+        obtain ⟨r, -, he⟩ := Option.map_eq_some_iff.1 h
+        cases he
+        exact (ldefineT_ids hd).imp id (.imp id (·.1))
+      · cases h
     · cases h
   · cases h
 

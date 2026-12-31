@@ -2520,16 +2520,18 @@ theorem ltagTdef_cf {σ σ1 : PEnv} {dcl : Ast.Decl} {x : String} {t : CType} {c
   unfold ltagTdef at h
   split at h
   · split at h
-    · rename_i σ1' hd
-      obtain ⟨r, -, he⟩ := Option.map_eq_some_iff.1 h
-      cases he
-      exact ldefineT_cf hd
-    · cases h
-  · split at h
     · rename_i hd
       obtain ⟨r, -, he⟩ := Option.map_eq_some_iff.1 h
       cases he
       exact fwdFile_cf hd
+    · cases h
+  · split at h
+    · split at h
+      · rename_i hd
+        obtain ⟨r, -, he⟩ := Option.map_eq_some_iff.1 h
+        cases he
+        exact ldefineT_cf hd
+      · cases h
     · cases h
   · cases h
 

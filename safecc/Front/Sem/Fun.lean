@@ -629,7 +629,7 @@ type (§6.7.2.3p6), which is then declared as with the type the tag, or
 `tagOf none`, now names (`ldecl`). A declaration without a declarator
 that defines a type without a tag declares nothing, which a declaration
 must (§6.7p2). The definition of the type of an object may come after
-`const` (§6.7.3p5). With the storage-class specifier `static` first (§6.7.1)
+qualifiers (`lsuDef`, §6.7.3p5). With the storage-class specifier `static` first (§6.7.1)
 and a declarator, the object's identifier has internal linkage
 (§6.2.2p3), which in a program of one translation unit denotes the same
 object as one with external linkage would (§6.2.2p2, as `lfileDecl`
@@ -640,22 +640,19 @@ def ltagDecl (dm : DataModel) (σ : PEnv) :
     Ast.Decl → Option (PEnv × Option (String × CType × Qual × Option Ast.Init))
   | .decl [.suRef u x] [] =>
     (σ.fwdFile (if u then .union else .struct) x).map fun σ1 => (σ1, none)
-  | .decl [.su u tag members] ds =>
-    match ldefineT dm σ u tag members, ds with
-    | some σ1, [] => if tag.isSome then some (σ1, none) else none
-    | some σ1, _ =>
-      (ldecl (lsizeT dm σ1) σ1.stags σ1.tds (.decl [.suRef u (tagOf tag)] ds)).map fun r => (σ1, some r)
-    | none, _ => none
-  | .decl [.storage "static", .su u tag members] ds => ltagStatic dm σ [] u tag members ds
-  | .decl [.storage "static", .qual "const", .su u tag members] ds =>
-    ltagStatic dm σ [.qual "const"] u tag members ds
-  | .decl [.qual "const", .su u tag members] ds =>
-    match ldefineT dm σ u tag members, ds with
-    | some _, [] => none
-    | some σ1, _ =>
-      (ldecl (lsizeT dm σ1) σ1.stags σ1.tds
-        (.decl [.qual "const", .suRef u (tagOf tag)] ds)).map fun r => (σ1, some r)
-    | none, _ => none
+  | .decl (.storage "static" :: specs) ds =>
+    match lsuDef specs with
+    | some (pre, u, tag, members) => ltagStatic dm σ pre u tag members ds
+    | none => none
+  | .decl specs ds =>
+    match lsuDef specs with
+    | some (pre, u, tag, members) =>
+      match ldefineT dm σ u tag members, ds with
+      | some σ1, [] => if pre.isEmpty && tag.isSome then some (σ1, none) else none
+      | some σ1, _ =>
+        (ldecl (lsizeT dm σ1) σ1.stags σ1.tds (.decl (pre ++ [.suRef u (tagOf tag)]) ds)).map fun r => (σ1, some r)
+      | none, _ => none
+    | none => none
   | _ => none
 
 /-- A declaration at file scope that defines an enumeration type
@@ -693,7 +690,7 @@ def ltdefAgain (σ : PEnv) (x : String) (t : CType) (c : Qual) : Bool :=
 /-- A typedef declaration at file scope whose specifiers define a
 structure or union type (§6.7.8, §6.7.2.1, §6.7.2.3p6): the storage-class
 specifier `typedef` first (§6.7.1p5), then the definition of the type
-(`ldefineT`), with a tag or without, and one declarator, which declares a
+(`ldefineT`), with a tag or without, perhaps after qualifiers (`lsuDef`, §6.7.3p5), and one declarator, which declares a
 typedef name as with the type the tag, or `tagOf none`, now names
 (`ltdef`, §6.7.2.3p9); or a tag that is not declared before, which declares
 a structure or union type that is not complete (`PEnv.fwdFile`,
@@ -701,14 +698,18 @@ a structure or union type that is not complete (`PEnv.fwdFile`,
 the typedef name, the type it names and the qualifiers of that
 type. -/
 def ltagTdef (dm : DataModel) (σ : PEnv) : Ast.Decl → Option (PEnv × String × CType × Qual)
-  | .decl [.storage "typedef", .su u tag members] [d] =>
-    match ldefineT dm σ u tag members with
-    | some σ1 => (ltdef dm σ1 (.decl [.storage "typedef", .suRef u (tagOf tag)] [d])).map fun r => (σ1, r)
-    | none => none
   | .decl [.storage "typedef", .suRef u x] [d] =>
     match σ.stags x, σ.fwdFile (if u then .union else .struct) x with
     | none, some σ1 => (ltdef dm σ1 (.decl [.storage "typedef", .suRef u x] [d])).map fun r => (σ1, r)
     | _, _ => none
+  | .decl (.storage "typedef" :: specs) [d] =>
+    match lsuDef specs with
+    | some (pre, u, tag, members) =>
+      match ldefineT dm σ u tag members with
+      | some σ1 =>
+        (ltdef dm σ1 (.decl (.storage "typedef" :: (pre ++ [.suRef u (tagOf tag)])) [d])).map fun r => (σ1, r)
+      | none => none
+    | none => none
   | _ => none
 
 /-- A declaration with the storage-class specifier `extern` first

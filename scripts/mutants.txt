@@ -761,6 +761,20 @@ edit safecc/Front/Sem/LStmt.lean
 -      let m ← lzerosI dm σ true p ((lscalars dm σ.tags (lpick ls) lfuel t 0 []).filter
 +      let m ← lzerosI dm σ false p ((lscalars dm σ.tags (lpick ls) lfuel t 0 []).filter
 
+mutant spec-volatile-definition
+kind spec
+what `volatile` before the definition of a structure is not of the type of what is declared (§6.7.3p5)
+edit safecc/Front/Sem/LStmt.lean
+-  | [.qual "volatile", .su u tag ms] => some ([.qual "volatile"], u, tag, ms)
++  | [.qual "volatile", .su u tag ms] => some ([], u, tag, ms)
+
+mutant spec-untagged-later
+kind spec
+what after a qualified definition of a structure without a tag in a block, the other declarators have the type without a tag before it (§6.7.2.3p5)
+edit safecc/Front/Rewrite.lean
+-      | some tag => anonAs tag is'
++      | some _ => is'
+
 mutant spec-bits-ignored
 kind spec
 what two bit-fields that share a byte are one object for unsequenced accesses (§6.5p2)

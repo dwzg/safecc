@@ -267,13 +267,13 @@ theorem elabDecl_specs {specs : List Ast.Spec} {d : Ast.InitDeclarator} {ds : Li
   obtain ⟨⟨info, s1⟩, h1, -⟩ := bind_ok.1 h
   exact ⟨info, s1, h1⟩
 
-/-- The type that the name of a structure or union type names, after `const`
+/-- The type that the name of a structure or union type names, after qualifiers
 or not (`SuPre`, §6.7.3). -/
 theorem lbase_suRefP {st : String → Option (CompositeKind × String)}
     {td : String → Option (CType × Qual)} {u : Bool} {x : String} {c : String} {pre : List Ast.Spec}
     (hp : SuPre pre) (h : st x = some ((if u then .union else .struct), c)) :
-    lbase st td (pre ++ [.suRef u x]) = some (.composite (if u then .union else .struct) c, { const := !pre.isEmpty }) := by
-  rcases hp with rfl | rfl <;> simp [lbase, primSpecs, suSpecs, qualSpecs, qualOf, h]
+    lbase st td (pre ++ [.suRef u x]) = some (.composite (if u then .union else .struct) c, preQual pre) := by
+  rcases hp with rfl | rfl | rfl | rfl | rfl <;> simp [preQual, Qual.or, lbase, primSpecs, suSpecs, qualSpecs, qualOf, h]
 
 /-- A storage-class specifier other than `_Thread_local` and the
 definition of a structure or union type elaborate the definition
@@ -283,12 +283,13 @@ theorem elabSpecs_storSu_ok {n : Nat} {k : String} (hk : (k == "_Thread_local") 
     {pre : List Ast.Spec} (hp : SuPre pre)
     (h : elabSpecs (n + 1) (.storage k :: (pre ++ [.su u tag members])) s = .ok (info, s')) :
     ∃ t s2, elabStruct n u tag members s = .ok (t, s2) := by
-  rcases hp with rfl | rfl
+  rcases hp with rfl | hp
   rotate_left
-  · rw [List.singleton_append, elabSpecs] at h
+  · rw [elabSpecs] at h
     rcases h2 : elabStruct n u tag members s with _ | ⟨t, s2⟩
     · have hk' : k ≠ "_Thread_local" := by simpa using hk
-      simp [hk', StateT.bind, bind, Except.bind, pure, StateT.pure, Except.pure, h2] at h
+      rcases hp with rfl | rfl | rfl | rfl <;>
+        simp [hk', StateT.bind, bind, Except.bind, pure, StateT.pure, Except.pure, h2] at h
     · exact ⟨t, s2, rfl⟩
   rw [List.nil_append] at h
   rw [elabSpecs] at h
@@ -315,13 +316,14 @@ theorem elabSpecs_storSu {n : Nat} {k : String} (hk : (k == "_Thread_local") = f
     (hs : elabStruct n u tag members s = .ok (.composite kd c, s2))
     {pre : List Ast.Spec} (hp : SuPre pre)
     (h : elabSpecs (n + 1) (.storage k :: (pre ++ [.su u tag members])) s = .ok (info, s')) :
-    s' = s2 ∧ info = { ty := { ty := .composite kd c, const := !pre.isEmpty }, storage := some k } := by
-  rcases hp with rfl | rfl
+    s' = s2 ∧ info = { ty := { ty := .composite kd c, const := (preQual pre).const, volatile := (preQual pre).volatile }, storage := some k } := by
+  rcases hp with rfl | hp
   rotate_left
-  · rw [List.singleton_append, elabSpecs] at h
+  · rw [elabSpecs] at h
     have hk' : k ≠ "_Thread_local" := by simpa using hk
-    simp [hk', StateT.bind, bind, Except.bind, pure, StateT.pure, Except.pure, hs, PrimCount.total] at h
-    exact ⟨h.2.symm, h.1.symm⟩
+    rcases hp with rfl | rfl | rfl | rfl <;>
+      simp [hk', StateT.bind, bind, Except.bind, pure, StateT.pure, Except.pure, hs, PrimCount.total] at h <;>
+      exact ⟨h.2.symm, h.1.symm⟩
   rw [List.nil_append] at h
   rw [elabSpecs] at h
   simp only [bind, StateT.bind, Except.bind] at h
