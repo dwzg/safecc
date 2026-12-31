@@ -846,11 +846,13 @@ tests/Run/volatile_bitfield_neighbour.c	lunit	expr:assign-rvalue	21	statement: p
 tests/Run/volatile_bitfield_order.c	inside	inside	0	
 tests/Run/volatile_bitfield_unit.c	inside	inside	0	
 tests/Run/volatile_bitfield.c	inside	inside	0	
+tests/Run/volatile_float.c	inside	inside	0	
 tests/Run/volatile_list.c	inside	inside	0	
 tests/Run/volatile_ops.c	inside	inside	0	
-tests/Run/volatile_pointer.c	lunit	expr:incdec-types	15	statement: p++
+tests/Run/volatile_pointer.c	inside	inside	0	
 tests/Run/volatile_struct.c	inside	inside	0	
-tests/Run/volatile_wide.c	lunit	ctx:initializer	12	<lit> : double
+tests/Run/volatile_update.c	inside	inside	0	
+tests/Run/volatile_wide.c	inside	inside	0	
 tests/Run/volatile.c	inside	inside	0	
 tests/Run/wide_element_assign.c	inside	inside	0	
 tests/Run/wide_forms.c	inside	inside	0	

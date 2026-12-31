@@ -1,4 +1,7 @@
 # Programs with defined behaviour that are inside the fragment on one target only.
 tests/Run/volatile_bitfield.c	RV64
 tests/Run/volatile_bitfield_unit.c	RV64
+tests/Run/volatile_float.c	RV64
 tests/Run/volatile_ops.c	RV64
+tests/Run/volatile_pointer.c	RV64
+tests/Run/volatile_wide.c	RV64

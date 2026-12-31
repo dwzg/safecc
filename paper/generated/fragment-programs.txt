@@ -463,9 +463,13 @@ tests/Run/void_expr.c
 tests/Run/volatile_bitfield_order.c
 tests/Run/volatile_bitfield_unit.c
 tests/Run/volatile_bitfield.c
+tests/Run/volatile_float.c
 tests/Run/volatile_list.c
 tests/Run/volatile_ops.c
+tests/Run/volatile_pointer.c
 tests/Run/volatile_struct.c
+tests/Run/volatile_update.c
+tests/Run/volatile_wide.c
 tests/Run/volatile.c
 tests/Run/wide_element_assign.c
 tests/Run/wide_forms.c
