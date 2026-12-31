@@ -5575,19 +5575,21 @@ def coreTrace (t : Target) (src : String) : Option (Int × List (Bool × Nat × 
 /-- The value and the events of `return e;`, the only statement of `main`,
 by the surface semantics, where the objects `objs`, each with the bytes
 it holds, are those of the program, and a call returns its first
-argument. -/
-def surfTrace (objs : List (String × List Nat)) (src : String) :
+argument. With another function `g`, its parameters are those of the
+objects that have their names (§6.9.1p9). -/
+def surfTrace (objs : List (String × List Nat)) (src : String) (g : String := "main") :
     Option (Int × List (Bool × Nat × Nat × Int)) :=
   let (m, ps) := objs.foldl (fun (m, ps) (x, bs) =>
     match m.alloc .object bs.length 8 false (bs.map fun b => .byte (UInt8.ofNat b) .empty) with
     | some (m, i) => (m, ps ++ [(x, (⟨.alloc i, (m.allocs.getD i default).base⟩ : Pointer))])
     | none => (m, ps)) (Mem.empty 64, ([] : List (String × Pointer)))
   match (lunitIn (fun x => (ps.lookup x).getD default) src).bind fun r =>
-      (r.1.lookup "main").map ((LProg.ofList r.1 0).sigs, ·) with
+      (r.1.lookup g).map ((LProg.ofList r.1 0).sigs, ·) with
   | some (sigs, f) =>
     match ownDecls f.body with
     | (own, [.stmt _ (.return (some e))]) =>
-      let (m, σ) := withOwn own m (f.env sigs (fun _ vs m => .ok (vs.head?, m)) [] fun _ _ => none)
+      let (m, σ) := withOwn own m (f.env sigs (fun _ vs m => .ok (vs.head?, m))
+        (f.params.map fun xt => (ps.lookup xt.1).getD default) fun _ _ => none)
       match qval dm σ m e with
       | .ok (v, m', _) => some ((retConv dm f.ret v).toInt, numbered m'.events.reverse)
       | .error _ => none
@@ -5751,6 +5753,16 @@ def volUnseq : List String := ["v + v", "v = v++", "v += v", "v + (v = 1)", "v *
   let src := "volatile int v = 5, w = 6; int g(int a, int b) { return a; } int main(void) { return g(" ++ as ++ "); }"
   ((lunitOf src).isSome, surfTrace [("v", [5, 0, 0, 0]), ("w", [6, 0, 0, 0])] src)) == [
   (true, none), (true, some (5, [rdE 0 4 5, rdE 1 4 6])), (true, none), (true, some (5, [rdE 0 4 5, wrE 1 4 3]))]
+
+-- volatile parameters: the same expressions with `v` and `w` as parameters have the same
+-- accesses (§6.9.1p9, §6.7.3p7), and as parameters that are not volatile they have
+-- none, except through a pointer to a volatile type
+#guard volExprs.all fun (e, r, tr) =>
+  let f (q : String) := s!"static int f({q}int v, {q}unsigned char w, int x) \{ return {e}; } int main(void) \{ return f(5, 200, 7); }"
+  let objs := [("v", [5, 0, 0, 0]), ("w", [200]), ("x", [7, 0, 0, 0])]
+  surfTrace objs (f "volatile ") "f" == some (r, tr) &&
+    (surfTrace objs (f "") "f").map (·.2.isEmpty) == some (tr.isEmpty || !e.contains "volatile") &&
+    coreTrace .rv64 (f "volatile ") == some (r, tr) && coreTrace .rv32 (f "volatile ") == some (r, halves tr)
 
 -- volatile pointers: read, stored, and initialized while the program runs, with one
 -- access each (§5.1.2.3p6, §6.7.3p7). The event has the address that the pointer has,
