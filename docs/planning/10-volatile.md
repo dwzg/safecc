@@ -32,8 +32,17 @@ where it says "today", it means before step 1.
   the event has the encoding (`vseen`), as the elaborator accesses the object by the unsigned integer
   type of its size (`Elab.Fp.repr`: `QR.vloadF`, `QR.vstoreF`). In a register of a device such an access is
   undefined in the semantics. `op=`, `++` and `--` read the object once and store it once (`fput`), as
-  those on other floating objects do, with the object found as there (`lvWay`). Outside: `long double`, which
-  the compiler accesses in two halves.
+  those on other floating objects do, with the object found as there (`lvWay`).
+- **`long double`.** Each read and each store is two accesses of 8 bytes, the low half first (`vevents`; on RV32
+  each of them is two of 4). A read evaluates the lvalue once for each half (`Elab.ldLoad`) and puts the value together by
+  a call of `mk128` (`vjoin`, `FOp.ldc`), so the lvalue must have no side effect (`ldFree`: its form shows
+  none, and it reads no volatile object). A store (`ldAsg`, `ldPut`, `fpStepP`) keeps the value in `.wide` and the
+  address in `.place` and stores the halves through that. The lvalue is not evaluated again for the second
+  half: the first store may have changed what it reads, as in `p->self->q = x` where `q` and `self` are
+  members of one union. An earlier draft did evaluate it again; the proof asked for the reason why it
+  gives the same object, and there is none. Outside, and compiled with temporary objects: an lvalue with a side
+  effect or a volatile read, `E++` and `E--` (they would need a second object for a value), and
+  the initializer of an automatic object.
 - **Bit-fields** (`safecc.Front.Sem.VolBit`). `bfUnit` is the rule for the unit (below),
   written for the semantics on its own; `bfUnit_elab` proves that the elaborator has the same.
   A read is `unitGet`, an assignment `unitStore`, and `op=`, `++` and `--` are `unitUpd`; each makes
@@ -60,8 +69,8 @@ where it says "today", it means before step 1.
   program starts.
 
 Outside, and rejected by `lunit` (tests in `safecc_tests/Sem.lean`,
-`volOut`): volatile
-`long double`, anonymous volatile members; the volatile members of the value of an assignment or of `?:`
+`volOut`): a volatile
+`long double` in the cases above, anonymous volatile members; the volatile members of the value of an assignment or of `?:`
 (those of a call's value are read from the object that keeps it, `Ast.derefKept`);
 a list in a block that initializes a bit-field or a `long double` of a volatile
 object, and volatile compound literals; the postfix operators

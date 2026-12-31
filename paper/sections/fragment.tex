@@ -57,19 +57,20 @@ Pointers to functions & A function's name and \lean{&} of it as values,
   the function does not have the type of the call (§6.5.2.2p9). Outside:
   types without a prototype or with \lean{...}, \lean{&*f}, \lean{*f} in
   a constant initializer.\\
-Volatile objects & Of integer or pointer type, \lean{float} or \lean{double}: at file scope,
+Volatile objects & Of integer, pointer or floating type: at file scope,
   \lean{static}, automatic, members, elements, and through pointers; and the registers of devices, of
   integer type and as bit-fields. Each
   read and each store is an event of the source and of the core program
-  (§5.1.2.3p2, §6.7.3p7), once, also in \lean{op=}, \lean{++} and
+  (§5.1.2.3p2, §6.7.3p7; for a \lean{long double} one for each half), once, also in \lean{op=}, \lean{++} and
   \lean{--}; two unsequenced accesses to one object, as in \lean{v + v},
   are undefined. The initializer of an automatic one stores each scalar once, the zeros
   of those that a list leaves out too. A structure that is volatile or has a volatile member is
   read and stored as a whole by its bytes, which safecc defines to be no access to a
   volatile object (§6.7.3p7). An access to a volatile bit-field is one of
   its unit, the bytes of its declared type that contain it, or of a narrower one if another
-  member lies there. Outside: volatile \lean{long double}
-  objects, and bit-fields that the initializer list of an automatic volatile object sets.\\
+  member lies there. Outside: a volatile \lean{long double}
+  with \lean{E++} or \lean{E--}, that a declaration in a block initializes, or that an lvalue with a side effect
+  or a volatile read designates, and bit-fields that the initializer list of an automatic volatile object sets.\\
 Generic selections & \lean{_Generic}, whose controlling expression and other
   associations are not evaluated, as a value, an lvalue or the function of a
   call (§6.5.1.1); in static assertions, enumerators and sizes of arrays, if the

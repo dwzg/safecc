@@ -28,14 +28,14 @@ SEM = Path(__file__).resolve().parent.parent / "safecc/Front/Sem"
 EXPR = [
     ("Int.lean", "readInt"), ("Assign.lean", "writeInt"), ("BitField.lean", "bfRaw bfRead"),
     ("Ptr.lean", "readFlt readPtr readSV readDev readVol lconv padd pdiff pcmp"), ("PAssign.lean", "writeSV pstore stash unstash"),
-    ("PBase.lean", "pconv pToInt vrdMem qconv qnum qnumFor qconvN vget writeVol vput vasgn vasgnP vupd vupdP vupdT qmap vaStartRun qmapM qbin qseq settled qstore "
-     "qupd keepInt qvupd RUNOP fpConv fpBin fpUn qargsCons slotRun qtrailCons qcall qcallD callVia derefFn callRun "
+    ("PBase.lean", "pconv pToInt vrdMem RUNOP vjoin qconv qnum qnumFor qconvN vget writeVol vput vasgn vasgnP vupd vupdP vupdT qmap vaStartRun qmapM qbin qseq settled qstore "
+     "qupd keepInt qvupd fpConv fpBin fpUn qargsCons slotRun qtrailCons qcall qcallD callVia derefFn callRun "
      "ptrConvRun qtest condArm castRun bfStoreBytes qbfUpd qbfStore qbfStoreR qstashed qbfUpdR qbfPost "
      "qbfGet placed qbfPlaced qbfStoreP qbfUpdP qbfPlacedL qbfStoreL qbfUpdL qbfGetP qbfPostP"),
     ("VolBit.lean", "qoff unitAddr unitGet unitOld unitPut unitVal unitStore unitUpd qvbGet qvbBy updOf keepAt qvbStore qvbUpd qvbPost"),
     ("InitList.lean", "lstore lstep lat lzeroRun lzeros lstoreF lvalV lleafRun lleavesF linitF"),
     ("Fun.lean", "byteAt lbitS"),
-    ("PEff.lean", "aggVal fput fpStep fpAsg addrKept heldAt qvupdL qvupdBy fpAsgP fpAsgL fpAsgBy fpPostNew fpPostStep fpPostBy bfRhs keptF qbfNewF qbfUpdF flexAddr QRUN"),
+    ("PEff.lean", "aggVal fput fpStep addrKept ldHeld ldHalfPut ldPut ldAsg fpAsg heldAt qvupdL qvupdBy fpStepP fpAsgP fpAsgL fpAsgBy fpPostNew fpPostStep fpPostBy bfRhs keptF qbfNewF qbfUpdF flexAddr QRUN"),
 ]
 # Those that evaluate whole expressions.
 STMT = [
@@ -48,7 +48,7 @@ CALLS = ("qrun qbase qrunArgs qrunTrail qrunTab qrunGen qval qvalN qdisc peff pc
 
 # The functions that see the storage of the operations on floating types: they
 # take the fast one, `fstF`, after the identifiers in scope (`stored`).
-STORES = ("ptrConvRun castRun condArm lundefB lzeros lzerosI lleafRun lleavesF linitF fpStep fpAsg fpAsgP fpAsgL fpAsgBy fpPostNew "
+STORES = ("qconv qconvN vaStartRun fpStepP ptrConvRun castRun condArm lundefB lzeros lzerosI lleafRun lleavesF linitF fpStep fpAsg fpAsgP fpAsgL fpAsgBy fpPostNew "
           "fpPostStep fpPostBy bfRhs qbfNewF qbfUpdF " + " ".join(CALLS)).split()
 
 ATOM = r"(?:[\wσ.']+|\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\))"

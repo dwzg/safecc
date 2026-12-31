@@ -356,6 +356,13 @@ def ldHalf (dm : DataModel) (t : CType) (lv : Expr) (i : Nat) : Expr :=
   let p : Expr := .cast (.pointer {} t) (.pointer {} (.int .ullong)) (.addrOf lv)
   .deref (if i == 0 then p else .ptrAdd (.int .ullong) p (.intConst (ptrdiffKind dm) i))
 
+/-- The value of the volatile object of the type `t`, `long double`, that the core lvalue `lv`,
+without effects, designates: its two halves are read, the low one first, by one access each
+(§6.7.3p7, implementation-defined). -/
+def ldLoad (dm : DataModel) (t : CType) (lv : Expr) : Expr :=
+  .call (.function (Fp.coreTy t) [.int .ullong, .int .ullong] false) (.funcAddr (Fp.pre ++ "mk128"))
+    [.vload (.int .ullong) (ldHalf dm t lv 0), .vload (.int .ullong) (ldHalf dm t lv 1)]
+
 /-- The member `m` of the structure or union that `e` gives, by the core lvalue
 `b`, which notes `e` for a bit-field, if `e` has side effects by its form or `b`
 is not to be evaluated twice (`EV.src`, `effectFree`): the bytes of the bit-field
@@ -425,10 +432,10 @@ def rval (v : EV) : E EV := do
       -- a volatile `long double` is read as its two halves, the low one
       -- first (§6.7.3p7, implementation-defined)
       let dm := (← get).dm
+      -- an lvalue without effects is evaluated for each half
+      if effectFree v.e then return { e := ldLoad dm v.t v.e, t := v.t }
       let (pre, lv) ← onceLv v
-      let e ← fpCall "mk128" v.t [.int .ullong, .int .ullong]
-        [.vload (.int .ullong) (ldHalf dm v.t lv 0), .vload (.int .ullong) (ldHalf dm v.t lv 1)]
-      return { e := afterPre pre e, t := v.t }
+      return { e := afterPre pre (ldLoad dm v.t lv), t := v.t }
   | _ => err s!"an object of type {v.t} has no value"
 
 /-- An integer expression converted to kind `k` (§6.3.1.3). -/
@@ -1669,6 +1676,30 @@ def bitAssign (l : EV) (new : EV → E Expr) (post : Bool) (simple : Bool := fal
   return { e := (pre ++ (if keep then [] else [set]) ++ (if simple then rd else []) ++ stores).foldr (fun a acc => Expr.comma a acc)
              result, t := .int rk }
 
+/-- The store of the value in the elaborator's object `c` for one of type `long double` in the
+volatile object of this type, `t`, that the core lvalue `lv` designates, as it is read (`rval`): the halves
+are stored, the low one first, by one access each (§6.7.3p7, implementation-defined). The value is the one
+stored, which is not read back (§6.5.16p3). `lv` is evaluated for each half, the second time after
+the first store, which may change an object that the lvalue of the source reads, as `d` in
+`p->self->d = 1.0L` for a union: so `lv` reads the address where the elaborator keeps it. -/
+def ldPut (dm : DataModel) (t : CType) (c : Ident) (lv : Expr) : Expr :=
+  let half (i : Nat) : Expr :=
+    .vstore (.int .ullong) (ldHalf dm t lv i) (.load (.int .ullong) (ldHalf dm t (.var c) i))
+  .comma (half 0) (.comma (half 1) (.load t (.var c)))
+
+/-- The assignment of `x` to the volatile object of the type `t`, `long double`, that the core
+lvalue `lv`, without effects, designates (§6.5.16.1): `x` is kept in the elaborator's object `c` for such a value
+and then the address in the object `place` for one (`ldPut`). -/
+def ldAssign (dm : DataModel) (t : CType) (c place : Ident) (lv x : Expr) : Expr :=
+  let pt : CType := .pointer {} t
+  .comma (.assign t (.var c) x) (.comma (.assign pt (.var place) (.addrOf lv)) (ldPut dm t c (.deref (.load pt (.var place)))))
+
+/-- The elaborator's object for a value of type `long double` (`wideName`), if the function has it. -/
+def wideVar : E (Option Ident) := do
+  match ← lookupId wideName with
+  | some (.var c _ _) => return some c
+  | _ => return none
+
 /-- Simple assignment of a converted value (§6.5.16.1); `way` and `pn` as for
 `bitPlace`. -/
 def assignEV (l : EV) (r : Expr) (way : Sem.LvWay := .none) (pn : String := placeName) : E EV := do
@@ -1692,6 +1723,10 @@ def assignEV (l : EV) (r : Expr) (way : Sem.LvWay := .none) (pn : String := plac
     | none =>
       -- as it is read (`rval`): the two halves are stored, the low one first
       let dm := (← get).dm
+      if effectFree l.e then
+        if let some c ← wideVar then
+          if let some (.var place _ _) ← lookupId placeName then
+            return { e := ldAssign dm l.t c place l.e r, t := l.t }
       let (pre, lv) ← onceLv l
       let c ← tempVar l.t
       let val : Expr := .load l.t (.var c)
@@ -1864,6 +1899,13 @@ value. -/
 def fpUpdate (vol : Bool) (op : DataModel.ArithOp) (post : Bool) (fk : FloatKind) (t : CType) (lv y : Expr) :
     E (Option (Option Expr × Expr)) := do
   let some (st, rd) ← stashF fk | return none
+  -- a volatile `long double` is accessed by its halves, through an address that is kept (`fpPlaceOp`)
+  if vol && (fltRepr t).isNone then
+    let some c ← wideVar | return none
+    if post then return none
+    let dm := (← get).dm
+    let v ← fpArith op { e := ldLoad dm t lv, t := t } { e := rd, t := .float fk } none none
+    return some (some (st y), .comma (.assign t (.var c) (← convertTo t v "assignment")) (ldPut dm t c lv))
   let cur : Expr := accLoad vol t lv
   let v ← (if post then fpArith op { e := .comma (st cur) rd, t := t } { e := y, t := .float fk } none none
     else fpArith op { e := cur, t := t } { e := rd, t := .float fk } none none : E EV)
@@ -1922,11 +1964,13 @@ def fpAssignOp (op : DataModel.ArithOp) (post : Bool) (l r : EV) (way bway : Sem
     let (stash, r) ← keepRhs r
     return ← bitAssign l (new r) post (place := ← bitPlace l bway pn) (stash := stash) (first := bway == .before)
   let guard := (← get).guard
-  if l.volatile && (guard || (fltRepr l.t).isNone) then
+  -- a volatile `long double`, which is stored by its halves: its address is kept (`ldPut`)
+  let halves := l.volatile && (fltRepr l.t).isNone
+  if l.volatile && (guard || halves && (post || !effectFree l.e)) then
     let (stash, r) ← keepRhs r
     return ← volatileUpdate post l stash (new r)
   if !guard then
-    if way == .twice && effectFree l.e then
+    if way == .twice && effectFree l.e && !halves then
       let dm := (← get).dm
       let .float fk ← commonType l.t r.t | err "elaboration: fpAssignOp"
       let y ← arithConvC (.float fk) r (r.src.bind (Sem.fcVal dm))

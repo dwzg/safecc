@@ -1181,6 +1181,7 @@ theorem placeFor_withRet (σ : PEnv) (r : CType) : placeFor { σ with ret := r }
 theorem volPlace_withRet (σ : PEnv) (r : CType) : volPlace { σ with ret := r } = volPlace σ := rfl
 theorem nfId_withRet (σ : PEnv) (r : CType) : nfId { σ with ret := r } = nfId σ := rfl
 theorem fasgOk_withRet (σ : PEnv) (r : CType) : fasgOk { σ with ret := r } = fasgOk σ := fasgOk_congr rfl
+theorem widePtr_withRet (σ : PEnv) (r : CType) : widePtr { σ with ret := r } = widePtr σ := rfl
 theorem placePtr_withRet (σ : PEnv) (r : CType) : placePtr { σ with ret := r } = placePtr σ := rfl
 
 theorem stashPtr_withRet (σ : PEnv) (r : CType) : stashPtr { σ with ret := r } = stashPtr σ := rfl
@@ -1239,7 +1240,7 @@ theorem qty_ret (σ : PEnv) (r : CType) (e : Ast.Expr) : qty dm { σ with ret :=
     | (rw [qtyGen, qtyGen]; simp_all; done)
     | (rw [qtyTab, qtyTab]; simp_all; done)
     | (rw [qty, qty]; simp_all [castCl_ret, constFree_ret, nullConst_ret, callCl_ret,
-        voidNull_ret, bfOf_ret, bfOfV_withRet, unitPtr_withRet, bfAsg_ret, bfAsgA_ret, scratchPtr_withRet, placePtr_withRet, placeFor_withRet, volPlace_withRet, stashPtr_withRet, member_ret, flexOf_ret, rvMem_ret, rvCl_ret, fnDes_ret,
+        voidNull_ret, bfOf_ret, bfOfV_withRet, unitPtr_withRet, bfAsg_ret, bfAsgA_ret, scratchPtr_withRet, placePtr_withRet, placeFor_withRet, volPlace_withRet, stashPtr_withRet, widePtr_withRet, member_ret, flexOf_ret, rvMem_ret, rvCl_ret, fnDes_ret,
         tds_ret, lvWay_withRet, fasgOk_withRet, bfTo_withRet]; done)
     -- an assignment to a bit-field, one of two kinds (`bfL`, `bfLV`)
     | (simp only [qty, bfAsgA_ret, bfAsg_ret, bfTo_withRet, unitPtr_withRet, ↓reduceIte, *]; done)

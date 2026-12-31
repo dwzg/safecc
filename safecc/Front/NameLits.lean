@@ -972,6 +972,11 @@ def ValueUse.updVol (u : ValueUse) : Expr → Bool
   | .prefix _ l | .postfix _ l => u.vol && u.names.isVol l
   | _ => false
 
+/-- An assignment to what may be a volatile object of a floating type. -/
+def ValueUse.setsVol (u : ValueUse) : Expr → Bool
+  | .assign _ l _ => u.vol && u.names.isVol l && u.isFlt l
+  | _ => false
+
 mutual
 /-- Whether a list initializes an object that the statement declares (§6.7.9p16): it may have bit-fields. -/
 def listS : Stmt → Bool
@@ -1000,13 +1005,13 @@ unit has:
 - `unsigned long long .scratch;` (`Elab.scratchName`), for an assignment to a bit-field or the initialization of one
   (`Elab.bitAssign`), and for `op=`, `++` and `--` where a floating type (`Elab.stashF`) or a volatile object
   (`Elab.volatileOnce`) is involved;
-- `long double .wide;` (`Elab.wideName`), for `op=`, `++` and `--` with a floating type where there are values of this
-  type;
+- `long double .wide;` (`Elab.wideName`), for `op=`, `++` and `--` with a floating type, and an assignment to
+  a volatile object of one (`Elab.ldAssign`), where there are values of this type;
 - `unsigned long long .unit;` (`Elab.unitName`), for `op=`, `++` and `--` on a bit-field where there are volatile objects;
 - `void *.place;` (`Elab.placeName`), the address of an lvalue, for an assignment of the form `stepAsg` with a
-  floating type, of the form `memAsg` to a bit-field, and of the form `volAsg` to a volatile
-  object. The types of the operands decide whether it is used (`Elab.fpPlaceOp`, `Elab.bitPlace`, `Elab.volatilePlace`);
-  here the identifiers say what they may be (`KeepNames`).
+  floating type, of the form `memAsg` to a bit-field, of the form `volAsg` to a volatile
+  object, and to a volatile object of type `long double`. The types of the operands decide whether it is used (`Elab.fpPlaceOp`, `Elab.bitPlace`, `Elab.volatilePlace`,
+  `Elab.ldAssign`); here the identifiers say what they may be (`KeepNames`).
 They are automatic objects, so that each execution of the function has its own (§6.2.4p7), also one that
 interrupts another (§5.2.3). A function for which this decides that it needs none, and which needs one all the same, takes
 a temporary object (`Elab.scratchVar`). -/
@@ -1016,9 +1021,9 @@ def valueDecls (u : ValueUse) (l : Nat) (body : List BlockItem) : List BlockItem
   let decl (ss : List Spec) (x : String) : BlockItem := .decl l (.decl ss [⟨.mk [] (.ident x), none⟩])
   (if u.bit && (has u.setsBit || listB body || has fun | .compound .. => true | _ => false) || has u.updFlt || has u.updVol
     then [decl ull Elab.scratchName] else []) ++
-  ((if u.wide && has u.updFlt then [decl [.prim "long", .prim "double"] Elab.wideName] else []) ++
+  ((if u.wide && (has u.updFlt || has u.setsVol) then [decl [.prim "long", .prim "double"] Elab.wideName] else []) ++
    ((if u.bit && u.vol && has (fun e => updE e && u.setsBit e) then [decl ull Elab.unitName] else []) ++
-    (if has (fun e => stepAsg u.vol e && u.updFlt e) || u.bit && has (memAsg u.names.bitM u.flt) || u.vol && has (volAsg u.names)
+    (if has (fun e => stepAsg u.vol e && u.updFlt e) || u.bit && has (memAsg u.names.bitM u.flt) || u.vol && has (volAsg u.names) || u.wide && has u.setsVol
       then [.decl l (.decl [.prim "void"] [⟨.mk [[]] (.ident Elab.placeName), none⟩])] else [])))
 
 /-- A function definition with `valueDecls` and `keepDecls` at the start of its body. -/

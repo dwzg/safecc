@@ -246,4 +246,40 @@ def volInits : List (String × Int × Nat × Nat) := [
   (accesses .rv64 src).map (fun r => (r.1, r.2.length)) == some (v, n) &&
     (accesses .rv32 src).map (fun r => (r.1, r.2.length)) == some (v, k)
 
+/-! ## Volatile objects of type `long double` (§6.7.3p7)
+
+Each read and each store is two accesses of 8 bytes, the low half first, and on RV32 each of them two of 4. -/
+
+/-- Programs, with the value and the accesses on RV64: whether it is a store, the number of the half among those
+accessed before, the size and the bits. -/
+def volLds : List (String × Int × List (Bool × Nat × Nat × Int)) := [
+  ("volatile long double g = 3; int main(void) { return g; }\n", 3,
+    [(false, 0, 8, 0), (false, 1, 8, 0x4000800000000000)]),
+  -- the value of an assignment is not read back (§6.5.16p3)
+  ("volatile long double g; int main(void) { return (g = 1.1L) == 1.1L; }\n", 1,
+    [(true, 0, 8, 0x999999999999999a), (true, 1, 8, 0x3fff199999999999)]),
+  ("volatile long double g = 1, h; int main(void) { h = g; return 0; }\n", 0,
+    [(false, 0, 8, 0), (false, 1, 8, 0x3fff000000000000), (true, 2, 8, 0), (true, 3, 8, 0x3fff000000000000)]),
+  -- `op=` and `++` read the object once and store it once (§6.5.16.2p3, §6.5.3.1p2), whatever the right operand does
+  ("struct s { int x; volatile long double q; }; struct s a[2]; int i; int f(void) { i = 1; return 2; }\n\
+    int main(void) { a[i].q += f(); ++a[1].q; return i; }\n", 1,
+    [(false, 0, 8, 0), (false, 1, 8, 0), (true, 0, 8, 0), (true, 1, 8, 0x4000000000000000),
+      (false, 0, 8, 0), (false, 1, 8, 0x4000000000000000), (true, 0, 8, 0), (true, 1, 8, 0x4000800000000000)]),
+  -- the store of the first half changes the pointer that the lvalue reads
+  ("union u { volatile long double q; union u *self; }; int main(void) { union u v, *p = &v; v.self = &v; p->self->q = 2; return 0; }\n",
+    0, [(true, 0, 8, 0), (true, 1, 8, 0x4000000000000000)])]
+#guard volLds.all fun (src, r) => accesses .rv64 src == some r
+#guard volLds.all fun (src, v, evs) => (accesses .rv32 src).map (fun r => (r.1, r.2.length)) == some (v, 2 * evs.length)
+#guard (accesses .rv32 "volatile long double g = 1.1L; int main(void) { return g; }\n") ==
+  some (1, [(false, 0, 4, 0x9999999a), (false, 1, 4, 0x99999999), (false, 2, 4, 0x99999999), (false, 3, 4, 0x3fff1999)])
+
+/-- Whether the program is outside the fragment of the surface semantics, and compiled all the same. -/
+def compiledOnly (src : String) : Bool := (accesses .rv64 src).isNone &&
+  match Id.run (safecc.Front.parseFile .rv64 (fun _ => (none : Option String)) "t.c" src) with
+  | .ok tu => (Elab.elabProgram .rv64 [("t.c", tu)]).isOk
+  | .error _ => false
+-- an lvalue with a side effect or a volatile access, and the value before
+#guard ["*p++ = 1", "*p++ += 1", "return p[n]", "g++", "g--"].all fun e =>
+  compiledOnly ("volatile long double g, *p = &g; volatile int n; int main(void) { " ++ e ++ "; return 0; }\n")
+
 end SurfaceTests

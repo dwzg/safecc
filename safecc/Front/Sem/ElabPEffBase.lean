@@ -3,6 +3,7 @@ import safecc.Front.Sem.PEff
 import safecc.Front.Fp.Wrap
 import safecc.Front.Sem.ElabBitBase
 import safecc.Front.Sem.ElabPAssign
+import safecc.Front.Sem.LdHalves
 import safecc.Front.Sem.Order
 import safecc.Front.Sem.ElabEff
 import safecc.Front.Sem.ElabConst
@@ -763,7 +764,7 @@ theorem vloadRun_of {k : IntKind} {r : Mem → Except Err (SV × Mem × BFoot)} 
     vloadRun dm σ k r m = .ok (w, vrdMem dm (some (.lv (.int k) ⟨a, true⟩)) v w m1, f) := by
   obtain ⟨hx, n, hn⟩ := (lconv_int h2).2 rfl
   simp [vloadRun, qmapM, h1, vget, hx, hn, lift, Except.mapError, bind, Except.bind, pure,
-    Except.pure, vrdMem, vsize, vseen]
+    Except.pure, vrdMem, vevents, vsize, vseen]
 
 /-- A volatile load of the core language: one access (§6.7.3p7). -/
 theorem QR.vload (hs : Sane dm) (hc : ctx.dm = dm) (hdv : DevOk σ.pf ctx.platform) {k : IntKind} {ce : Expr}
@@ -796,7 +797,7 @@ theorem vloadPRun_of {q : Quals} {t : CType} {r : Mem → Except Err (SV × Mem 
     simp only [hx, Functor.map, Except.map, Except.ok.injEq] at h2
     subst h2
     simp [vloadPRun, qmapM, h1, hx, lift, Except.mapError, bind, Except.bind, pure, Except.pure, vrdMem,
-      vsize, vseen, SV.toPtr_ptr]
+      vevents, vsize, vseen, SV.toPtr_ptr]
 
 /-- A volatile load of a pointer of the core language: one access (§6.7.3p7), which is
 observed with the address, and whose value keeps the provenance (TS 6010). -/
@@ -846,7 +847,7 @@ theorem vloadFRun_of {k : FloatKind} {rk : IntKind} (hk : Elab.Fp.repr k = some 
     subst h2
     cases k <;> cases hk <;>
       simp [vloadFRun, qmapM, h1, hx, lift, Except.mapError, bind, Except.bind, pure, Except.pure, vrdMem,
-        vsize, vseen, SV.toBits]
+        vevents, vsize, vseen, SV.toBits]
 
 /-- The core reads a floating object as the integer of its encoding. -/
 theorem loadVal_fltI (hs : PSane dm) (hc : ctx.dm = dm) {k : FloatKind} {rk : IntKind}
@@ -4080,7 +4081,7 @@ theorem qty_wf : ∀ (e : Ast.Expr) {c : Cl}, qty dm σ e = some c → c.WFx σ.
     simp only [qty, hr, Bool.false_eq_true, ↓reduceIte] at h
     split at h
     · split at h
-      · rename_i ho; cases h; exact Cl.WF.x (c := .lv _ _) (Bool.and_eq_true_iff.1 ho)
+      · rename_i ho; cases h; exact .of ho
       · cases h
     · split at h
       · cases h; rfl
@@ -4111,8 +4112,8 @@ theorem qty_wf : ∀ (e : Ast.Expr) {c : Cl}, qty dm σ e = some c → c.WFx σ.
           · split at h
             · rename_i ho
               cases h
-              rw [Bool.and_eq_true, opTy, Bool.or_comm] at ho
-              exact ho
+              rw [Bool.and_eq_true, Bool.and_eq_true, opTy, Bool.or_comm] at ho
+              exact ho.1
             · split at h
               · rename_i ho
                 cases h
@@ -4144,10 +4145,10 @@ theorem qty_wf : ∀ (e : Ast.Expr) {c : Cl}, qty dm σ e = some c → c.WFx σ.
     split at h
     · split at h
       · split at h
-        · rename_i ho; cases h; exact Cl.WF.x (c := .lv _ _) (Bool.and_eq_true_iff.1 ho)
+        · rename_i ho; cases h; exact .of (Bool.and_eq_true_iff.1 ho).1
         · cases h
       · split at h
-        · rename_i ho; cases h; exact Cl.WF.x (c := .lv _ _) (Bool.and_eq_true_iff.1 ho)
+        · rename_i ho; cases h; exact .of (Bool.and_eq_true_iff.1 ho).1
         · cases h
       · cases h
     · cases h
@@ -4299,7 +4300,7 @@ theorem qty_wf : ∀ (e : Ast.Expr) {c : Cl}, qty dm σ e = some c → c.WFx σ.
       | (cases h; done)
       | (rename_i ho; cases h; first
         | rfl
-        | exact Cl.WF.x (c := .lv _ _) (Bool.and_eq_true_iff.1 ho)
+        | exact .of (Bool.and_eq_true_iff.1 ho).1
         | exact ⟨by simp [flexTy, (Bool.and_eq_true_iff.1 (Bool.and_eq_true_iff.1 ho).1).1],
             (Bool.and_eq_true_iff.1 (Bool.and_eq_true_iff.1 ho).1).2⟩)
       | (rcases rvCl_some _ _ h with ⟨o, t, hr, rfl⟩ | ⟨-, b, -, rfl⟩
@@ -4366,7 +4367,7 @@ theorem qty_wf : ∀ (e : Ast.Expr) {c : Cl}, qty dm σ e = some c → c.WFx σ.
     rename_i ho
     simp only [Bool.and_eq_true, Bool.not_eq_true'] at ho
     cases h
-    exact Cl.WF.x (c := .lv _ _) ⟨ho.1.1, volTy_none ho.1.2⟩
+    exact Cl.WF.x (c := .lv _ _) ⟨ho.1.1, ho.1.2⟩
   | .trailing _ _, c, h => by
     simp only [qty] at h
     repeat' split at h
@@ -4375,7 +4376,7 @@ theorem qty_wf : ∀ (e : Ast.Expr) {c : Cl}, qty dm σ e = some c → c.WFx σ.
     obtain ⟨vs, rfl⟩ := qty_string dm σ h
     simp only [qty] at h
     repeat' split at h
-    all_goals first | (cases h; done) | (cases h; exact Cl.WF.x (c := .lv _ _) ⟨‹_›, volTy_none rfl⟩)
+    all_goals first | (cases h; done) | (cases h; exact Cl.WF.x (c := .lv _ _) ⟨‹_›, rfl⟩)
   | .generic c0 as, _, h => by
     simp only [qty] at h
     repeat' split at h
@@ -4749,25 +4750,233 @@ theorem convertTo_vptr {v : EV} {q r : Quals} {a b : CType}
     simp only [convertTo, ht, hn, hc, hq', hne', Bool.not_true, Bool.false_eq_true, ↓reduceIte,
       pure, StateT.pure, Except.pure]
 
+/-- An evaluation that changes nothing (§5.1.2.3p2): it leaves the memory as
+it is, and gives the same in a memory that reads as it did (`Reads`) at the
+bytes it reads. -/
+def Quiet (r : Mem → Except Err (SV × Mem × BFoot)) : Prop :=
+  ∀ m v m' fp, r m = .ok (v, m', fp) → m' = m ∧ ∀ M, Reads m M fp.rd → r M = .ok (v, M, fp)
+
+/-- An evaluation by `r` leaves the memory `m1`, and gives the same again there, also after accesses to
+volatile objects. -/
+def Twice (r : Mem → Except Err (SV × Mem × BFoot)) : Prop :=
+  ∀ m v m1 f, r m = .ok (v, m1, f) → ∀ es, r (emitEv m1 es) = .ok (v, emitEv m1 es, f)
+
+theorem Quiet.twice {r : Mem → Except Err (SV × Mem × BFoot)} (h : Quiet r) : Twice r := by
+  intro m v m1 f h1 es
+  obtain ⟨rfl, h2⟩ := h _ _ _ _ h1
+  exact h2 _ (Reads.emit _ _ _)
+
+/-- What the elaborator and the semantics have to do with an lvalue that designates a volatile
+`long double` (`ldFree`), which is evaluated once for each half that is read (`Elab.rval`): it has no effects. -/
+def LdTwice (e : Expr) (r : Mem → Except Err (SV × Mem × BFoot)) (t : CType) (vq : Bool) : Prop :=
+  ldVol t vq = true → effectFree e = true ∧ Twice r
+
+theorem LdTwice.nld {e : Expr} {r : Mem → Except Err (SV × Mem × BFoot)} {t : CType} {vq : Bool} (h : ldVol t vq = false) :
+    LdTwice e r t vq := fun h1 => by rw [h] at h1; cases h1
+
+/-- The value of an lvalue that is no volatile `long double` is put together by no operation. -/
+theorem vjoin_nld {st : FpStore} {c : Option Cl} (h : ∀ t q, c = some (.lv t q) → ldVol t q.volatile = false) (w : SV) (m : Mem) :
+    vjoin dm st c w m = .ok m := by
+  unfold vjoin
+  split
+  · rename_i hv
+    unfold vty at hv
+    split at hv
+    · rename_i t b
+      have := h _ _ rfl
+      split at hv <;> cases hv
+      cases this
+    · cases hv
+  · rfl
+
+/-- 1 is a value of `ptrdiff_t` (§7.20.3p2). -/
+theorem one_pd (hs : PSane dm) : dm.inRange (ptrdiffKind dm) 1 := by
+  have h : ∀ k : IntKind, k ≠ .bool → dm.inRange k 1 := by
+    intro k hk
+    have hw : 8 ≤ dm.width k := by
+      have := hs.sane.pos k
+      cases k <;> first | exact absurd rfl hk | (simp only [DataModel.width, DataModel.charBit]; omega)
+    have h1 : 2 ^ 7 ≤ 2 ^ (dm.width k - 1) := Nat.pow_le_pow_right (by decide) (by omega)
+    have h2 : 2 ^ 8 ≤ 2 ^ dm.width k := Nat.pow_le_pow_right (by decide) hw
+    have h1' : (2 : Int) ^ 7 ≤ (2 : Int) ^ (dm.width k - 1) := by exact_mod_cast h1
+    have h2' : (2 : Int) ^ 8 ≤ (2 : Int) ^ dm.width k := by exact_mod_cast h2
+    simp only [DataModel.inRange, DataModel.minValue, DataModel.maxValue]
+    split <;> omega
+  refine h _ fun h1 => ?_
+  have h2 := hs.signed
+  rw [show pdKind dm = .bool from h1] at h2
+  cases h2
+
+/-- The conversion of an lvalue that is no volatile `long double`. -/
+theorem qconv_nld {c : Option Cl} (hn : ∀ t q, c = some (.lv t q) → ldVol t q.volatile = false) {v w : SV} {m m' : Mem}
+    {f f' : BFoot} (h : qconv dm σ c (v, m, f) = .ok (w, m', f')) : lconv dm σ m c v = .ok w ∧ m' = vrdMem dm c v w m := by
+  unfold qconv at h
+  obtain ⟨w', h2, h⟩ := qbind_ok.1 h
+  rw [vjoin_nld hn] at h
+  cases h
+  exact ⟨lift_eq_ok.1 h2, rfl⟩
+
+/-- A step of no elements is none (§6.5.6p8). -/
+theorem padd_zero {m : Mem} {t : CType} {p : Pointer} {v : SV} (h : padd dm σ m t p 0 = .ok v) : v = .ptr p := by
+  unfold padd at h
+  obtain ⟨q, hq, rfl⟩ := map_okE h
+  rcases Mem.move_ok hq with ⟨-, rfl⟩ | h
+  · simp
+  · rw [(Mem.ptrAdd_sum h).1]; simp
+
+/-- The half `i` of the object of type `long double` that the core lvalue `ce` designates (`Elab.ldHalf`): `ce`, the
+conversion of the pointer (§6.3.2.3p7) and the step to the half (§6.5.6p8). -/
+theorem QL.ldHalf (hs : PSane dm) (hc : ctx.dm = dm) {ce : Expr} {r : Mem → Except Err (SV × Mem × BFoot)}
+    (h : QL dm ctx env ce r) {i : Nat} (hi : i = 0 ∨ i = 1) :
+    QL dm ctx env (Elab.ldHalf dm (.float .longDouble) ce i) (fun m => do
+      let (v, m1, f) ← r m
+      let a ← lift (pconv dm σ.tags (.int .ullong) m1 v)
+      let b ← lift (padd dm σ m1 (.int .ullong) a.toPtr (i : Int))
+      pure (b, m1, f)) := by
+  have hsz : dm.sizeOf .ullong = 8 := by simp [DataModel.sizeOf, hs.i64]
+  have hE : ∀ E : TypeEnv, sizeAlign dm E (.int .ullong) = some (8, 8) := fun E => by simp [sizeAlign, hsz]
+  have h0 := QR.ptrCast (E := σ.tags) (q := {}) (t := .int .ullong) hc (by rw [hE, hE])
+    (QR.addrOf (q := {}) (t := .float .longDouble) h) (.pointer {} (.float .longDouble))
+  rcases hi with rfl | rfl
+  · refine (QL.deref h0).mono fun m hm v m' fp hv => ?_
+    obtain ⟨⟨v1, m1, f⟩, g1, hv⟩ := qbind_ok.1 hv
+    obtain ⟨a, g2, hv⟩ := qbind_ok.1 hv
+    obtain ⟨b, g3, hv⟩ := qbind_ok.1 hv
+    cases hv
+    obtain ⟨p, rfl, -⟩ := h m hm _ _ _ g1
+    have ga := pconv_ptr (lift_eq_ok.1 g2)
+    subst ga
+    cases padd_zero (lift_eq_ok.1 g3)
+    exact ⟨_, qmap_of g1 (lift_eq_ok.1 g2)⟩
+  · have h1 := QR.ptrAdd (σ := σ) (a := 8) hc (by rw [hc, hE]; simp [szOf, hE]) h0
+      (QR.const (env := env) (ctx := ctx) (dm := dm) hc (k := ptrdiffKind dm) (x := 1) (one_pd hs))
+    refine (QL.deref h1).mono fun m hm v m' fp hv => ?_
+    obtain ⟨⟨v1, m1, f⟩, g1, hv⟩ := qbind_ok.1 hv
+    obtain ⟨a, g2, hv⟩ := qbind_ok.1 hv
+    obtain ⟨b, g3, hv⟩ := qbind_ok.1 hv
+    cases hv
+    exact ⟨_, qbin_of (v2 := .int 1) (f2 := {}) (qmap_of g1 (lift_eq_ok.1 g2)) (qnum_of (v := .int 1) rfl rfl)
+      (lift_eq_ok.1 g3) (by simp [BFoot.clash, meets])⟩
+
+/-- The value of a volatile `long double` that `r` gives, an evaluation without effects: its halves are read, the low
+one first, and put together (`Elab.ldLoad`, §6.7.3p7). -/
+theorem QR.ldLoad (hs : PSane dm) (hc : ctx.dm = dm) (hdv : DevOk σ.pf ctx.platform) (hst : StoreOk ctx σ.fst) {ce : Expr}
+    {r : Mem → Except Err (SV × Mem × BFoot)} (hq : Twice r) (h : QL dm ctx env ce r) {a : Bool} :
+    QR dm ctx env (Elab.ldLoad dm (.float .longDouble) ce) (.float .longDouble)
+      (fun m => r m >>= qconv dm σ (some (.lv (.float .longDouble) ⟨a, true⟩))) := by
+  have hw : dm.width .ullong = 64 := by simp [DataModel.width, DataModel.sizeOf, hs.i64, DataModel.charBit]
+  have hsz : dm.sizeOf .ullong = 8 := by simp [DataModel.sizeOf, hs.i64]
+  have hE : ∀ E : TypeEnv, sizeAlign dm E (.int .ullong) = some (8, 8) := fun E => by simp [sizeAlign, hsz]
+  have h0 := QR.ptrCast (E := σ.tags) (q := {}) (t := .int .ullong) hc (by rw [hE, hE])
+    (QR.addrOf (q := {}) (t := .float .longDouble) h) (.pointer {} (.float .longDouble))
+  have h1 := QR.ptrAdd (σ := σ) (a := 8) hc (by rw [hc, hE]; simp [szOf, hE]) h0
+    (QR.const (env := env) (ctx := ctx) (dm := dm) hc (k := ptrdiffKind dm) (x := 1) (one_pd hs))
+  have l0 := QR.vload (σ := σ) hs.sane hc hdv (k := .ullong) (QL.deref h0)
+  have l1 := QR.vload (σ := σ) hs.sane hc hdv (k := .ullong) (QL.deref h1)
+  refine (QR.fpCall (r := .float .longDouble) (T := fTy .longDouble) (name := "mk128") (ts := [.int .ullong, .int .ullong])
+    (o := fun vs => .ldc ((vs.headD (.int 0)).toInt.toNat + 2 ^ 64 * ((vs.drop 1).headD (.int 0)).toInt.toNat))
+    (args := fun vs => [(vs.headD (.int 0)).toInt, ((vs.drop 1).headD (.int 0)).toInt])
+    hc (QArgs.two l0 l1) (fun vs hf => ?_) (fun vs x hf hx => ?_)).mono fun m hm w m' fp hv => ?_
+  · match vs, hf with
+    | [v1, v2], hf =>
+      obtain ⟨x, rfl, hx⟩ := hf.1.int rfl
+      obtain ⟨y, rfl, hy⟩ := hf.2.1.int rfl
+      simp only [DataModel.inRange, DataModel.minValue, DataModel.maxValue, hw, show dm.isSigned .ullong = false from rfl,
+        Bool.false_eq_true, ↓reduceIte] at hx hy
+      refine ⟨?_, rfl⟩
+      simp only [FOp.callOf, List.headD, List.drop, SV.toInt, Option.some.injEq, Prod.mk.injEq, true_and,
+        List.cons.injEq, and_true]
+      omega
+  · match vs, hf with
+    | [v, w], hf =>
+      obtain ⟨x', rfl, hx'⟩ := hf.1.int rfl
+      obtain ⟨y, rfl, hy⟩ := hf.2.1.int rfl
+      simp only [DataModel.inRange, DataModel.minValue, DataModel.maxValue, hw, show dm.isSigned .ullong = false from rfl,
+        Bool.false_eq_true, ↓reduceIte] at hx' hy
+      cases hx
+      refine ⟨⟨rfl, ?_⟩, rfl⟩
+      simp only [List.headD, List.drop, SV.toInt, fltSize]
+      omega
+  · obtain ⟨⟨v, m1, f⟩, g1, hv⟩ := qbind_ok.1 hv
+    unfold qconv at hv
+    obtain ⟨w', g2, hv⟩ := qbind_ok.1 hv
+    obtain ⟨m2, g3, hv⟩ := qbind_ok.1 hv
+    cases hv
+    obtain ⟨p, rfl, -⟩ := h m hm _ _ _ g1
+    replace g2 := lift_eq_ok.1 g2
+    simp only [lconv, SV.toPtr_ptr] at g2
+    obtain ⟨b, hb, rfl⟩ := map_okE g2
+    obtain ⟨hlt, hal, ⟨id, hid⟩, r0, r1, hadd⟩ := readFlt_halves hs hb
+    -- the memory after the first access
+    let mA := emitEv m1 (Interp.accessEvents dm.sizeofPointer .vread p.addr 8 ((b % 2 ^ 64 : Nat) : Int))
+    have gA := hq _ _ _ _ g1 (Interp.accessEvents dm.sizeofPointer .vread p.addr 8 ((b % 2 ^ 64 : Nat) : Int))
+    have cv : ∀ M, pconv dm σ.tags (.int .ullong) M (.ptr p) = .ok (.ptr p) := fun M => by
+      simp only [pconv, hE]
+      rw [if_neg (by rintro ⟨-, -, h⟩; exact h hal)]
+      rfl
+    have rd : ∀ (M : Mem) (P : Pointer) (x : Nat), (∃ id, P.prov = .alloc id) → readInt dm M .ullong P = .ok (x : Int) →
+        lconv dm σ M (some (.lv (.int .ullong) ⟨false, true⟩)) (.ptr P) = .ok (.int x) := by
+      rintro M P x ⟨i, hi⟩ hr
+      simp [lconv, SV.toPtr_ptr, readVol, devAt, hi, readSV_plain (k := .ullong) rfl, hr, Except.map, SV.num, bind, Except.bind, pure, Except.pure]
+    have e0 := vloadRun_of (σ := σ) (a := false) (qmap_of g1 (cv m1)) (rd m1 p _ ⟨id, hid⟩ r0)
+    have hp : padd dm σ mA (.int .ullong) p 1 = .ok (.ptr { p with addr := p.addr + 8 }) := by
+      unfold padd
+      rw [show szOf dm σ.tags (.int .ullong) = 8 by simp [szOf, hE], Mem.move_of (show mA.ptrAdd p 1 8 = _ from hadd)]
+      rfl
+    have hcl : f.clash {} = false := by simp [BFoot.clash, meets]
+    have hb1 : qbin (qmap r fun m v => pconv dm σ.tags (.int .ullong) m v) (qnum fun m => .ok (.int 1, m, {}))
+        (fun m v1 v2 => padd dm σ m (.int .ullong) v1.toPtr v2.toInt) mA =
+          .ok (.ptr { p with addr := p.addr + 8 }, mA, f.union {}) :=
+      qbin_of (qmap_of gA (cv mA)) (qnum_of (v := .int 1) rfl rfl) hp hcl
+    have e1 := vloadRun_of (σ := σ) (a := false) hb1 (rd mA { p with addr := p.addr + 8 } _ ⟨id, hid⟩ r1)
+    simp only [vjoin, vty_f] at g3
+    rcases g3' : runOp dm σ.fst (.ldc (SV.flt .longDouble b).toBits) (vrdMem dm (some (.lv (.float .longDouble) ⟨a, true⟩)) (.ptr p)
+        (.flt .longDouble b) m1) with _ | ⟨v3, m3⟩ <;> rw [g3'] at g3 <;> cases g3
+    obtain ⟨x3, g4, rfl⟩ := runOp_ok.1 g3'
+    have g5 := fpRun_le hst g4
+    have hx3 : x3 = .flt .longDouble b := by
+      have := fpRun_val g5
+      cases this; rfl
+    subst hx3
+    have hsum : b % 2 ^ 64 + 2 ^ 64 * (b / 2 ^ 64) = b := Nat.mod_add_div ..
+    -- the memory after the second access
+    let mB := emitEv mA (Interp.accessEvents dm.sizeofPointer .vread (p.addr + 8) 8 ((b / 2 ^ 64 : Nat) : Int))
+    have mm : ∀ (M : Mem) (P : Pointer) (x : Nat), vrdMem dm (some (.lv (.int .ullong) ⟨false, true⟩)) (.ptr P) (.int x) M =
+        emitEv M (Interp.accessEvents dm.sizeofPointer .vread P.addr 8 (x : Int)) := fun M P x => by
+      simp only [vrdMem, vty_int, vevents, vsize, hsz, vseen, SV.toInt, SV.toPtr_ptr]
+    rw [mm] at e0 e1
+    have hm3 : vrdMem dm (some (.lv (.float .longDouble) ⟨a, true⟩)) (.ptr p) (.flt .longDouble b) m1 = mB := by
+      simp only [vrdMem, vty_f, vevents, vseen, SV.toBits, SV.toPtr_ptr, mB, mA, emitEv, List.append_assoc, Int.natCast_ediv,
+        Int.natCast_emod]
+      rfl
+    rw [hm3] at g5
+    refine ⟨_, qbind_ok.2 ⟨([.int ((b % 2 ^ 64 : Nat) : Int), .int ((b / 2 ^ 64 : Nat) : Int)], mB, _),
+      qbind_ok.2 ⟨(.int ((b % 2 ^ 64 : Nat) : Int), mA, f), e0, qbind_ok.2 ⟨(.int ((b / 2 ^ 64 : Nat) : Int), mB, f.union {}), ?_, rfl⟩⟩, qbind_ok.2 ⟨(.flt .longDouble b, m3), runOp_ok.2 ⟨.flt .longDouble b, ?_, rfl⟩, rfl⟩⟩⟩
+    · exact e1
+    · simpa only [List.headD, List.drop, SV.toInt, SV.toBits, Int.toNat_natCast, hsum] using g5
+
 /-- What the elaborator gives for an expression of the fragment of
 classification `c`: the state kept, the flags of `c`, and a core
-expression that refines the surface semantics (`qrun`). -/
+expression that refines the surface semantics (`qrun`); one that designates a volatile
+`long double` may be evaluated twice (`LdTwice`). -/
 def QRes (dm : DataModel) (σ : PEnv) (ctx : Ctx Stmt) (env : C.Env) (e : Ast.Expr) (s : Elab.St)
     (v : EV) (s' : Elab.St) : Cl → Prop
   | .lv t q => PKeeps s s' ∧ v.fn = false ∧ v.bits = none ∧ v.lv = true ∧ v.t = t ∧
-      v.const = q.const ∧ v.volatile = q.volatile ∧ QL dm ctx env v.e (fun m => qrun dm σ m e)
+      v.const = q.const ∧ v.volatile = q.volatile ∧ QL dm ctx env v.e (fun m => qrun dm σ m e) ∧
+      LdTwice v.e (fun m => qrun dm σ m e) t q.volatile
   | .rv t => PKeeps s s' ∧ v.fn = false ∧ v.lv = false ∧ NVOk e v = true ∧ v.t = t ∧
       QR dm ctx env v.e t (fun m => qrun dm σ m e)
 
 theorem qval_ok {e : Ast.Expr} {m m' : Mem} {w : SV} {fp : BFoot}
-    (h : qval dm σ m e = .ok (w, m', fp)) :
+    (hn : ∀ t q, qty dm σ e = some (.lv t q) → ldVol t q.volatile = false) (h : qval dm σ m e = .ok (w, m', fp)) :
     ∃ v m1 f, qrun dm σ m e = .ok (v, m1, f) ∧ lconv dm σ m1 (qty dm σ e) v = .ok w ∧
       m' = vrdMem dm (qty dm σ e) v w m1 := by
   unfold qval at h
   obtain ⟨⟨v, m1, f⟩, h1, h⟩ := qbind_ok.1 h
   unfold qconv at h
   obtain ⟨w', h2, h⟩ := qbind_ok.1 h
-  simp only [pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
+  rw [vjoin_nld hn] at h
+  simp only [bind, Except.bind, pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
   obtain ⟨rfl, rfl, -⟩ := h
   exact ⟨v, m1, f, h1, lift_ok h2, rfl⟩
 
@@ -4787,12 +4996,12 @@ theorem rval_qval (hs : PSane dm) (hc : ctx.dm = dm) {e : Ast.Expr} {c : Cl} {s 
   | rv t =>
     obtain ⟨-, hf, hl, hn, ht, hr⟩ := h
     refine ⟨v, rval_plain hf hl, hl, hf, hn, ht, hr.mono fun m _ w m' fp hw => ?_⟩
-    obtain ⟨v, m1, f, h1, h2, rfl⟩ := qval_ok hw
+    obtain ⟨v, m1, f, h1, h2, rfl⟩ := qval_ok (by rw [hp]; rintro _ _ ⟨⟩; all_goals first | rfl | exact ldVol_nv) hw
     simp only [hp, lconv, pure, Except.pure, Except.ok.injEq] at h2
     subst h2
     exact ⟨f, by simpa [hp, vrdMem] using h1⟩
   | lv t q =>
-    obtain ⟨-, hf, hb, hl, ht, hq, hvol, hr⟩ := h
+    obtain ⟨-, hf, hb, hl, ht, hq, hvol, hr, htw⟩ := h
     obtain ⟨hw, hvt⟩ := hw
     cases t with
     | int k =>
@@ -4803,14 +5012,14 @@ theorem rval_qval (hs : PSane dm) (hc : ctx.dm = dm) {e : Ast.Expr} {c : Cl} {s 
         refine ⟨{ e := .vload (.int k) v.e, t := .int k }, ?_, rfl, rfl, rfl, rfl, ?_⟩
         · unfold rval; simp [hf, hl, hb, ht, hvol, pure, StateT.pure, Except.pure]
         · refine (QR.vload hs.sane hc ha.dev hr).mono fun m _ w m' fp hw => ?_
-          obtain ⟨v, m1, f, h1, h2, rfl⟩ := qval_ok hw
+          obtain ⟨v, m1, f, h1, h2, rfl⟩ := qval_ok (by rw [hp]; rintro _ _ ⟨⟩; all_goals first | rfl | exact ldVol_nv) hw
           rw [hp] at h2 ⊢
           exact ⟨f, vloadRun_of (σ := σ) h1 h2⟩
       | false =>
       refine ⟨{ e := .load (.int k) v.e, t := .int k }, ?_, rfl, rfl, rfl, rfl, ?_⟩
       · unfold rval; simp [hf, hl, hb, ht, hvol, pure, StateT.pure, Except.pure]
       · refine (QR.load_int hs.sane hc hr).mono fun m _ w m' fp hw => ?_
-        obtain ⟨v, m1, f, h1, h2, rfl⟩ := qval_ok hw
+        obtain ⟨v, m1, f, h1, h2, rfl⟩ := qval_ok (by rw [hp]; rintro _ _ ⟨⟩; all_goals first | rfl | exact ldVol_nv) hw
         rw [hp] at h2
         replace h2 := (lconv_int h2).1 rfl
         exact ⟨f, by simpa [hp, vrdMem] using qmap_of h1 h2⟩
@@ -4822,21 +5031,21 @@ theorem rval_qval (hs : PSane dm) (hc : ctx.dm = dm) {e : Ast.Expr} {c : Cl} {s 
         refine ⟨{ e := .vload (.pointer q' u) v.e, t := .pointer q' u }, ?_, rfl, rfl, rfl, rfl, ?_⟩
         · unfold rval; simp [hf, hl, hb, ht, hvol, pure, StateT.pure, Except.pure]
         · refine (QR.vloadP hc hr).mono fun m _ w m' fp hw => ?_
-          obtain ⟨v, m1, f, h1, h2, rfl⟩ := qval_ok hw
+          obtain ⟨v, m1, f, h1, h2, rfl⟩ := qval_ok (by rw [hp]; rintro _ _ ⟨⟩; all_goals first | rfl | exact ldVol_nv) hw
           rw [hp] at h2 ⊢
           exact ⟨f, vloadPRun_of (σ := σ) h1 h2⟩
       | false =>
       refine ⟨{ e := .load (.pointer q' u) v.e, t := .pointer q' u }, ?_, rfl, rfl, rfl, rfl, ?_⟩
       · unfold rval; simp [hf, hl, hb, ht, hvol, pure, StateT.pure, Except.pure]
       · refine (QR.load_ptr hc hr).mono fun m _ w m' fp hw => ?_
-        obtain ⟨v, m1, f, h1, h2, rfl⟩ := qval_ok hw
+        obtain ⟨v, m1, f, h1, h2, rfl⟩ := qval_ok (by rw [hp]; rintro _ _ ⟨⟩; all_goals first | rfl | exact ldVol_nv) hw
         simp only [hp, lconv] at h2
         exact ⟨f, by simpa [hp, vrdMem] using qmap_of h1 h2⟩
     | array u n =>
       refine ⟨{ e := .decay v.e, t := .pointer q.quals u }, ?_, rfl, rfl, rfl, rfl, ?_⟩
       · unfold rval; simp [hf, hl, hb, ht, hvol, hq, pure, StateT.pure, Except.pure]
       · refine (QR.decay hr).mono fun m _ w m' fp hw => ?_
-        obtain ⟨v, m1, f, h1, h2, rfl⟩ := qval_ok hw
+        obtain ⟨v, m1, f, h1, h2, rfl⟩ := qval_ok (by rw [hp]; rintro _ _ ⟨⟩; all_goals first | rfl | exact ldVol_nv) hw
         simp only [hp, lconv, pure, Except.pure, Except.ok.injEq] at h2
         subst h2
         exact ⟨f, by simpa [hp, vrdMem] using h1⟩
@@ -4852,7 +5061,7 @@ theorem rval_qval (hs : PSane dm) (hc : ctx.dm = dm) {e : Ast.Expr} {c : Cl} {s 
         simp [hf, hl, hb, ht, pure, StateT.pure, Except.pure, isComplete, bind, StateT.bind,
           get, getThe, MonadStateOf.get, StateT.get, Except.bind, ha.dm, ha.tenv, hsa]
       · refine (QR.load_agg (by rw [hc]; exact sizeAlign_ext ha.ctenv _ hsa) hr).mono fun m _ w m' fp hw => ?_
-        obtain ⟨v, m1, f, h1, h2, rfl⟩ := qval_ok hw
+        obtain ⟨v, m1, f, h1, h2, rfl⟩ := qval_ok (by rw [hp]; rintro _ _ ⟨⟩; all_goals first | rfl | exact ldVol_nv) hw
         simp only [hp, lconv, hsa] at h2
         exact ⟨f, by simpa [hp, vrdMem] using qmap_of h1 h2⟩
     | float k =>
@@ -4860,21 +5069,31 @@ theorem rval_qval (hs : PSane dm) (hc : ctx.dm = dm) {e : Ast.Expr} {c : Cl} {s 
       cases qv with
       | true =>
         -- a volatile object: one access (§6.7.3p7)
+        by_cases hk : k = .longDouble
+        · -- (or two, one for each half)
+          subst hk
+          obtain ⟨hfree, hqu⟩ := htw rfl
+          refine ⟨{ e := Elab.ldLoad dm (.float .longDouble) v.e, t := .float .longDouble }, ?_, rfl, rfl, rfl, rfl, ?_⟩
+          · unfold rval
+            simp [hf, hl, hb, ht, hvol, Elab.Fp.repr, hfree, ha.dm, pure, StateT.pure, Except.pure, bind, StateT.bind, get,
+              getThe, MonadStateOf.get, StateT.get, Except.bind]
+          · refine (QR.ldLoad hs hc ha.dev ha.fst hqu hr (a := qc)).mono fun m _ w m' fp hw => ⟨fp, ?_⟩
+            rwa [← hp]
         obtain ⟨rk, hrk⟩ : ∃ rk, Elab.Fp.repr k = some rk := by
           cases k with
-          | longDouble => simp [volTy] at hvt
+          | longDouble => exact absurd rfl hk
           | _ => exact ⟨_, rfl⟩
         refine ⟨{ e := .vload (.int rk) v.e, t := .float k }, ?_, rfl, rfl, rfl, rfl, ?_⟩
         · unfold rval; simp [hf, hl, hb, ht, hvol, hrk, pure, StateT.pure, Except.pure]
         · refine (QR.vloadF hs hc hrk hr).mono fun m _ w m' fp hw => ?_
-          obtain ⟨v, m1, f, h1, h2, rfl⟩ := qval_ok hw
+          obtain ⟨v, m1, f, h1, h2, rfl⟩ := qval_ok (by rw [hp]; rintro _ _ ⟨⟩; all_goals first | rfl | exact ldVol_nv | (cases k <;> first | rfl | exact absurd rfl hk)) hw
           rw [hp] at h2 ⊢
           exact ⟨f, vloadFRun_of (σ := σ) hrk h1 h2⟩
       | false =>
       refine ⟨{ e := .load (.float k) v.e, t := .float k }, ?_, rfl, rfl, rfl, rfl, ?_⟩
       · unfold rval; cases k <;> simp [hf, hl, hb, ht, hvol, Elab.Fp.repr, pure, StateT.pure, Except.pure]
       · refine (QR.load_flt hs hc hw hr).mono fun m _ w m' fp hw => ?_
-        obtain ⟨v, m1, f, h1, h2, rfl⟩ := qval_ok hw
+        obtain ⟨v, m1, f, h1, h2, rfl⟩ := qval_ok (by rw [hp]; rintro _ _ ⟨⟩; all_goals first | rfl | exact ldVol_nv) hw
         simp only [hp, lconv] at h2
         exact ⟨f, by simpa [hp, vrdMem] using qmap_of h1 h2⟩
     | _ => simp [flexTy, objTy] at hw
@@ -4975,12 +5194,6 @@ theorem QR.bfStoreC (hs : PSane dm) (hc : ctx.dm = dm) {lv ve : Expr} {P : SV} {
     (x := dm.convert b.kind v.toInt) (by cases hx0; exact hw0') hm hm2 ⟨N, hN⟩
     h3 h3r h4 (fun _ _ _ _ => rfl)
   exact ⟨hfit, hm4, N', fun f hf => by simpa [toVal, SV.toInt] using hN' f hf⟩
-
-/-- An evaluation that changes nothing (§5.1.2.3p2): it leaves the memory as
-it is, and gives the same in a memory that reads as it did (`Reads`) at the
-bytes it reads. -/
-def Quiet (r : Mem → Except Err (SV × Mem × BFoot)) : Prop :=
-  ∀ m v m' fp, r m = .ok (v, m', fp) → m' = m ∧ ∀ M, Reads m M fp.rd → r M = .ok (v, M, fp)
 
 open Classical in
 /-- The core lvalue `ce` of the object at offset `o` in the one that `r1`
@@ -6148,14 +6361,14 @@ theorem QResB.rval (hs : PSane dm) (hc : ctx.dm = dm) {e : Ast.Expr} {c : Cl} {s
   · rw [h1] at hr
     cases hr
     refine ⟨hk, h2, h3, h4, h5.mono fun m _ w m' fp hw => ?_⟩
-    obtain ⟨v, m1, f, h1, h2, rfl⟩ := qval_ok hw
+    obtain ⟨v, m1, f, h1, h2, rfl⟩ := qval_ok (by rw [hp]; rintro _ _ ⟨⟩; all_goals first | rfl | exact ldVol_nv) hw
     simp only [hp, lconv, pure, Except.pure, Except.ok.injEq] at h2
     subst h2
     exact ⟨f, by simpa [hp, vrdMem] using h1⟩
   · rw [rval_fn hf] at hr
     cases hr
     refine ⟨hk, rfl, rfl, by simp [ht, Cl.vt], h5.mono fun m _ w m' fp hw => ?_⟩
-    obtain ⟨v, m1, f, h1, h2, rfl⟩ := qval_ok hw
+    obtain ⟨v, m1, f, h1, h2, rfl⟩ := qval_ok (by rw [hp]; rintro _ _ ⟨⟩; all_goals first | rfl | exact ldVol_nv) hw
     simp only [hp, lconv, pure, Except.pure, Except.ok.injEq] at h2
     subst h2
     exact ⟨f, by simpa [hp, vrdMem] using h1⟩
@@ -6224,7 +6437,7 @@ theorem elab_bfStruct (hs : PSane dm) (hc : ctx.dm = dm) {e : Ast.Expr} {arrow :
     rw [elabExpr] at he
     el_simp at he
     obtain ⟨⟨v0, s0⟩, h1, he⟩ := bind_ok.1 he
-    obtain ⟨k1, f1, b1, l1, t1, q1, vol1, ev1⟩ := (ih v0 s0 h1).lv
+    obtain ⟨k1, f1, b1, l1, t1, q1, vol1, ev1, -⟩ := (ih v0 s0 h1).lv
     have hf0 := fun b0 hp hb => (hfree b0 hp hb _ _ h1).1 rfl
     dsimp only at he
     simp only [l1, t1] at he
@@ -6659,7 +6872,7 @@ theorem castNum_nld {tn : Ast.TypeName} {t : CType} (h : castNum false tn = some
 theorem qval_rv {e : Ast.Expr} {t : CType} (hq : qty dm σ e = some (.rv t)) {m : Mem} {v : SV}
     (h : qrun dm σ m e = .ok (v, m, {})) : (qrun dm σ m e >>= qconv dm σ (qty dm σ e)) = .ok (v, m, {}) := by
   rw [h, hq]
-  simp [qconv, lconv, rdOf, vrdOf, vrdMem, lift, Except.mapError, bind, Except.bind, pure, Except.pure]
+  simp [qconv, vjoin, lconv, rdOf, vrdOf, vrdMem, lift, Except.mapError, bind, Except.bind, pure, Except.pure]
 
 theorem CstV.sv_num (c : CstV) : c.sv.num = .ok c.sv := by cases c <;> rfl
 

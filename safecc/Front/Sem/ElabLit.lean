@@ -995,7 +995,7 @@ theorem elab_lit (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat}
       L.map (·.1) = es ∧ (∀ x ∈ L, EffP dm ctx env x.1 x.2) ∧
       ∀ m, L.foldlM (fun m x => x.2 m) m = linitI dm σ m t p (unbraceAt t (.list items b)) by
     obtain ⟨hk, rfl, L, rfl, hL, hF⟩ := hS
-    refine ⟨hk, rfl, rfl, rfl, rfl, rfl, rfl, ?_⟩
+    refine ⟨hk, rfl, rfl, rfl, rfl, rfl, rfl, ?_, .nld (by rw [hqv]; exact ldVol_nv)⟩
     refine (QL.deref (q := {}) (t := ty) (QR.stores hcore L hL)).mono fun m _ w m' fp hw => ?_
     obtain ⟨rfl, hi⟩ := qrun_lit hy hid hw
     exact ⟨{}, by rw [hF, hi]; rfl⟩

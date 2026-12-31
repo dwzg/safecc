@@ -5836,8 +5836,7 @@ kind: def
 universes: []
 axioms: Classical.choice, Quot.sound, propext
 type-digest: 89d288204ef2283689958ddf82d2dd68a1551ffb840dd644e43e5db6eb139202
-body-digest: b0e41b0ef61bbd37ccf5acb22be4988495e53c955c6b79ad3531d329a1ed5d9b
-body-aux: safecc.Front.Sem.fpAsg.match_1
+body-digest: ea355f80869558a32f97527b96a585e0ea7098808c821d446d8a6a12983397d8
 type:
     safecc.C.DataModel →
       safecc.Front.Sem.PEnv →
@@ -5866,13 +5865,13 @@ body:
       have k := safecc.Front.Sem.fcomTy t tr;
       do
       let __x ← safecc.Front.Sem.fpConv dm (safecc.Front.Sem.PEnv.fpAt dm σ r).fst (safecc.C.CType.float k) tr rr m
-      safecc.Front.Sem.fpAsg.match_1
+      safecc.Front.Sem.addrKept.match_1
           (fun (x : Prod safecc.Front.Sem.SV (Prod safecc.C.Mem safecc.Front.Sem.BFoot)) =>
             Except safecc.Front.Sem.Err (Prod safecc.Front.Sem.SV (Prod safecc.C.Mem safecc.Front.Sem.BFoot)))
           __x fun (y : safecc.Front.Sem.SV) (m1 : safecc.C.Mem) (fr : safecc.Front.Sem.BFoot) => do
           let m2 ← safecc.Front.Sem.lift (safecc.Front.Sem.stash dm k m1 ps y.toBits)
           let __x ← r1 m2
-          safecc.Front.Sem.fpAsg.match_1
+          safecc.Front.Sem.addrKept.match_1
               (fun (x : Prod safecc.Front.Sem.SV (Prod safecc.C.Mem safecc.Front.Sem.BFoot)) =>
                 Except safecc.Front.Sem.Err (Prod safecc.Front.Sem.SV (Prod safecc.C.Mem safecc.Front.Sem.BFoot)))
               __x fun (p : safecc.Front.Sem.SV) (m3 : safecc.C.Mem) (fl : safecc.Front.Sem.BFoot) =>

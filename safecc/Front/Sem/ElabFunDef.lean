@@ -64,6 +64,7 @@ theorem placeFor_call : placeFor { σ with call := cl, sigs := sg, fst := fst, p
 
 theorem volPlace_call : volPlace { σ with call := cl, sigs := sg, fst := fst, pf := pf } = volPlace σ := rfl
 theorem fasgOk_call : fasgOk { σ with call := cl, sigs := sg, fst := fst, pf := pf } = fasgOk σ := fasgOk_congr rfl
+theorem widePtr_call : widePtr { σ with call := cl, sigs := sg, fst := fst, pf := pf } = widePtr σ := rfl
 theorem placePtr_call : placePtr { σ with call := cl, sigs := sg, fst := fst, pf := pf } = placePtr σ := rfl
 theorem stashPtr_call : stashPtr { σ with call := cl, sigs := sg, fst := fst, pf := pf } = stashPtr σ := rfl
 theorem scratchPtr_call : scratchPtr { σ with call := cl, sigs := sg, fst := fst, pf := pf } = scratchPtr σ := rfl
@@ -113,7 +114,7 @@ theorem qty_call (e : Ast.Expr) : qty dm { σ with call := cl, sigs := sg, fst :
     | (rw [qtyGen, qtyGen]; simp_all; done)
     | (rw [qtyTab, qtyTab]; simp_all; done)
     | (rw [qty, qty]; simp_all [castCl_call, constFree_call, nullConst_call, callCl_call,
-        voidNull_call, bfOf_call, bfOfV_call, unitPtr_call, bfAsg_call, bfAsgA_call, scratchPtr_call, placePtr_call, placeFor_call, volPlace_call, stashPtr_call, member_call, flexOf_call, rvMem_call, rvCl_call, fnDes_call,
+        voidNull_call, bfOf_call, bfOfV_call, unitPtr_call, bfAsg_call, bfAsgA_call, scratchPtr_call, placePtr_call, placeFor_call, volPlace_call, stashPtr_call, widePtr_call, member_call, flexOf_call, rvMem_call, rvCl_call, fnDes_call,
         tds_call, lvWay_call, fasgOk_call, bfTo_call]; done)
     -- an assignment to a bit-field, one of two kinds (`bfL`, `bfLV`)
     | (simp only [qty, bfAsgA_call, bfAsg_call, bfTo_call, unitPtr_call, ↓reduceIte, *]; done)

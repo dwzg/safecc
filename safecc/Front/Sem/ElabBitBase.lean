@@ -301,6 +301,61 @@ def bfAddr : Ast.Expr → SV
 
 end
 
+/-- A volatile bit-field is a value. -/
+theorem qty_memV {e : Ast.Expr} {arrow : Bool} {f : String} {x : BitF × BUnit} (h : bfMemV dm σ e arrow f = some x) :
+    qty dm σ (.member e arrow f) = some (.rv (.int (bfKind dm x.1.kind x.1.width))) := by
+  unfold bfMemV at h
+  split at h
+  · rename_i k tag q hb
+    obtain ⟨ce, hq, hb⟩ := Option.bind_eq_some_iff.1 hb
+    simp [qty, hq, hb, bfOfV_member h, h]
+  · cases h
+
+/-- What `volIn` says of a member that is no volatile bit-field. -/
+theorem volIn_memV {e : Ast.Expr} {arrow : Bool} {f : String} (h : bfMemV dm σ e arrow f = none) :
+    volIn dm σ (.member e arrow f) = volBase arrow (volIn dm σ e) (qty dm σ e) := by
+  unfold bfMemV at h
+  simp only [volIn]
+  split at h
+  · rename_i k tag q hb
+    simp [hb, h]
+  · rfl
+
+/-- The base of a bit-field has no volatile access. -/
+theorem volIn_bfBase : ∀ {e : Ast.Expr}, bfBase e = true → ∀ {t : CType} {q : Qual},
+    qty dm σ e = some (.lv t q) → volIn dm σ e = some false
+  | .ident _, _, _, _, _ => by simp [volIn]
+  | .paren e, h, _, _, hq => by simp only [volIn]; exact volIn_bfBase (e := e) h (by simpa [qty] using hq)
+  | .member e false f, h, t, q, hq => by
+    have hbv : bfMemV dm σ e false f = none := by
+      cases hv : bfMemV dm σ e false f with
+      | none => rfl
+      | some x => rw [qty_memV hv] at hq; cases hq
+    rw [volIn_memV hbv]
+    obtain ⟨t0, q0, h0⟩ : ∃ t0 q0, qty dm σ e = some (.lv t0 q0) := by
+      simp only [qty] at hq
+      split at hq
+      rotate_left
+      · cases hq
+      rename_i c hc
+      cases c with
+      | lv t0 q0 => exact ⟨t0, q0, hc⟩
+      | rv t0 => simp [Cl.base, rvCl_notlv] at hq
+    simpa [volBase] using volIn_bfBase (e := e) h h0
+  | .member _ true _, h, _, _, _ | .const _, h, _, _, _ | .string _, h, _, _, _
+  | .unary .., h, _, _, _ | .binary .., h, _, _, _ | .cond .., h, _, _, _
+  | .assign .., h, _, _, _ | .comma .., h, _, _, _ | .call .., h, _, _, _
+  | .index .., h, _, _, _ | .postfix .., h, _, _, _ | .prefix .., h, _, _, _
+  | .cast .., h, _, _, _ | .sizeofE _, h, _, _, _ | .sizeofT _, h, _, _, _
+  | .alignofT _, h, _, _, _ | .generic .., h, _, _, _ | .trailing .., h, _, _, _ | .compound .., h, _, _, _ => by simp [bfBase] at h
+
+/-- An object that the program names, or a member of one, is designated without
+side effects. -/
+theorem bfBase_pureE : ∀ e : Ast.Expr, bfBase e = true → pureE e = true
+  | .ident _, _ => rfl
+  | .paren e, h => bfBase_pureE e h
+  | .member e false _, h => bfBase_pureE e h
+
 /-- The type of a base of a bit-field of the fragment, as `qty` and
 `bfTy` give it. -/
 theorem bfTy_qty : ∀ (e : Ast.Expr), bfBase e = true → ∀ {t : CType} {q : Qual}, flexTy σ.tags t = false →
@@ -359,7 +414,9 @@ theorem bfTy_qty : ∀ (e : Ast.Expr), bfBase e = true → ∀ {t : CType} {q : 
         try cases h
       rcases hm : σ.member? k tag f with _ | ⟨o, t1, c1⟩ <;> simp only [hm] at h
       · cases h
-      simp only [qty, (ih.2 hq), Cl.base, Bool.false_eq_true, ↓reduceIte, hm]
+      have hv : bfDir e (volBase false (volIn dm σ e) (some (.lv (.composite k tag) q'))) = true := by
+        simp [bfDir, volBase, bfBase_pureE e hb, volIn_bfBase hb (ih.2 hq)]
+      simp only [qty, (ih.2 hq), Cl.base, Bool.false_eq_true, ↓reduceIte, hm, hv, ldFree, Bool.or_true, Bool.and_true]
       split at h
       · cases h; simp_all
       · cases h

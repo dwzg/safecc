@@ -1092,6 +1092,20 @@ def rdOf (c : Option Cl) (v : SV) : List Span :=
   | some (.lv t _) => [⟨v.toPtr, szOf dm σ.tags t, none⟩]
   | _ => []
 
+/-- The value of an operation as a value of the fragment. -/
+def FVal.sv : FVal → SV
+  | .int x => .int x
+  | .flt k b => .flt k b
+
+/-- An operation in the memory `m`, with the storage `st` (`fpRun`): a
+value, and the memory with the dead objects of the storage. Undefined
+where the operation has no value (§6.3.1.4p1). -/
+def runOp (dm : DataModel) (st : FpStore) (o : FOp) (m : Mem) : Except Err (SV × Mem) :=
+  match fpRun dm st o m with
+  | .ok (v, m') => .ok (v.sv, m')
+  | .error .undef => .error (.ub .floatToInt)
+  | .error .noRoom => .error .room
+
 /-! ### Accesses to volatile objects
 
 What an access to a volatile object is, is implementation-defined
@@ -1124,11 +1138,11 @@ def vkind : Option Cl → Option IntKind
 
 /-- The type of the volatile object that an lvalue of the classification `c`
 designates, where its conversion accesses it (§5.1.2.3p2, §6.7.3p7): an integer or
-a pointer type, or `float` or `double`. -/
+a pointer type, or a floating type. -/
 def vty : Option Cl → Option CType
   | some (.lv t ⟨_, true⟩) =>
     match t with
-    | .int _ | .pointer .. | .float .float | .float .double => some t
+    | .int _ | .pointer .. | .float _ => some t
     | _ => none
   | _ => none
 
@@ -1147,6 +1161,16 @@ def vseen (t : CType) (v : SV) : Int :=
   | .float _ => v.toBits
   | _ => v.toPtr.addr
 
+/-- The events of an access `ev` to a volatile object of type `t`, one of `vty`, at the address `a`,
+that is observed with the number `x` (`vseen`), the last one first (`Interp.accessEvents`). A
+`long double` is accessed in two halves of 64 bits, the low one first: what an access is, is
+implementation-defined (§6.7.3p7). -/
+def vevents (ev : Nat → Nat → Int → Event) (t : CType) (a : Nat) (x : Int) : List Event :=
+  match t with
+  | .float .longDouble =>
+    Interp.accessEvents dm.sizeofPointer ev (a + 8) 8 (x / 2 ^ 64) ++ Interp.accessEvents dm.sizeofPointer ev a 8 (x % 2 ^ 64)
+  | t => Interp.accessEvents dm.sizeofPointer ev a (vsize dm t) x
+
 /-- The memory `m` with the events `es` of an access to a volatile object, the last one first
 (`Interp.accessEvents`), after those before it (§5.1.2.3p6). -/
 def emitEv (m : Mem) (es : List Event) : Mem := { m with events := es ++ m.events }
@@ -1155,7 +1179,7 @@ def emitEv (m : Mem) (es : List Event) : Mem := { m with events := es ++ m.event
 `c`, gave `w`: a volatile object was read (§5.1.2.3p2, §6.7.3p7). -/
 def vrdMem (c : Option Cl) (v w : SV) (m : Mem) : Mem :=
   match vty c with
-  | some t => emitEv m (Interp.accessEvents dm.sizeofPointer .vread v.toPtr.addr (vsize dm t) (vseen t w))
+  | some t => emitEv m (vevents dm .vread t v.toPtr.addr (vseen t w))
   | none => m
 
 /-- The bytes that the lvalue conversion of `v`, of the classification
@@ -1171,12 +1195,21 @@ def vrdOf (c : Option Cl) (v : SV) : List Span :=
   | some t => [⟨v.toPtr, vsize dm t, none⟩]
   | none => []
 
+/-- The memory after the implementation puts together the value `w` of a volatile `long double`, of the
+classification `c`, from the halves that it read: an operation of its own, which computes nothing, with the
+storage `st` (`FOp.ldc`). -/
+def vjoin (st : FpStore) (c : Option Cl) (w : SV) (m : Mem) : Except Err Mem :=
+  match vty c with
+  | some (.float .longDouble) => (runOp dm st (.ldc w.toBits) m).map (·.2)
+  | _ => pure m
+
 /-- Lvalue conversion of a result of the classification `c`, with the
 read it makes, and the access to a volatile object. -/
 def qconv (c : Option Cl) (r : SV × Mem × BFoot) : Except Err (SV × Mem × BFoot) := do
   let (v, m, f) := r
   let w ← lift (lconv dm σ m c v)
-  pure (w, vrdMem dm c v w m, { f with rd := rdOf dm σ c v ++ f.rd, wr := vrdOf dm c v ++ f.wr })
+  let m1 ← vjoin dm σ.fst c w (vrdMem dm c v w m)
+  pure (w, m1, { f with rd := rdOf dm σ c v ++ f.rd, wr := vrdOf dm c v ++ f.wr })
 
 /-- An evaluation by `r` whose value is used as a number (`SV.num`), or is a
 pointer. -/
@@ -1237,10 +1270,7 @@ theorem vty_none {t : CType} {c : Qual} (h : c.volatile = false) : vty (some (.l
 @[simp] theorem vty_agg {k : CompositeKind} {tag : String} {c : Qual} :
     vty (some (.lv (.composite k tag) c)) = none := by
   obtain ⟨a, b⟩ := c; cases b <;> rfl
-@[simp] theorem vty_ld {c : Qual} : vty (some (.lv (.float .longDouble) c)) = none := by
-  obtain ⟨a, b⟩ := c; cases b <;> rfl
-@[simp] theorem vty_f {a : Bool} : vty (some (.lv (.float .float) ⟨a, true⟩)) = some (.float .float) := rfl
-@[simp] theorem vty_d {a : Bool} : vty (some (.lv (.float .double) ⟨a, true⟩)) = some (.float .double) := rfl
+@[simp] theorem vty_f {k : FloatKind} {a : Bool} : vty (some (.lv (.float k) ⟨a, true⟩)) = some (.float k) := rfl
 @[simp] theorem vty_nv {t : CType} {a : Bool} : vty (some (.lv t ⟨a, false⟩)) = none := rfl
 @[simp] theorem vty_rv {t : CType} : vty (some (.rv t)) = none := rfl
 
@@ -1250,7 +1280,8 @@ theorem qconv_none {c : Option Cl} (h : vty c = none) (r : SV × Mem × BFoot) :
     qconv dm σ c r = (do
       let w ← lift (lconv dm σ r.2.1 c r.1)
       pure (w, r.2.1, { r.2.2 with rd := rdOf dm σ c r.1 ++ r.2.2.rd })) := by
-  simp only [qconv, vrdMem, vrdOf, h, List.nil_append]
+  simp only [qconv, vjoin, vrdMem, vrdOf, h, List.nil_append]
+  rfl
 
 /-- A read of the volatile object of type `k` at `p` in the memory `m`
 (§6.3.2.1p2, §6.7.3p7): the value, and the memory with the access. The access
@@ -1494,26 +1525,12 @@ def ptrCl (c : Option Cl) : Bool :=
 
 /-! ### Operations on floating types (§6.3.1.4, §6.3.1.5, §6.5.5, §6.5.6) -/
 
-/-- The value of an operation as a value of the fragment. -/
-def FVal.sv : FVal → SV
-  | .int x => .int x
-  | .flt k b => .flt k b
-
 /-- A value of the arithmetic type `t`. -/
 def SV.cst (t : CType) (v : SV) : CstV :=
   match t with
   | .float k => .flt k v.toBits
   | .int k => .int k v.toInt
   | _ => .int .int v.toInt
-
-/-- An operation in the memory `m`, with the storage `st` (`fpRun`): a
-value, and the memory with the dead objects of the storage. Undefined
-where the operation has no value (§6.3.1.4p1). -/
-def runOp (dm : DataModel) (st : FpStore) (o : FOp) (m : Mem) : Except Err (SV × Mem) :=
-  match fpRun dm st o m with
-  | .ok (v, m') => .ok (v.sv, m')
-  | .error .undef => .error (.ub .floatToInt)
-  | .error .noRoom => .error .room
 
 /-- An evaluation by `r` of an operand of the type `vt`, then its
 conversion to the arithmetic type `t` where one of the two is a floating

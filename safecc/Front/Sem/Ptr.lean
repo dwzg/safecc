@@ -424,15 +424,38 @@ inductive Cl where
 designated by an lvalue of the fragment: a volatile one only where the
 accesses to it (§6.7.3p7) are to an object of integer, pointer or floating type (`vty`), or
 it is an array or a structure or union, whose elements and members are
-accessed (§6.7.3p9, §6.5.2.3p3). A volatile `long double`, which the implementation
-accesses in two halves, is not of the fragment. -/
+accessed (§6.7.3p9, §6.5.2.3p3). For a volatile `long double` see `ldFree`. -/
 def volTy : CType → Qual → Bool
-  | .int _, _ | .pointer .., _ | .composite .., _ | .float .float, _ | .float .double, _ => true
+  | .int _, _ | .pointer .., _ | .composite .., _ | .float _, _ => true
   | .array t _, c => volTy t c
   | _, c => !c.volatile
 
 theorem volTy_none {t : CType} {c : Qual} (h : c.volatile = false) : volTy t c = true := by
   fun_induction volTy t c <;> simp_all
+
+/-- Whether an object of type `t`, volatile if `vq`, is a volatile `long double`, which the
+implementation accesses in two halves (§6.7.3p7, implementation-defined). -/
+def ldVol : CType → Bool → Bool
+  | .float .longDouble, vq => vq
+  | _, _ => false
+
+@[simp] theorem ldVol_nv {t : CType} : ldVol t false = false := by unfold ldVol; split <;> rfl
+
+@[simp] theorem ldVol_int {k : IntKind} {vq : Bool} : ldVol (.int k) vq = false := rfl
+@[simp] theorem ldVol_ptr {q : Quals} {t : CType} {vq : Bool} : ldVol (.pointer q t) vq = false := rfl
+@[simp] theorem ldVol_arr {t : CType} {n : Nat} {vq : Bool} : ldVol (.array t n) vq = false := rfl
+@[simp] theorem ldVol_agg {k : CompositeKind} {tag : String} {vq : Bool} : ldVol (.composite k tag) vq = false := rfl
+
+theorem ldVol_some {t : CType} {vq : Bool} (h : ldVol t vq = true) : t = .float .longDouble ∧ vq = true := by
+  unfold ldVol at h
+  split at h
+  · exact ⟨rfl, h⟩
+  · cases h
+
+/-- Whether an lvalue that designates an object of type `t`, volatile if `vq`, is of the
+fragment: the implementation evaluates the lvalue of a volatile `long double` once for each half that it
+reads, so its evaluation must have no side effect (§5.1.2.3p2), as `free` says. -/
+def ldFree (t : CType) (vq free : Bool) : Bool := !ldVol t vq || free
 
 /-- The type of the value of an expression: an lvalue of array type is
 converted to a pointer to the first element (§6.3.2.1p3), another to the

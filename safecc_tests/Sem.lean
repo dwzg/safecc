@@ -5985,9 +5985,9 @@ def volFltSrc (e : String) : String := "volatile float f, g; int main(void) { re
 #guard lunitOf "int f(volatile int n) { return n + n; } int main(void) { return f(1); }" != none
 
 -- outside the fragment:
--- volatile `long double` objects, and `op=` with a floating operand on a volatile bit-field
+-- the value of `d++` for a volatile `long double`, and `op=` with a floating operand on a volatile bit-field
 def volOut : List String := [
-  "volatile long double d; int main(void) { return d; }",
+  "volatile long double d; int main(void) { return d++; }",
   "struct s { volatile int b : 3; } a; int main(void) { a.b += 1.5; return 0; }",
   -- a bit-field, or a `long double`, of a volatile aggregate that is initialized while the program
   -- runs, also one that is left out, and a volatile compound literal
@@ -7079,9 +7079,9 @@ def everydayOut : List (String × List String) := [
   ("`long double` and large structures for `...`", [
     "#include <stdarg.h>\nstatic int f(int n, ...) { va_list a; va_start(a, n); int x = va_arg(a, int); va_end(a); return x; } struct p { int x[9]; }; int main(void) { struct p q = {{1, 2}}; return f(1, 0, q); }",
     "#include <stdarg.h>\nstatic int f(int n, ...) { va_list a; va_start(a, n); long double x = va_arg(a, long double); va_end(a); return (int)x; } int main(void) { return f(1, 2.0L) - 2; }"]),
-  ("volatile `long double`, and wide string literals", [
+  ("a volatile `long double` with an initializer in a block, a volatile bit-field, and wide string literals", [
     "struct s { volatile unsigned a : 3; }; int main(void) { struct s s = {0}; s.a += 1.5; return s.a - 1; }",
-    "volatile long double g; int main(void) { g = 1.5L; return g != 1.5L; }",
+    "int main(void) { volatile long double g = 1.5L; return g != 1.5L; }",
     "#include <stddef.h>\nint main(void) { const wchar_t *s = L\"ab\"; return s[1] != 98; }"]),
   ("types of functions without a prototype", [
     "static int f(int x) { return x; } int (*g)() = 0; int main(void) { g = f; return g(0); }"])]

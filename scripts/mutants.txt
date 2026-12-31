@@ -108,6 +108,13 @@ edit safecc/Front/Elab/Conv.lean
 -    let v ← once { l with e := .deref (.load pt (.var place)) }
 +    let v ← once l
 
+mutant volatile-long-double-twice
+kind elaborator
+what the lvalue of an assignment to a volatile `long double` is evaluated again for the second half, after the store of the first, which may change what it reads (§6.5.16p3)
+edit safecc/Front/Elab/Conv.lean
+-  .comma (.assign t (.var c) x) (.comma (.assign pt (.var place) (.addrOf lv)) (ldPut dm t c (.deref (.load pt (.var place)))))
++  .comma (.assign t (.var c) x) (.comma (.assign pt (.var place) (.addrOf lv)) (ldPut dm t c lv))
+
 mutant volatile-unit-small
 kind elaborator
 what an access to a volatile bit-field takes a unit one size smaller than that of its declared type (§6.7.3p7)
@@ -722,10 +729,10 @@ mutant spec-volatile-pointer
 kind spec
 what reading a volatile pointer is no access to it (§5.1.2.3p2)
 edit safecc/Front/Sem/PBase.lean
--    | .int _ | .pointer .. | .float .float | .float .double => some t
+-    | .int _ | .pointer .. | .float _ => some t
 -    | _ => none
 -  | _ => none
-+    | .int _ | .float .float | .float .double => some t
++    | .int _ | .float _ => some t
 +    | _ => none
 +  | _ => none
 
@@ -733,7 +740,7 @@ mutant spec-volatile-float
 kind spec
 what reading a volatile floating object is no access to it (§5.1.2.3p2)
 edit safecc/Front/Sem/PBase.lean
--    | .int _ | .pointer .. | .float .float | .float .double => some t
+-    | .int _ | .pointer .. | .float _ => some t
 -    | _ => none
 -  | _ => none
 +    | .int _ | .pointer .. => some t
@@ -746,6 +753,13 @@ what the two accesses of a 64-bit volatile integer on a target of 32 bits are in
 edit safecc/C/Interp.lean
 -  else [ev (a + w) (s - w) (x / (2 : Int) ^ (8 * w) % (2 : Int) ^ (8 * (s - w))), ev a w (x % (2 : Int) ^ (8 * w))]
 +  else [ev a w (x % (2 : Int) ^ (8 * w)), ev (a + w) (s - w) (x / (2 : Int) ^ (8 * w) % (2 : Int) ^ (8 * (s - w)))]
+
+mutant spec-volatile-long-double
+kind spec
+what the two accesses that read a volatile `long double` are in the wrong order (§6.7.3p7)
+edit safecc/Front/Sem/PBase.lean
+-    Interp.accessEvents dm.sizeofPointer ev (a + 8) 8 (x / 2 ^ 64) ++ Interp.accessEvents dm.sizeofPointer ev a 8 (x % 2 ^ 64)
++    Interp.accessEvents dm.sizeofPointer ev a 8 (x % 2 ^ 64) ++ Interp.accessEvents dm.sizeofPointer ev (a + 8) 8 (x / 2 ^ 64)
 
 mutant spec-volatile-param
 kind spec

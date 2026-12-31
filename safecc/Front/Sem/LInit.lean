@@ -63,12 +63,12 @@ theorem lcconv_ok {c : Option Cl} {v w : LCV} (h : lcconv c v = some w) :
   unfold lcconv at h
   rcases c with _ | ⟨t, q⟩ | t
   · cases h
-    exact ⟨rfl, fun m sv => by simp [qconv, lconv, rdOf, vrdOf, vrdMem, lift, Except.mapError, bind, Except.bind, pure, Except.pure]⟩
+    exact ⟨rfl, fun m sv => by simp [qconv, vjoin, lconv, rdOf, vrdOf, vrdMem, lift, Except.mapError, bind, Except.bind, pure, Except.pure]⟩
   · cases t <;> simp at h
     cases h
-    exact ⟨rfl, fun m sv => by simp [qconv, lconv, rdOf, vrdOf, vrdMem, lift, Except.mapError, bind, Except.bind, pure, Except.pure]⟩
+    exact ⟨rfl, fun m sv => by simp [qconv, vjoin, lconv, rdOf, vrdOf, vrdMem, lift, Except.mapError, bind, Except.bind, pure, Except.pure]⟩
   · cases h
-    exact ⟨rfl, fun m sv => by simp [qconv, lconv, rdOf, vrdOf, vrdMem, lift, Except.mapError, bind, Except.bind, pure, Except.pure]⟩
+    exact ⟨rfl, fun m sv => by simp [qconv, vjoin, lconv, rdOf, vrdOf, vrdMem, lift, Except.mapError, bind, Except.bind, pure, Except.pure]⟩
 
 theorem LMemOk.at {m : Mem} (hm : LMemOk dm ptrs tab fns m) {y : String} {sz al : Nat}
     (h : tab y = some (sz, al)) : ∃ id a, (ptrs y).prov = .alloc id ∧

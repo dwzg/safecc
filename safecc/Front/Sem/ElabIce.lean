@@ -52,7 +52,7 @@ theorem IceRun.conv {e : Ast.Expr} (k : IntKind) {x : Int}
   intro m
   obtain ⟨fp, hw, hr⟩ := h m
   refine ⟨{ fp with rd := [] ++ fp.rd }, hw, ?_⟩
-  simp [hr, qconv, lconv, rdOf, vrdOf, vrdMem, bind, Except.bind, pure, Except.pure, lift, Except.mapError]
+  simp [hr, qconv, vjoin, lconv, rdOf, vrdOf, vrdMem, bind, Except.bind, pure, Except.pure, lift, Except.mapError]
 
 /-- Nor does its use as a number change it. -/
 theorem IceRun.num {r : Mem → Except Err (SV × Mem × BFoot)} {x : Int} (h : IceRun r x) : IceRun (qnum r) x := by

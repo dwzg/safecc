@@ -1369,7 +1369,7 @@ theorem qty_erase (e : Ast.Expr) : qty dm σ.erase e = qty dm σ e := by
     | (rw [qtyGen, qtyGen]; simp_all; done)
     | (rw [qtyTab, qtyTab]; simp_all; done)
     | (rw [qty, qty]; simp_all [castCl_erase, PDen.erase, constFree_erase, nullConst_erase,
-        callCl_erase, vcallB_erase, voidNull_erase, bfOf_erase, bfOfV_erase, unitPtr_erase, bfAsg_erase, bfAsgA_erase, bfLhs_erase, placePtr_erase, placeFor_erase, volPlace_erase, stashPtr_erase, member_erase, flexOf_erase,
+        callCl_erase, vcallB_erase, voidNull_erase, bfOf_erase, bfOfV_erase, unitPtr_erase, bfAsg_erase, bfAsgA_erase, bfLhs_erase, placePtr_erase, placeFor_erase, volPlace_erase, stashPtr_erase, widePtr_erase, member_erase, flexOf_erase,
         rvMem_erase, rvCl_erase, fnDes_erase, lvWay_erase, fasgOk_erase, bfTo_erase]; done)
     -- an assignment to a bit-field, one of two kinds (`bfL`, `bfLV`)
     | (simp only [qty, bfAsgA_erase, bfAsg_erase, bfTo_erase, unitPtr_erase, ↓reduceIte, *]; done)

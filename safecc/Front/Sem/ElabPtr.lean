@@ -1265,10 +1265,9 @@ theorem mbind_ok {ε α β : Type} {x : Except ε α} {f : α → Except ε β} 
   cases x <;> simp [bind, Except.bind]
 
 /-- The classification of an expression of the fragment names object
-types of the fragment, and a volatile lvalue one that the fragment may
-access (`volTy`, §6.7.3p7). -/
+types of the fragment, and no lvalue is volatile (`pty`). -/
 def Cl.WF (E : TypeEnv) : Cl → Prop
-  | .lv t q => objTy E t = true ∧ volTy t q = true
+  | .lv t q => objTy E t = true ∧ q.volatile = false
   | .rv t => objTy E t = true
 
 theorem Cl.WF.vt {E : TypeEnv} {c : Cl} (h : c.WF E) : objTy E c.vt = true := by
@@ -1283,13 +1282,14 @@ theorem Cl.WF.vt {E : TypeEnv} {c : Cl} (h : c.WF E) : objTy E c.vt = true := by
   | rv t => exact h
 
 /-- `Cl.WF` for the expressions that may designate a flexible array member too, an
-array of unknown size (`flexTy`, §6.7.2.1p18). -/
+array of unknown size (`flexTy`, §6.7.2.1p18), and a volatile object that the fragment may
+access (`volTy`, §6.7.3p7). -/
 def Cl.WFx (E : TypeEnv) : Cl → Prop
   | .lv t q => (flexTy E t || objTy E t) = true ∧ volTy t q = true
   | .rv t => objTy E t = true
 
 theorem Cl.WF.x {E : TypeEnv} : ∀ {c : Cl}, c.WF E → c.WFx E
-  | .lv _ _, h => ⟨by rw [h.1, Bool.or_true], h.2⟩
+  | .lv _ _, h => ⟨by rw [h.1, Bool.or_true], volTy_none h.2⟩
   | .rv _, h => h
 
 /-- An lvalue whose type is not that of an array of unknown size has an object type. -/
@@ -1297,6 +1297,11 @@ theorem Cl.WFx.obj {E : TypeEnv} {t : CType} {q : Qual} (h : (Cl.lv t q).WFx E) 
     objTy E t = true := by
   have := h.1
   rwa [hf, Bool.false_or] at this
+
+/-- An lvalue of an object type that the fragment may access. -/
+theorem Cl.WFx.of {E : TypeEnv} {t : CType} {q : Qual} (h : (objTy E t && volTy t q) = true) : (Cl.lv t q).WFx E := by
+  obtain ⟨h1, h2⟩ := Bool.and_eq_true_iff.1 h
+  exact ⟨by rw [h1, Bool.or_true], h2⟩
 
 theorem Cl.WFx.vt {E : TypeEnv} {c : Cl} (h : c.WFx E) : objTy E c.vt = true := by
   cases c with
@@ -1327,7 +1332,7 @@ theorem pty_wf : ∀ (e : Ast.Expr) {c : Cl}, pty dm σ e = some c → c.WF σ.t
       · rename_i ho
         cases h
         simp only [Bool.and_eq_true, Bool.not_eq_true'] at ho
-        exact ⟨ho.1, volTy_none ho.2⟩
+        exact ⟨ho.1, ho.2⟩
       · cases h
     · split at h
       · cases h; rfl
@@ -1351,7 +1356,7 @@ theorem pty_wf : ∀ (e : Ast.Expr) {c : Cl}, pty dm σ e = some c → c.WF σ.t
           · simp only [Option.ite_none_right_eq_some, Option.some.injEq] at h
             obtain ⟨ho, rfl⟩ := h
             simp only [Bool.and_eq_true, Bool.not_eq_true'] at ho
-            exact ⟨ho.1, volTy_none ho.2⟩
+            exact ⟨ho.1, ho.2⟩
           · cases h
         · split at h
           · split at h
@@ -1369,13 +1374,13 @@ theorem pty_wf : ∀ (e : Ast.Expr) {c : Cl}, pty dm σ e = some c → c.WF σ.t
         · rename_i ho
           cases h
           simp only [Bool.and_eq_true, Bool.not_eq_true'] at ho
-          exact ⟨ho.1, volTy_none ho.2⟩
+          exact ⟨ho.1, ho.2⟩
         · cases h
       · split at h
         · rename_i ho
           cases h
           simp only [Bool.and_eq_true, Bool.not_eq_true'] at ho
-          exact ⟨ho.1, volTy_none ho.2⟩
+          exact ⟨ho.1, ho.2⟩
         · cases h
       · cases h
     · cases h
@@ -1432,7 +1437,7 @@ theorem pty_wf : ∀ (e : Ast.Expr) {c : Cl}, pty dm σ e = some c → c.WF σ.t
         · simp only [Option.ite_none_right_eq_some, Option.some.injEq] at h
           obtain ⟨ho, rfl⟩ := h
           simp only [Bool.and_eq_true, Bool.not_eq_true'] at ho
-          exact ⟨ho.1, volTy_none ho.2⟩
+          exact ⟨ho.1, ho.2⟩
         · cases h
       · cases h
     · cases h

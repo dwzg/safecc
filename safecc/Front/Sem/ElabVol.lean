@@ -1138,7 +1138,7 @@ theorem elab_volAsg (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat} (ih : ElabBelow
   obtain ⟨⟨r1, s4⟩, h4, he⟩ := bind_ok.1 he
   simp only [assignArith_eq, haop] at he
   obtain ⟨hvo, hst⟩ := vasgOk_some hok
-  obtain ⟨k1, f1, b1, -, t1, -, vol1, ev1⟩ := (ih l n (by omega) ha hpl h1).lv
+  obtain ⟨k1, f1, b1, -, t1, -, vol1, ev1, -⟩ := (ih l n (by omega) ha hpl h1).lv
   have ha1 := ha.keep k1
   obtain ⟨k2, -, -, t2, ev2⟩ := (ih r n (by omega) ha1 hpr h3).rval hs hc ha1 hpr h4
   rw [hvt] at t2 ev2
@@ -1206,7 +1206,7 @@ theorem elab_volInc (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat} (ih : ElabBelow
     PKeeps s s' ∧ v = { e := v.e, t := t } ∧
       QR dm ctx env v.e t (qvupdBy dm σ (vtwice l (volIn dm σ l)) (placePtr σ) none t
         (if dec then .sub else .add) .int post (fun m => qrun dm σ m l) fun m => .ok (.int 1, m, {})) := by
-  obtain ⟨k1, f1, b1, -, t1, -, vol1, ev1⟩ := (ih l n (by omega) ha hpl h1).lv
+  obtain ⟨k1, f1, b1, -, t1, -, vol1, ev1, -⟩ := (ih l n (by omega) ha hpl h1).lv
   have h1i : dm.inRange .int 1 := by simpa [bit] using inRange_bit hs.sane true
   have hpo : post = true → false = false ∧ t ≠ .int .bool ∧
       (∃ add : Bool, (if dec then DataModel.ArithOp.sub else .add) = if add then .add else .sub) ∧ IntKind.int = .int ∧

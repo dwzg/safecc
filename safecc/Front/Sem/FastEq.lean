@@ -176,12 +176,40 @@ theorem vupdT_eq (t : CType) (aop : DataModel.ArithOp) (kr : IntKind) (post : Bo
 
 /-! ## The operators -/
 
+theorem runOp_eq (f : FStore) {st : FpStore} [h : StEq f st] (o : FOp) (m : FMem) :
+    (runOp dm f o m).map c2 = Sem.runOp dm st o m.mem := by
+  have h := h.eq o m
+  unfold runOp Sem.runOp fpRun
+  cases o.val dm with
+  | none => rfl
+  | some v =>
+    dsimp only
+    rcases hf : f o m with _ | m' <;> rcases hs : st o m.mem with _ | as <;> rw [hf, hs] at h <;>
+      simp only [Option.map_some, Option.map_none, reduceCtorEq, Option.some.injEq] at h
+    · rfl
+    · simp only [Except.map, c2, h]
+
+theorem vjoin_eq (f : FStore) {st : FpStore} [StEq f st] (k : Option Cl) (w : SV) (m : FMem) :
+    (vjoin dm f k w m).map FMem.mem = Sem.vjoin dm st k w m.mem := by
+  unfold vjoin Sem.vjoin
+  generalize vty k = o
+  rcases o with _ | t
+  · rfl
+  cases t with
+  | float k =>
+    cases k with
+    | longDouble =>
+      dsimp only
+      rw [← runOp_eq f]; cases runOp dm f (.ldc w.toBits) m <;> rfl
+    | _ => rfl
+  | _ => rfl
+
 theorem qconv_eq (k : Option Cl) (r : SV × FMem × BFoot) :
-    (qconv dm σ k r).map c3 = Sem.qconv dm σ k (c3 r) := by
+    (qconv dm σ fs k r).map c3 = Sem.qconv dm σ k (c3 r) := by
   obtain ⟨v, m, f⟩ := r
   unfold qconv Sem.qconv
-  refine bind0 (by simp only [lconv_eq]) fun w => ?_
-  simp only [pure, Except.pure, Except.map, c3, vrdMem_eq]
+  refine bind0 (by simp only [lconv_eq]) fun w => bindM ?_ fun _ => rfl
+  rw [vjoin_eq fs (st := σ.fst), vrdMem_eq]
 
 theorem qnum_eq {rF r} (h : Sim rF r) : Sim (qnum rF) (Sem.qnum r) := fun m =>
   bindM (h m) fun ⟨_, _, _⟩ => bind0 rfl fun _ => rfl
@@ -193,14 +221,14 @@ theorem qnumFor_eq (k : IntKind) {rF r} (h : Sim rF r) : Sim (qnumFor k rF) (Sem
   · exact qnum_eq h
 
 theorem qconvN_eq (k : Option Cl) (r : SV × FMem × BFoot) :
-    (qconvN dm σ k r).map c3 = Sem.qconvN dm σ k (c3 r) :=
+    (qconvN dm σ fs k r).map c3 = Sem.qconvN dm σ k (c3 r) :=
   bindM (qconv_eq k r) fun ⟨_, _, _⟩ => bind0 rfl fun _ => rfl
 
 theorem qmap_eq {rF r} {gF : FMem → SV → Except UB SV} {g : Mem → SV → Except UB SV} (h : Sim rF r)
     (hg : ∀ m v, gF m v = g m.mem v) : Sim (qmap rF gF) (Sem.qmap r g) := fun m =>
   bindM (h m) fun ⟨v, m1, f⟩ => bind0 (by simp only [hg]) fun _ => rfl
 
-theorem vaStartRun_eq (p : Pointer) : Sim (vaStartRun dm σ p) (Sem.vaStartRun dm σ p) :=
+theorem vaStartRun_eq (p : Pointer) : Sim (vaStartRun dm σ fs p) (Sem.vaStartRun dm σ p) :=
   qmap_eq (fun _ => qconv_eq ..) fun _ _ => pconv_eq ..
 
 theorem slotRun_eq (t : CType) (p : Pointer) (i : Nat) :
@@ -262,19 +290,6 @@ theorem qvupd_eq {rF r sF s} (st : Option Pointer) (t : CType) (aop : DataModel.
     Sim (qvupd dm σ st t aop kr post rF sF) (Sem.qvupd dm σ st t aop kr post r s) := fun m =>
   bindM (h' m) fun ⟨_, _, _⟩ => bindM (keepInt_eq ..) fun m2 => bindM (h m2) fun ⟨_, m3, _⟩ =>
     qstore_eq _ _ (fun _ => rfl) (fun _ => rfl) (fun _ _ _ => vupdT_eq ..) m3
-
-theorem runOp_eq (f : FStore) {st : FpStore} [h : StEq f st] (o : FOp) (m : FMem) :
-    (runOp dm f o m).map c2 = Sem.runOp dm st o m.mem := by
-  have h := h.eq o m
-  unfold runOp Sem.runOp fpRun
-  cases o.val dm with
-  | none => rfl
-  | some v =>
-    dsimp only
-    rcases hf : f o m with _ | m' <;> rcases hs : st o m.mem with _ | as <;> rw [hf, hs] at h <;>
-      simp only [Option.map_some, Option.map_none, reduceCtorEq, Option.some.injEq] at h
-    · rfl
-    · simp only [Except.map, c2, h]
 
 theorem fpConv_eq {rF r} (f : FStore) {st : FpStore} [StEq f st] (t vt : CType) (h : Sim rF r) :
     Sim (fpConv dm f t vt rF) (Sem.fpConv dm st t vt r) := fun m => by
@@ -833,6 +848,20 @@ theorem unstash_eq (k : FloatKind) (m : FMem) (p : Pointer) : unstash dm k m p =
   unfold unstash Sem.unstash
   simp only [readFlt_eq, readInt_eq]
 
+theorem ldHeld_eq (ws pp p : Pointer) (v : SV) (m : FMem) : ldHeld dm ws pp p v m = Sem.ldHeld dm ws pp p v m.mem := by
+  unfold ldHeld Sem.ldHeld
+  simp only [readPtr_eq, unstash_eq]
+
+theorem ldHalfPut_eq (p : Pointer) (i x : Int) (m : FMem) :
+    (ldHalfPut dm σ p i x m).map FMem.mem = Sem.ldHalfPut dm σ p i x m.mem :=
+  bind0 (by simp only [pconv_eq]) fun _ => bind0 (by simp only [padd_eq]) fun _ =>
+    bindM (liftM (writeInt_eq ..)) fun _ => rfl
+
+theorem ldPut_eq (ws pp p : Pointer) (v : SV) (m : FMem) :
+    (ldPut dm σ ws pp p v m).map FMem.mem = Sem.ldPut dm σ ws pp p v m.mem :=
+  bind0 (ldHeld_eq ..) fun _ => bindM (ldHalfPut_eq ..) fun _ => bind0 (ldHeld_eq ..) fun _ =>
+    bindM (ldHalfPut_eq ..) fun _ => bind0 (ldHeld_eq ..) fun _ => rfl
+
 theorem fpAsg_eq (vq : Bool) (ps : Pointer) (l r : Ast.Expr) (op : Ast.BinOp) (t tr : CType) {rF r' sF s}
     (h : Sim rF r') (h' : Sim sF s) :
     Sim (fpAsg dm σ fs vq ps l r op t tr rF sF) (Sem.fpAsg dm σ vq ps l r op t tr r' s) := fun m =>
@@ -845,6 +874,21 @@ theorem addrKept_eq (pp : Pointer) (t : CType) {rF r'} (h : Sim rF r') :
     bind0 (by simp only [readPtr_eq]) fun q => ?_
   dsimp only
   split <;> rfl
+
+theorem ldAsg_eq (ws pp : Pointer) {rF r' sF s} (h : Sim rF r') (h' : Sim sF s) :
+    Sim (ldAsg dm σ ws pp rF sF) (Sem.ldAsg dm σ ws pp r' s) := fun m =>
+  bindM (h' m) fun ⟨_, _, _⟩ => bindM (liftM (stash_eq ..)) fun m2 => bindM (addrKept_eq pp _ h m2) fun ⟨_, m3, _⟩ =>
+    bindM (qstore_eq _ _ (fun _ => rfl) (fun _ => rfl) (fun _ _ _ => rfl) m3) fun ⟨_, _, _⟩ =>
+      bindM (ldPut_eq ..) fun _ => rfl
+
+theorem fpStepP_eq (vq : Bool) (ws pp : Pointer) (l r : Ast.Expr) (op : Ast.BinOp) (t tr : CType) (p : SV) (fl : BFoot) (y : SV) (fr : BFoot) :
+    Sim (fpStepP dm σ fs vq ws pp l r op t tr p fl y fr) (Sem.fpStepP dm σ vq ws pp l r op t tr p fl y fr) := fun m => by
+  unfold fpStepP Sem.fpStepP
+  split
+  · exact bindM (qstore_eq _ _ (fun _ => rfl)
+      (ptrConvRun_eq _ _ (fpBin_eq _ _ _ _ _ _ _ (fun _ => qconvN_eq ..) fun _ => rfl)) (fun _ _ _ => rfl) m) fun ⟨_, _, _⟩ =>
+        bindM (liftM (stash_eq ..)) fun _ => bindM (ldPut_eq ..) fun _ => rfl
+  · exact fpStep_eq _ _ _ _ _ _ _ _ _ _ m
 
 theorem heldAt_eq (pp : Pointer) (p : SV) (fl : BFoot) : Sim (heldAt dm pp p fl) (Sem.heldAt dm pp p fl) := fun m =>
   bind0 (by simp only [readPtr_eq]) fun q => by
@@ -872,7 +916,7 @@ theorem fpAsgP_eq (vq : Bool) (ps pp : Pointer) (l r : Ast.Expr) (op : Ast.BinOp
   dsimp only
   split
   · rfl
-  · exact fpStep_eq _ _ _ _ _ _ _ _ _ _ m3
+  · exact fpStepP_eq _ _ _ _ _ _ _ _ _ _ _ _ m3
 
 theorem fpAsgL_eq (vq : Bool) (ps pp : Pointer) (l r : Ast.Expr) (op : Ast.BinOp) (t tr : CType) {rF r' sF s}
     (h : Sim rF r') (h' : Sim sF s) :
@@ -882,7 +926,7 @@ theorem fpAsgL_eq (vq : Bool) (ps pp : Pointer) (l r : Ast.Expr) (op : Ast.BinOp
   dsimp only
   split
   · rfl
-  · exact fpStep_eq _ _ _ _ _ _ _ _ _ _ m3
+  · exact fpStepP_eq _ _ _ _ _ _ _ _ _ _ _ _ m3
 
 theorem fpAsgBy_eq (vq : Bool) (w : LvWay) (ps : Pointer) (pp : Option Pointer) (l r : Ast.Expr) (op : Ast.BinOp) (t tr : CType)
     {rF r' sF s} (h : Sim rF r') (h' : Sim sF s) :
@@ -947,11 +991,11 @@ theorem fpPostNew_eq (vq : Bool) (ps : Pointer) (l : Ast.Expr) (op : Ast.BinOp) 
 
 theorem fpPostStep_eq (vq : Bool) (ps : Pointer) (l : Ast.Expr) (op : Ast.BinOp) (k : FloatKind) (p : SV) (fl : BFoot) :
     Sim (fpPostStep dm σ fs vq ps l op k p fl) (Sem.fpPostStep dm σ vq ps l op k p fl) := fun m => by
-  have h0 : (qconvN dm σ (some (.lv (.float k) ⟨false, vq⟩)) (p, m, {})).map c3 =
+  have h0 : (qconvN dm σ fs (some (.lv (.float k) ⟨false, vq⟩)) (p, m, {})).map c3 =
       Sem.qconvN dm σ (some (.lv (.float k) ⟨false, vq⟩)) (p, m.mem, {}) := qconvN_eq ..
   unfold fpPostStep Sem.fpPostStep
   rw [← h0]
-  rcases qconvN dm σ (some (.lv (.float k) ⟨false, vq⟩)) (p, m, {}) with _ | ⟨y, m0, f0⟩
+  rcases qconvN dm σ fs (some (.lv (.float k) ⟨false, vq⟩)) (p, m, {}) with _ | ⟨y, m0, f0⟩
   · rfl
   rw [mapOk, okBind, okBind]
   refine bindM (c1 := c3) (qstore_eq (.float k) false (fun _ => rfl) (fpPostNew_eq vq ps l op k p)
@@ -1060,19 +1104,19 @@ theorem qdisc_qval {e : Ast.Expr} (hn : ∀ f args, e ≠ .call f args) (m : FMe
 
 theorem qrun_cast (m : FMem) (tn : Ast.TypeName) (x : Ast.Expr) :
     qrun dm σ fs c m (.cast tn x) =
-      castRun dm (σ.fpAt dm x) (fs.fpAt dm x) tn (offCast dm σ tn x) (qty dm σ x) (fun m => qrun dm σ fs c m x >>= qconv dm σ (qty dm σ x)) m := by
+      castRun dm (σ.fpAt dm x) (fs.fpAt dm x) tn (offCast dm σ tn x) (qty dm σ x) (fun m => qrun dm σ fs c m x >>= qconv dm σ fs (qty dm σ x)) m := by
   rw [qrun]
 
 theorem qrun_callId (m : FMem) (f : Ast.Expr) (args : List Ast.Expr) :
     qrun dm σ fs c m (.call f args) =
-      callRun σ c f (qty dm σ f) (fun m => qrun dm σ fs c m f >>= qconv dm σ (qty dm σ f))
+      callRun σ c f (qty dm σ f) (fun m => qrun dm σ fs c m f >>= qconv dm σ fs (qty dm σ f))
         (fun ps m => qrunArgs dm σ fs c m args ps) false m := by
   rw [qrun]
 
 /-- `Sem.qrun_comma`. -/
 theorem qrun_comma (m : FMem) (a b : Ast.Expr) : qrun dm σ fs c m (.comma a b) = (do
     let (_, m1, fa) ← qdisc dm σ fs c m (voidArg a)
-    qseq fa (fun m => qrun dm σ fs c m b >>= qconv dm σ (qty dm σ b)) m1) := by
+    qseq fa (fun m => qrun dm σ fs c m b >>= qconv dm σ fs (qty dm σ b)) m1) := by
   by_cases hx : ∃ tn f args, a = .cast tn (.call f args)
   · obtain ⟨tn, f, args, rfl⟩ := hx
     rw [qrun.eq_14]
@@ -1099,13 +1143,13 @@ theorem qrun_comma (m : FMem) (a b : Ast.Expr) : qrun dm σ fs c m (.comma a b) 
 set_option hygiene false in
 /-- The value of the expression `e` (`qval`). -/
 local macro "V!" e:term:max : term => `((fun m => bindM (qrun_eq hc $e m) (qconv_eq _) :
-  Sim (fun m => qrun dm σ fs c m $e >>= qconv dm σ (qty dm σ $e))
+  Sim (fun m => qrun dm σ fs c m $e >>= qconv dm σ fs (qty dm σ $e))
     (fun m => Sem.qrun dm σ m $e >>= Sem.qconv dm σ (qty dm σ $e))))
 
 set_option hygiene false in
 /-- The value of the expression `e`, as a number (`qvalN`). -/
 local macro "N!" e:term:max : term => `((fun m => bindM (qrun_eq hc $e m) (qconvN_eq _) :
-  Sim (fun m => qrun dm σ fs c m $e >>= qconvN dm σ (qty dm σ $e))
+  Sim (fun m => qrun dm σ fs c m $e >>= qconvN dm σ fs (qty dm σ $e))
     (fun m => Sem.qrun dm σ m $e >>= Sem.qconvN dm σ (qty dm σ $e))))
 
 set_option hygiene false in
@@ -1306,7 +1350,7 @@ theorem qrun_eq (hc : CallsEq c σ.call) : ∀ (e : Ast.Expr) (m : FMem),
         | none => rfl
         | some t => cases t <;> first | rfl | exact qbin_eq (N! i) (N! a) (fun _ _ _ => padd_eq ..) m
   | .binary op a b, m => by
-    have land : ∀ (r : SV × FMem × BFoot), (qseq r.2.2 (qmap (qtest dm fs (qty dm σ b) fun m => qrun dm σ fs c m b >>= qconvN dm σ (qty dm σ b))
+    have land : ∀ (r : SV × FMem × BFoot), (qseq r.2.2 (qmap (qtest dm fs (qty dm σ b) fun m => qrun dm σ fs c m b >>= qconvN dm σ fs (qty dm σ b))
         fun _ vb => pure (.int (bit (vb.toInt != 0)))) r.2.1).map c3 =
         Sem.qseq r.2.2 (Sem.qmap (Sem.qtest dm σ.fst (qty dm σ b) fun m => Sem.qrun dm σ m b >>= Sem.qconvN dm σ (qty dm σ b))
         fun _ vb => pure (.int (bit (vb.toInt != 0)))) r.2.1.mem := fun r =>
@@ -1331,9 +1375,9 @@ theorem qrun_eq (hc : CallsEq c σ.call) : ∀ (e : Ast.Expr) (m : FMem),
     · dsimp only
       split
       · exact fpBin_eq _ _ _ _ _ _ _ (N! a) (N! b) m
-      · have ha : Sim (fun m => qrun dm σ fs c m a >>= qconvN dm σ (qty dm σ a))
+      · have ha : Sim (fun m => qrun dm σ fs c m a >>= qconvN dm σ fs (qty dm σ a))
             (fun m => Sem.qrun dm σ m a >>= Sem.qconvN dm σ (qty dm σ a)) := N! a
-        have hb : Sim (fun m => qrun dm σ fs c m b >>= qconvN dm σ (qty dm σ b))
+        have hb : Sim (fun m => qrun dm σ fs c m b >>= qconvN dm σ fs (qty dm σ b))
             (fun m => Sem.qrun dm σ m b >>= Sem.qconvN dm σ (qty dm σ b)) := N! b
         have hg := fun m2 va vb => binop_eq (dm := dm) (σ := σ) op a b
           (((qty dm σ a).map Cl.vt).getD (.int .int)) (((qty dm σ b).map Cl.vt).getD (.int .int)) m2 va vb
@@ -1403,7 +1447,7 @@ theorem qrun_eq (hc : CallsEq c σ.call) : ∀ (e : Ast.Expr) (m : FMem),
     exact bindM (qdisc_eq hc (voidArg a) m) fun r => qseq_eq _ (V! b) r.2.1
   | .member e arrow f, m => by
     simp only [qrun, Sem.qrun]
-    have hr : Sim (if arrow then fun m => qrun dm σ fs c m e >>= qconv dm σ (qty dm σ e) else fun m => qrun dm σ fs c m e)
+    have hr : Sim (if arrow then fun m => qrun dm σ fs c m e >>= qconv dm σ fs (qty dm σ e) else fun m => qrun dm σ fs c m e)
         (if arrow then fun m => Sem.qrun dm σ m e >>= Sem.qconv dm σ (qty dm σ e) else fun m => Sem.qrun dm σ m e) := by
       split
       · exact V! e
@@ -1498,7 +1542,11 @@ theorem qrun_eq (hc : CallsEq c σ.call) : ∀ (e : Ast.Expr) (m : FMem),
         | none =>
           dsimp only
           split
-          · exact qstore_eq _ _ (E! l) (ptrConvRun_eq _ _ (V! r)) (storeAtV_eq _ t) m
+          · split
+            · cases widePtr σ <;> cases placePtr σ <;> first
+                | exact ldAsg_eq _ _ (E! l) (ptrConvRun_eq _ _ (V! r)) m
+                | rfl
+            · exact qstore_eq _ _ (E! l) (ptrConvRun_eq _ _ (V! r)) (storeAtV_eq _ t) m
           split
           · exact qvupdBy_eq _ _ _ _ _ _ _ (E! l) (N! r) m
           split

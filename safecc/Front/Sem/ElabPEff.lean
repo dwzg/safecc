@@ -155,8 +155,9 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
     · refine Or.inl ?_
       cases c with
       | lv t q =>
-        obtain ⟨h1, h2, h3, h4, h5, h6, h7, h8⟩ := h
-        exact ⟨h1, h2, h3, h4, h5, h6, h7, h8.mono fun m _ w m' fp hw => ⟨fp, by simpa [qrun] using hw⟩⟩
+        obtain ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9⟩ := h
+        exact ⟨h1, h2, h3, h4, h5, h6, h7, h8.mono fun m _ w m' fp hw => ⟨fp, by simpa [qrun] using hw⟩, by
+          simpa only [qrun] using h9⟩
       | rv t =>
         obtain ⟨h1, h2, h3, h4, h5, h6⟩ := h
         exact ⟨h1, h2, h3, h4, h5, h6.mono fun m _ w m' fp hw => ⟨fp, by simpa [qrun] using hw⟩⟩
@@ -204,7 +205,7 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
               cases he
               exact ⟨⟨rfl, hq, rfl, hv, rfl, rfl, hcq⟩, ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, fun _ h => h, fun _ h => h, rfl, rfl⟩⟩
           obtain ⟨⟨h1, h2, h3, h4, h5, h6, h7⟩, hk⟩ := hv0
-          refine ⟨hk, h5, h6, h3, h2, h7, h4, ?_⟩
+          refine ⟨hk, h5, h6, h3, h2, h7, h4, ?_, .of (c := .lv t q) (by simp [qty, hres, hσ, hot]) fun _ => ⟨rfl, rfl, by rw [h1]; rfl⟩⟩
           rw [h1]
           exact (QL.var hl).mono fun m _ w m' fp hw => by
             simp [qrun, hres, hσ, pure, Except.pure] at hw ⊢; exact ⟨hw.1, hw.2.1⟩
@@ -263,7 +264,7 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
             StateT.modifyGet, StateT.pure, pure, Except.pure, bind, Except.bind] at he
           cases he
           refine ⟨⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, fun _ h => h, fun _ h => h, rfl, rfl⟩,
-            rfl, rfl, rfl, hq, rfl, rfl, ?_⟩
+            rfl, rfl, rfl, hq, rfl, rfl, ?_, .nld ldVol_nv⟩
           exact (QL.var hl).mono fun m _ w m' fp hw => by
             simp [qrun, hσ, pure, Except.pure] at hw ⊢; exact ⟨hw.1, hw.2.1⟩
         · cases ht
@@ -317,7 +318,7 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
       cases ht
       el_simp at he
       obtain ⟨⟨v0, s0⟩, h1, he⟩ := bind_ok.1 he
-      obtain ⟨k1, f1, b1, l1, t1, q1, vol1, ev1⟩ := (elab_peff hs hc e n ha hpe h1).lv
+      obtain ⟨k1, f1, b1, l1, t1, q1, vol1, ev1, -⟩ := (elab_peff hs hc e n ha hpe h1).lv
       simp only [f1, b1, l1, Bool.false_eq_true, ite_false, Option.isSome_none] at he
       split at he
       · exact absurd he err_bind_ok
@@ -347,6 +348,8 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
         simp only [hnp, Bool.false_eq_true, ite_false, Option.ite_none_right_eq_some,
           Option.some.injEq] at ht
         obtain ⟨hot, rfl⟩ := ht
+        have hot0 := hot
+        obtain ⟨hot, hgate⟩ := Bool.and_eq_true_iff.1 hot
         replace hot := (Bool.and_eq_true_iff.1 hot).1
         have hnd : fnPtrCl (some ce) = false := by simp [fnPtrCl, hvt, opTy_funTy hot]
         rw [hvt] at t1 ev1 hw
@@ -359,7 +362,12 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
         have hl : QL dm ctx env (.deref v1.e) (fun m => qrun dm σ m (.unary "*" e)) :=
           (QL.deref ev1.numP).mono fun m _ w m' fp hw' =>
             ⟨fp, by simpa [qrun, qval, qrun_qconvN, qmap_pure, hpe, hnd] using hw'⟩
-        exact ⟨k1, rfl, rfl, rfl, rfl, rfl, rfl, hl⟩
+        refine ⟨k1, rfl, rfl, rfl, rfl, rfl, rfl, hl, .of (c := .lv t (.of q)) (by simp [qty, hpe, hvt]; simpa [and_assoc] using hot0) fun hld => ?_⟩
+        have ih : ElabBelow dm σ ctx env (n + 1) := fun e n' _ => elab_peff hs hc e n'
+        obtain ⟨hpu, hvc⟩ := ldFree_dir hgate hld
+        exact ⟨by simpa [quietE] using pureE_quietE hpu, by simp [volIn, hpe, hvc], by
+          simp only [effectFree]
+          exact volBase_free (elab_vol hs hc ih e n (by omega) (pureE_quietE hpu) ha hpe · h1) hpe (by rw [hpe]; exact hvc) _ _ h2⟩
       · cases ht
     · -- `!e`
       simp only [show ("!" : String) ≠ "&" by decide, show ("!" : String) ≠ "*" by decide,
@@ -882,6 +890,12 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
           have hbmV : bfMemV dm σ e arrow f = none := by simp [bfMemV, hpe, hb, member_bfOfV hm]
           simp only [Option.ite_none_right_eq_some, Option.some.injEq] at ht
           obtain ⟨hot, rfl⟩ := ht
+          have hqE : qty dm σ (.member e arrow f) = some (.lv t (q.or c')) := by
+            have hot' := hot
+            rw [hpe] at hot'
+            simp only [qty, hpe, hb, hm]; rw [if_pos hot']
+          have hgate := (Bool.and_eq_true_iff.1 hot).2
+          have ih : ElabBelow dm σ ctx env (n + 1) := fun e n' _ => elab_peff hs hc e n'
           cases arrow with
           | false =>
             cases ce with
@@ -893,13 +907,17 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
               rw [elabExpr] at he
               el_simp at he
               obtain ⟨⟨v0, s0⟩, h1, he⟩ := bind_ok.1 he
-              obtain ⟨k1, f1, b1, l1, t1, q1, vol1, ev1⟩ := (elab_peff hs hc e n ha hpe h1).lv
+              obtain ⟨k1, f1, b1, l1, t1, q1, vol1, ev1, -⟩ := (elab_peff hs hc e n ha hpe h1).lv
               have ha1 := ha.keep k1
               dsimp only at he
               simp only [l1, t1] at he
               obtain ⟨ce1, hch, hx⟩ := selectMarked_agree ha1 t1 hm he
               cases hx
-              refine ⟨k1, rfl, rfl, rfl, rfl, by simp [q1], by simp [vol1], ?_⟩
+              refine ⟨k1, rfl, rfl, rfl, rfl, by simp [q1], by simp [vol1], ?_, .of hqE fun hld => ?_⟩
+              rotate_left
+              · obtain ⟨hpu, hvc⟩ := ldFree_dir hgate hld
+                exact ⟨by simpa [quietE] using pureE_quietE hpu, by rw [volIn_memV hbmV]; exact hvc,
+                  by rw [hch.free]; exact (elab_vol hs hc ih e n (by omega) (pureE_quietE hpu) ha hpe (by simpa [volBase] using hvc) h1).1⟩
               refine (QL.chain hc hch ev1).mono fun m _ w m' fp hw => ?_
               refine ⟨fp, ?_⟩
               simp only [qrun, hbmV, hbm0, Bool.false_eq_true, ↓reduceIte] at hw
@@ -929,7 +947,13 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
               dsimp only at he
               obtain ⟨ce1, hch, hx⟩ := selectMarked_agree hab rfl hm he
               cases hx
-              refine ⟨kb, rfl, rfl, rfl, rfl, rfl, rfl, ?_⟩
+              refine ⟨kb, rfl, rfl, rfl, rfl, rfl, rfl, ?_, .of hqE fun hld => ?_⟩
+              rotate_left
+              · obtain ⟨hpu, hvc⟩ := ldFree_dir hgate hld
+                have hf := volBase_free (elab_vol hs hc ih e n (by omega) (pureE_quietE hpu) ha hpe · h2) hpe
+                  (by simpa [volBase] using hvc) _ _ h3
+                exact ⟨by simpa [quietE] using pureE_quietE hpu, by rw [volIn_memV hbmV]; exact hvc,
+                  by rw [hch.free]; simpa [effectFree] using hf⟩
               refine (QL.chain hc hch (QL.deref evb)).mono
                 fun m _ w m' fp hw => ?_
               refine ⟨fp, ?_⟩
@@ -978,13 +1002,13 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
                   rw [elabExpr] at he
                   el_simp at he
                   obtain ⟨⟨v0, s0⟩, h1, he⟩ := bind_ok.1 he
-                  obtain ⟨k1, f1, b1, l1, t1, q1, vol1, ev1⟩ := (elab_peff hs hc e n ha hpe h1).lv
+                  obtain ⟨k1, f1, b1, l1, t1, q1, vol1, ev1, -⟩ := (elab_peff hs hc e n ha hpe h1).lv
                   have ha1 := ha.keep k1
                   dsimp only at he
                   simp only [l1, t1] at he
                   have hx := selectMember_flex ha1.mem t1 hfm (selectMarked_flex ha1.mem t1 hfm he)
                   cases hx
-                  refine ⟨k1, rfl, rfl, rfl, rfl, by simp [q1], by simp [vol1], ?_⟩
+                  refine ⟨k1, rfl, rfl, rfl, rfl, by simp [q1], by simp [vol1], ?_, .nld ldVol_arr⟩
                   rw [ha1.dm, pdKind_eq]
                   refine (QL.flexMember (σ := σ) hs.sane hc hE (by simpa using hor) ev1).mono fun m _ w m' fp hw => ⟨fp, ?_⟩
                   simp only [qrun, hbmV, hbm0, Bool.false_eq_true, ↓reduceIte] at hw
@@ -1014,7 +1038,7 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
                   dsimp only at he
                   have hx := selectMember_flex hab.mem rfl hfm (selectMarked_flex hab.mem rfl hfm he)
                   cases hx
-                  refine ⟨kb, rfl, rfl, rfl, rfl, rfl, rfl, ?_⟩
+                  refine ⟨kb, rfl, rfl, rfl, rfl, rfl, rfl, ?_, .nld ldVol_arr⟩
                   rw [hab.dm, pdKind_eq]
                   refine (QL.flexMember (σ := σ) hs.sane hc hE (by simpa using hor) (QL.deref evb)).mono fun m _ w m' fp hw => ⟨fp, ?_⟩
                   simp only [qrun, hbmV, hbm0, ↓reduceIte, qval_def] at hw
@@ -1523,7 +1547,7 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
         split at ht
         · rename_i kr hvt
           cases ht
-          obtain ⟨k1, f1, b1, -, t1, -, vol1, ev1⟩ := (elab_peff hs hc l n ha hpl h1).lv
+          obtain ⟨k1, f1, b1, -, t1, -, vol1, ev1, -⟩ := (elab_peff hs hc l n ha hpl h1).lv
           have ha1 := ha.keep k1
           obtain ⟨k2, -, -, t2, ev2⟩ := (elab_peff hs hc r n ha1 hpr h3).rval hs hc ha1 hpr h4
           rw [hvt] at t2 ev2
@@ -1556,7 +1580,7 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
           rename_i kr hvt
           cases ht
           have hft : fltConv (.int k) cr.vt = true := by rw [hvt]; rfl
-          obtain ⟨k1, f1, b1, -, t1, -, vol1, ev1⟩ := (elab_peff hs hc l n ha hpl h1).lv
+          obtain ⟨k1, f1, b1, -, t1, -, vol1, ev1, -⟩ := (elab_peff hs hc l n ha hpl h1).lv
           have ha1 := ha.keep k1
           obtain ⟨k2, -, -, t2, ev2⟩ := (elab_peff hs hc r n ha1 hpr h3).rval hs hc ha1 hpr h4
           rw [t1] at h5
@@ -1583,7 +1607,7 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
           simp only [Option.ite_none_right_eq_some, Option.some.injEq] at ht
           obtain ⟨hkb, rfl⟩ := ht
           have hft : cnv (.int k) cr.vt = true := by rw [hvt]; exact cnv_bool (beq_iff_eq.2 hkb)
-          obtain ⟨k1, f1, b1, -, t1, -, vol1, ev1⟩ := (elab_peff hs hc l n ha hpl h1).lv
+          obtain ⟨k1, f1, b1, -, t1, -, vol1, ev1, -⟩ := (elab_peff hs hc l n ha hpl h1).lv
           have ha1 := ha.keep k1
           obtain ⟨k2, -, -, t2, ev2⟩ := (elab_peff hs hc r n ha1 hpr h3).rval hs hc ha1 hpr h4
           rw [t1] at h5
@@ -1610,7 +1634,7 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
         simp only [Option.ite_none_right_eq_some, Option.some.injEq] at ht
         obtain ⟨hvt, rfl⟩ := ht
         have hw : objTy σ.tags (.pointer q t') = true := (qty_wf l hpl).1
-        obtain ⟨k1, f1, b1, -, t1, -, vol1, ev1⟩ := (elab_peff hs hc l n ha hpl h1).lv
+        obtain ⟨k1, f1, b1, -, t1, -, vol1, ev1, -⟩ := (elab_peff hs hc l n ha hpl h1).lv
         have ha1 := ha.keep k1
         have nv := (elab_peff hs hc r n ha1 hpr h3).rval_nv hs hc ha1 hpr h4
         obtain ⟨k2, l2, f2', t2, ev2⟩ := (elab_peff hs hc r n ha1 hpr h3).rval hs hc ha1 hpr h4
@@ -1674,7 +1698,7 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
         obtain ⟨ci, hci⟩ := hw
         have hsa : sizeAlign dm σ.tags (.composite k tag) = some (ci.size, ci.align) := by
           simp [sizeAlign, hci]
-        obtain ⟨k1, f1, b1, -, t1, -, -, ev1⟩ := (elab_peff hs hc l n ha hpl h1).lv
+        obtain ⟨k1, f1, b1, -, t1, -, -, ev1, -⟩ := (elab_peff hs hc l n ha hpl h1).lv
         have ha1 := ha.keep k1
         obtain ⟨k2, -, -, t2, ev2⟩ := (elab_peff hs hc r n ha1 hpr h3).rval hs hc ha1 hpr h4
         rw [hvt] at t2 ev2
@@ -1693,32 +1717,49 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
       · -- a floating object, assigned an integer or a floating value
         rename_i k vq cr hpl hpr
         have hw : fragFlt k = true := (qty_wf l hpl).1
-        have hft : fltConv (.float k) cr.vt = true ∧ c = .rv (.float k) := by
+        have hft : fltConv (.float k) cr.vt = true ∧ c = .rv (.float k) ∧
+            (ldVol (.float k) vq = true → (widePtr σ).isSome = true ∧ (placePtr σ).isSome = true) := by
           split at ht
-          · rename_i hv; cases ht; exact ⟨by rw [hv]; rfl, rfl⟩
-          · rename_i hv; cases ht; exact ⟨by rw [hv]; rfl, rfl⟩
+          · rename_i hv
+            obtain ⟨h1, h2⟩ := Option.ite_none_left_eq_some.1 ht
+            cases h2; exact ⟨by rw [hv]; rfl, rfl, fun h => by simpa [h, Option.isSome_iff_ne_none] using h1⟩
+          · rename_i hv
+            obtain ⟨h1, h2⟩ := Option.ite_none_left_eq_some.1 ht
+            cases h2; exact ⟨by rw [hv]; rfl, rfl, fun h => by simpa [h, Option.isSome_iff_ne_none] using h1⟩
           · cases ht
-        obtain ⟨hft, rfl⟩ := hft
-        obtain ⟨k1, f1, b1, -, t1, -, vol1, ev1⟩ := (elab_peff hs hc l n ha hpl h1).lv
+        obtain ⟨hft, rfl, hobj⟩ := hft
+        obtain ⟨k1, f1, b1, -, t1, -, vol1, ev1, htw⟩ := (elab_peff hs hc l n ha hpl h1).lv
         have ha1 := ha.keep k1
         obtain ⟨k2, -, -, t2, ev2⟩ := (elab_peff hs hc r n ha1 hpr h3).rval hs hc ha1 hpr h4
         rw [t1] at h5
         obtain ⟨k5, q5⟩ := convertTo_fp hs hc (ha1.keep k2) hpr hft (show objTy σ.tags (.float k) = true from hw) t2 ev2 h5
         have hae : assignEV l1 x5 (bfWay (nfVar s5) l r) (placeNm (formWay (nfVar s5) l r) r) s5 = .ok (v, s') := by assumption
+        cases hld : ldVol (.float k) vq with
+        | true =>
+          -- a volatile `long double`: one access for each half (§6.7.3p7)
+          obtain ⟨hk, rfl⟩ := ldVol_some hld
+          cases hk
+          obtain ⟨hws, hpp⟩ := hobj rfl
+          obtain ⟨ws, hws⟩ := Option.isSome_iff_exists.1 hws
+          obtain ⟨pp, hpp⟩ := Option.isSome_iff_exists.1 hpp
+          obtain ⟨rfl, c0, place, rfl, hcw, hcp⟩ := assignEV_ld ((ha1.keep k2).keep k5) hws hpp t1 b1 vol1 (htw rfl).1 hae
+          refine ⟨(k1.trans k2).trans k5, rfl, rfl, rfl, rfl, ?_⟩
+          refine (QR.ldAssign (σ := σ) hs hc ha.dev hcw hcp ev1 q5).mono fun m _ x m' fp hx => ⟨fp, ?_⟩
+          simpa [qrun, qval, qrun_qconvN, hpl, hld, hws, hpp] using hx
+        | false =>
         cases vq with
         | true =>
           -- a volatile object: one access (§6.7.3p7)
-          have hvt := (qty_wf l hpl).2
           obtain ⟨rk, hrk⟩ : ∃ rk, Elab.Fp.repr k = some rk := by
             cases k with
-            | longDouble => simp [volTy] at hvt
+            | longDouble => cases hld
             | _ => exact ⟨_, rfl⟩
           have hvs : (vty (some (.lv (.float k) ⟨false, true⟩))).isSome = true := by
             cases k <;> first | rfl | cases hrk
           obtain ⟨rfl, rfl⟩ := assignEV_volF hrk t1 b1 vol1 hae
           refine ⟨(k1.trans k2).trans k5, rfl, rfl, rfl, rfl, ?_⟩
           refine (QR.vstoreF (σ := σ) hs hc hrk ev1 q5).mono fun m _ x m' fp hx => ⟨fp, ?_⟩
-          simpa [qrun, qval, qrun_qconvN, hpl, hvs] using hx
+          simpa [qrun, qval, qrun_qconvN, hpl, hvs, hld] using hx
         | false =>
         unfold assignEV at hae
         simp only [b1, vol1, Option.isSome_none, Bool.false_eq_true, ↓reduceIte, Bool.not_false,
@@ -1824,7 +1865,7 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
           obtain ⟨⟨r0, s3⟩, h3, he⟩ := bind_ok.1 he
           obtain ⟨⟨r1, s4⟩, h4, he⟩ := bind_ok.1 he
           simp only [assignArith_eq, haop] at he
-          obtain ⟨k1, f1, b1, -, t1, -, vol1, ev1⟩ := (elab_peff hs hc l n ha hpl h1).lv
+          obtain ⟨k1, f1, b1, -, t1, -, vol1, ev1, -⟩ := (elab_peff hs hc l n ha hpl h1).lv
           have ha1 := ha.keep k1
           obtain ⟨k2, -, -, t2, ev2⟩ := (elab_peff hs hc r n ha1 hpr h3).rval hs hc ha1 hpr h4
           rw [hvt] at t2 ev2
@@ -1853,7 +1894,7 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
           rename_i hfa
           cases ht
           rw [← hvt] at hfa
-          exact elab_fltAsg hs hc (fun e n' _ => elab_peff hs hc e n') ha hop haop (fun _ => rfl) hpl hpr hfa he
+          exact elab_fltAsg hs hc (fun e n' _ => elab_peff hs hc e n') ha hop haop hpl hpr (by simpa [ldIn] using hfa) he
         · cases ht
       · -- an object of a floating type (§6.5.16.2p2, p3)
         rename_i aop k _ cr haop hpl hpr
@@ -1862,7 +1903,7 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
         · cases ht
         rename_i hfa
         cases ht
-        exact elab_fltAsg hs hc (fun e n' _ => elab_peff hs hc e n') ha hop haop (fltRepr_vol (qty_wf l hpl).2) hpl hpr hfa he
+        exact elab_fltAsg hs hc (fun e n' _ => elab_peff hs hc e n') ha hop haop hpl hpr hfa he
       · rename_i aop q t' vq cr haop hpl hpr
         split at ht
         · rename_i has
@@ -1894,7 +1935,7 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
             simp only [assignArith_eq, haop] at he
             have hw : objTy σ.tags (.pointer q t') = true := (qty_wf l hpl).1
             simp only [Cl.WF, objTy, Bool.and_eq_true, Bool.not_eq_true'] at hw
-            obtain ⟨k1, f1, b1, -, t1, -, vol1, ev1⟩ := (elab_peff hs hc l n ha hpl h1).lv
+            obtain ⟨k1, f1, b1, -, t1, -, vol1, ev1, -⟩ := (elab_peff hs hc l n ha hpl h1).lv
             have ha1 := ha.keep k1
             obtain ⟨k2, -, -, t2, ev2⟩ := (elab_peff hs hc r n ha1 hpr h3).rval hs hc ha1 hpr h4
             rw [hvt] at t2 ev2
@@ -1941,7 +1982,7 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
         refine ⟨hk, rfl, rfl, rfl, rfl, q3.mono fun m _ x m' fp hx => ⟨fp, ?_⟩⟩
         simpa [qrun, hpl, pure, Except.pure] using hx
       | false =>
-      obtain ⟨k1, f1, b1, -, t1, -, vol1, ev1⟩ := (elab_peff hs hc l n ha hpl h1).lv
+      obtain ⟨k1, f1, b1, -, t1, -, vol1, ev1, -⟩ := (elab_peff hs hc l n ha hpl h1).lv
       obtain ⟨rfl, rfl⟩ := assignOpEV_int' (rk := .int) t1 b1 vol1 rfl he
       have hd : s'.dm = dm := (ha.keep k1).dm
       have h1i : dm.inRange .int 1 := by simpa [bit] using inRange_bit hs.sane true
@@ -1961,7 +2002,7 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
       rename_i hpu
       cases ht
       simp only [Bool.and_eq_true, decide_eq_true_eq] at hpu
-      exact elab_fltPre hs hc (fun e n' _ => elab_peff hs hc e n') ha (fltRepr_vol (qty_wf l hpl).2) hpl hpu.1 hpu.2 he
+      exact elab_fltPre hs hc (fun e n' _ => elab_peff hs hc e n') ha hpl hpu.1 hpu.2 he
     · rename_i q t' vq hpl
       simp only [Option.ite_none_right_eq_some, Option.some.injEq, Bool.and_eq_true] at ht
       obtain ⟨⟨hot, hok⟩, rfl⟩ := ht
@@ -1980,7 +2021,7 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
         refine ⟨hk, rfl, rfl, rfl, rfl, q3.mono fun m _ x m' fp hx => ⟨fp, ?_⟩⟩
         simpa [qrun, hpl, vptr, vkind, fltTyp, pure, Except.pure] using hx
       | false =>
-      obtain ⟨k1, f1, b1, -, t1, -, vol1, ev1⟩ := (elab_peff hs hc l n ha hpl h1).lv
+      obtain ⟨k1, f1, b1, -, t1, -, vol1, ev1, -⟩ := (elab_peff hs hc l n ha hpl h1).lv
       have h1i : dm.inRange .int 1 := by simpa [bit] using inRange_bit hs.sane true
       have evc := QR.const (env := env) hc h1i
       obtain ⟨sz, hsz, hpos⟩ := objTy_size hs σ.tags ha.pos t' hot
@@ -2082,7 +2123,7 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
         refine ⟨hk, rfl, rfl, rfl, rfl, q3.mono fun m _ x m' fp hx => ⟨fp, ?_⟩⟩
         simpa [qrun, hpl, pure, Except.pure] using hx
       | false =>
-      obtain ⟨k1, f1, b1, -, t1, -, vol1, ev1⟩ := (elab_peff hs hc l n ha hpl h1).lv
+      obtain ⟨k1, f1, b1, -, t1, -, vol1, ev1, -⟩ := (elab_peff hs hc l n ha hpl h1).lv
       obtain ⟨rfl, rfl⟩ := assignOpEV_int' (rk := .int) t1 b1 vol1 rfl he
       have hd : s'.dm = dm := (ha.keep k1).dm
       have h1i : dm.inRange .int 1 := by simpa [bit] using inRange_bit hs.sane true
@@ -2103,7 +2144,8 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
       rename_i hpu
       cases ht
       simp only [Bool.and_eq_true, decide_eq_true_eq] at hpu
-      exact elab_fltPost hs hc (fun e n' _ => elab_peff hs hc e n') ha (fltRepr_vol (qty_wf l hpl).2) hpl hpu.1 hpu.2 he
+      exact elab_fltPost hs hc (fun e n' _ => elab_peff hs hc e n') ha
+        (fltRepr_vol (.inr ⟨_, rfl, (qty_wf l hpl).1⟩) (by simpa using hpu.1.1)) hpl hpu.1.2 hpu.2 he
     · rename_i q t' vq hpl
       simp only [Option.ite_none_right_eq_some, Option.some.injEq, Bool.and_eq_true] at ht
       obtain ⟨⟨hot, hok⟩, rfl⟩ := ht
@@ -2122,7 +2164,7 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
         refine ⟨hk, rfl, rfl, rfl, rfl, q3.mono fun m _ x m' fp hx => ⟨fp, ?_⟩⟩
         simpa [qrun, hpl, vptr, vkind, fltTyp, pure, Except.pure] using hx
       | false =>
-      obtain ⟨k1, f1, b1, -, t1, -, vol1, ev1⟩ := (elab_peff hs hc l n ha hpl h1).lv
+      obtain ⟨k1, f1, b1, -, t1, -, vol1, ev1, -⟩ := (elab_peff hs hc l n ha hpl h1).lv
       have h1i : dm.inRange .int 1 := by simpa [bit] using inRange_bit hs.sane true
       have evc := QR.const (env := env) hc h1i
       obtain ⟨sz, hsz, hpos⟩ := objTy_size hs σ.tags ha.pos t' hot
@@ -2237,10 +2279,27 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
       obtain ⟨hi1, hi2⟩ := hi
       subst i2 si2
       obtain ⟨⟨p1, sp1⟩, h6, he⟩ := bind_ok.1 he5
+      have ih : ElabBelow dm σ ctx env (n + 1) := fun e n' _ => elab_peff hs hc e n'
+      -- a volatile `long double`: neither operand has an effect
+      have hfree : ∀ {t : CType} {vq : Bool}, ldFree t vq (pureE a && bfDir i (volOr (volConv (volIn dm σ a) (some ca))
+          (volConv (volIn dm σ i) (some ci)))) = true → ldVol t vq = true →
+          quietE (.index a i) = true ∧ volIn dm σ (.index a i) = some false ∧ (effectFree a1.e && effectFree i1.e) = true := by
+        intro t vq hg hld
+        simp only [ldFree, hld, bfDir, Bool.not_true, Bool.false_or, Bool.and_eq_true, beq_iff_eq] at hg
+        obtain ⟨hpa', hpi', hvo⟩ := hg
+        obtain ⟨x, y, hx, hy, hxy⟩ := volOr_some hvo
+        simp only [Eq.comm (a := false), Bool.or_eq_false_iff] at hxy
+        obtain ⟨rfl, rfl⟩ := hxy
+        have fa := volBase_free (elab_vol hs hc ih a n (by omega) (pureE_quietE hpa') ha hpa · h1) hpa (by rw [hpa]; exact hx) _ _ h2
+        have fi := volBase_free (elab_vol hs hc ih i n (by omega) (pureE_quietE hpi') (ha.keep ka) hpi · h3) hpi (by rw [hpi]; exact hy) _ _ h4
+        exact ⟨by simp [quietE, pureE_quietE hpa', pureE_quietE hpi'], by simp only [volIn, hpa, hpi]; exact hvo, by rw [fa, fi]; rfl⟩
       split at ht
       · rename_i q t ki' hva hvi
         simp only [Option.ite_none_right_eq_some, Option.some.injEq] at ht
         obtain ⟨hot, rfl⟩ := ht
+        rw [hpa, hpi] at hot
+        have hqE : qty dm σ (.index a i) = some (.lv t (.of q)) := by simp only [qty, hpa, hpi, hva, hvi]; rw [if_pos hot]
+        obtain ⟨hot, hgate⟩ := Bool.and_eq_true_iff.1 hot
         replace hot := (Bool.and_eq_true_iff.1 hot).1
         rw [hva] at tA evA
         rw [hvi] at tI evI
@@ -2250,7 +2309,7 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
         rw [derefEV_eq (p := { e := .ptrAdd t a1.e i1.e, t := a1.t }) tA hot si1 hg] at he
         cases he
         obtain ⟨sz, hsz, -⟩ := objTy_size hs σ.tags ha.pos t hot
-        refine ⟨hk, rfl, rfl, rfl, rfl, rfl, rfl, ?_⟩
+        refine ⟨hk, rfl, rfl, rfl, rfl, rfl, rfl, ?_, .of hqE (hfree (t := t) (vq := (Qual.of q).volatile) hgate)⟩
         refine (QL.deref (QR.ptrAdd hc (by rw [hc]; exact sizeAlign_ext ha.ctenv _ hsz) evA.numP evI)).mono fun m _ w m' fp hw => ?_
         refine ⟨fp, ?_⟩
         simpa [qrun, qval, qrun_qconvN, hpa, hpi, hva, hvi, Functor.map, SV.toInt_int,
@@ -2258,6 +2317,9 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
       · rename_i ki' q t hva hvi
         simp only [Option.ite_none_right_eq_some, Option.some.injEq] at ht
         obtain ⟨hot, rfl⟩ := ht
+        rw [hpa, hpi] at hot
+        have hqE : qty dm σ (.index a i) = some (.lv t (.of q)) := by simp only [qty, hpa, hpi, hva, hvi]; rw [if_pos hot]
+        obtain ⟨hot, hgate⟩ := Bool.and_eq_true_iff.1 hot
         replace hot := (Bool.and_eq_true_iff.1 hot).1
         rw [hva] at tA evA
         rw [hvi] at tI evI
@@ -2267,7 +2329,10 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
         rw [derefEV_eq (p := { e := .ptrAdd t i1.e a1.e, t := i1.t }) tI hot si1 hg] at he
         cases he
         obtain ⟨sz, hsz, -⟩ := objTy_size hs σ.tags ha.pos t hot
-        refine ⟨hk, rfl, rfl, rfl, rfl, rfl, rfl, ?_⟩
+        refine ⟨hk, rfl, rfl, rfl, rfl, rfl, rfl, ?_, .of hqE fun h => ?_⟩
+        rotate_left
+        · obtain ⟨h1, h2, h3⟩ := hfree hgate h
+          exact ⟨h1, h2, by simp only [effectFree]; rw [Bool.and_comm]; exact h3⟩
         refine (QL.deref (QR.ptrAdd hc (by rw [hc]; exact sizeAlign_ext ha.ctenv _ hsz) evI.numP evA)).mono fun m _ w m' fp hw => ?_
         refine ⟨fp, ?_⟩
         simpa [qrun, qval, qrun_qconvN, hpa, hpi, hva, hvi, Functor.map, SV.toInt_int,

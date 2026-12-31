@@ -198,7 +198,7 @@ The implementation's objects have automatic storage duration. A rewriting of the
 at the start of the body of a function that may need them (`Ast.keepUnit`, `Ast.valueDecls`), so both runs have
 them, and each activation has its own (16-implementation-objects.md; they were static until 2026-12-27):
 - `.scratch` keeps an encoding of up to 64 bits, as for a bit-field;
-- `.wide` keeps a `long double`;
+- `.wide` keeps a `long double`, also the value of an assignment to a volatile one (10-volatile.md);
 - `.place` keeps the address.
 
 `stashPtr`, `stash` and `unstash` say where a value is kept, `addrKept` how the
