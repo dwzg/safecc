@@ -199,4 +199,51 @@ def onRegion (t : Target) (e : String) : Option Int :=
 -- two registers are two objects
 #guard (drive .rv64 "int main(void) { return *(volatile unsigned *)0x10001000 + *(volatile unsigned *)0x10001004; }\n").isOk
 
+/-! ## Volatile objects with an initializer in a block (§6.7.9, §6.7.3p7)
+
+The accesses to all volatile objects, in the surface semantics and in the core language: `volInits` of
+`safecc_tests/Sem.lean` says which they are in the core language. -/
+
+/-- The accesses, each with its address as the number of the object among those accessed before. -/
+def numbered (evs : List C.Event) : List (Bool × Nat × Nat × Int) :=
+  let l := evs.map fun e => match e with
+    | .vread a n v => (false, a, n, v)
+    | .vwrite a n v => (true, a, n, v)
+  let as := l.foldl (fun as e => if as.contains e.2.1 then as else as ++ [e.2.1]) []
+  l.map fun (w, a, n, v) => (w, as.idxOf a, n, v)
+
+/-- The value and the accesses in the surface semantics, if the core language has the same. -/
+def accesses (t : Target) (src : String) : Option (Int × List (Bool × Nat × Nat × Int)) :=
+  match Id.run (safecc.Front.parseFile t (fun _ => (none : Option String)) "t.c" src) with
+  | .error _ => none
+  | .ok tu =>
+    match runSource t "t.c" tu {} 1000 20 100000, Elab.elabProgram t [("t.c", tu)] with
+    | .ok (_, v, m), .ok p =>
+      match C.runTrace t p (fuel := 100000) with
+      | .ok (w, evs) =>
+        let r := (v.toInt, numbered m.events.reverse)
+        if r == (w, numbered evs) then some r else none
+      | .error _ => none
+    | _, _ => none
+
+/-- Programs, with the value and the number of accesses on RV64 and on RV32. -/
+def volInits : List (String × Int × Nat × Nat) := [
+  ("int main(void) { volatile int a = 1; return a; }\n", 1, 2, 2),
+  -- the zeros of the elements and members that a list leaves out are stored too (§6.7.9p21)
+  ("int main(void) { volatile short a[3] = {[1] = 7}; return a[2]; }\n", 0, 4, 4),
+  ("struct s { int x; unsigned char y; long z; }; int main(void) { volatile struct s a = {300}; return a.y; }\n", 0, 4, 4),
+  ("int main(void) { volatile double d[2] = {1}; volatile long long q[2] = {-1}; return q[0] + 1; }\n", 0, 5, 10),
+  ("struct s { int x; int b : 3; }; int main(void) { volatile struct s a = {1}; return a.x; }\n", 1, 6, 6),
+  -- a string literal, an initializer that is overridden, a union, volatile objects in the list
+  ("int main(void) { volatile char s[5] = \"ab\"; return s[1]; }\n", 98, 6, 6),
+  ("int main(void) { volatile int a[1] = {1, [0] = 2}; return a[0]; }\n", 2, 3, 3),
+  ("union u { short a; int b; }; int main(void) { volatile union u x = {.b = 5}; return x.b; }\n", 5, 2, 2),
+  ("static volatile int v = 3; int main(void) { volatile int a[2] = {v, v}; return a[1]; }\n", 3, 5, 5),
+  -- a structure as a whole (§6.7.9p13), and an object that is not volatile
+  ("struct s { int x; }; static struct s g = {4}; int main(void) { volatile struct s a = g; int b[2] = {1}; return a.x + b[1]; }\n",
+    4, 1, 1)]
+#guard volInits.all fun (src, v, n, k) =>
+  (accesses .rv64 src).map (fun r => (r.1, r.2.length)) == some (v, n) &&
+    (accesses .rv32 src).map (fun r => (r.1, r.2.length)) == some (v, k)
+
 end SurfaceTests
