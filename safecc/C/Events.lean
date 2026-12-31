@@ -491,10 +491,20 @@ theorem grows_emit (ev : Event) : Grows (emit ev) := by
     rw [List.drop_eq_nil_of_le (by simp [Mem.places])] at hq
     cases hq), rfl⟩
 
+theorem grows_emitAccess (ev : Nat → Nat → Int → Event) (a s : Nat) (x : Int) :
+    Grows (emitAccess ctx ev a s x) := by
+  constructor
+  intro m a m' h
+  cases h
+  exact ⟨⟨accessEvents _ ev _ s x, rfl⟩, rfl, List.prefix_refl _, fun q hq => (by
+    rw [List.drop_eq_nil_of_le (by simp [Mem.places])] at hq
+    cases hq), rfl⟩
+
 macro_rules | `(tactic| grows_step) => `(tactic| with_reducible exact grows_castVal _ _ _)
 macro_rules | `(tactic| grows_step) => `(tactic| with_reducible exact grows_allocObjects _ _ _)
 macro_rules | `(tactic| grows_step) => `(tactic| with_reducible exact grows_killAll _)
 macro_rules | `(tactic| grows_step) => `(tactic| with_reducible exact grows_emit _)
+macro_rules | `(tactic| grows_step) => `(tactic| with_reducible exact grows_emitAccess _ _ _ _ _)
 
 theorem grows_pushFrame (f : Fun B) : Grows (pushFrame ctx f) := by
   unfold pushFrame

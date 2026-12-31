@@ -317,10 +317,10 @@ theorem retCheck_int {lk : IntKind} {f : AllocId → AllocId} {n : Nat} {v w : V
     | ptr | agg | void => exact absurd rfl ((show ∀ k, CType.int lk ≠ .int k from hk) lk)
   exact (retCheck_rel (t := .int lk) (m := { allocs := [], limit := 0 }) rfl nofun rfl h (hr _)).2.2
 
-/-- What a call of `Gen.upd` starts with: the address `q` of the object and the right operand `w` in its parameters
-(§6.9.1p10). -/
-theorem upd_enter (hc : CtxR chk used gs ctx ctx') {lk ck rk : IntKind} {op : DataModel.ArithOp} {post : Bool}
-    {fd : FunDef} (hfd : (Gen.upd lk op ck post rk).fn .ilp32 chk = fd) {pf : Pointer} {idf : AllocId}
+/-- What a call of `Gen.upd` or `Gen.vst` starts with: the address `q` of the object and the right operand `w` in its
+parameters (§6.9.1p10). -/
+theorem upd_enter (hc : CtxR chk used gs ctx ctx') {lk rk : IntKind}
+    {fd : FunDef} (hpar : fd.params = [("p", ty .ilp32 (.pointer {} (.int lk))), ("r", ty .ilp32 (.int rk))]) {pf : Pointer} {idf : AllocId}
     (hpf : ctx'.funPtrs.lookup fd.name = some pf) (hidf : pf.prov = .alloc idf) (hfn : ctx'.funcs.lookup idf = some fd)
     {f : AllocId → AllocId} {m m' : Mem} (hr : RX {} f m m') {p q : Pointer}
     (hq : PtrR f m.allocs.length p q) {y : Int} {w : Value} (hw : IR rk y w) :
@@ -329,8 +329,6 @@ theorem upd_enter (hc : CtxR chk used gs ctx ctx') {lk ck rk : IntKind} {op : Da
       Holds ctx' (.int rk) w (DataModel.ilp32.sizeOf rk) ar.bytes ∧
       r = (fd, [("r", ⟨.alloc ir, ar.base⟩), ("p", ⟨.alloc ip, ap.base⟩)], [ir, ip]) ∧
       RX ⟨[(ir, ar), (ip, ap)], ctx'.platform.frame fd.name⟩ f m m1' := by
-  have hpar : fd.params = [("p", ty .ilp32 (.pointer {} (.int lk))), ("r", ty .ilp32 (.int rk))] := by
-    rw [← hfd, ty_ptr]; rfl
   -- the function is found, and its frame is taken
   obtain ⟨id', a, e1, e2, e3⟩ := hr.base.funs _ pf hpf
   rw [hidf] at e1; cases e1
@@ -564,16 +562,33 @@ theorem load_end (hr : RX X f m m') {q : Pointer} {bs : List MemByte}
           · rw [ite_eq_left h3] at hbs; cases hbs
           omega
 
-/-- The words of the object that the parameter `p` points to: those of the value that the core program reads there. -/
-theorem ev_objWord (h : RX X f m m') {lk : IntKind} (hlk : wide .ilp32 lk = true) {id : AllocId} {a : Allocation}
-    (hx : (id, a) ∈ X.objs) (he : env.lookup "p" = some ⟨.alloc id, a.base⟩) (hl : IsLoc 4 a) {p q : Pointer}
-    (hq : PtrR f m.allocs.length p q) (hh : Holds ctx' (.pointer {} (.int lk)) (.ptr q) 4 a.bytes) {x : Int}
-    (hload : loadVal ctx (.int lk) p m = .ok (.int lk x, m)) {w : String} (hw : w = "lo" ∨ w = "hi") :
-    Ev True ctx' env (.load U (word (.deref (.load (.pointer {} (ty .ilp32 (.int lk))) (.var "p"))) w)) m' fun v m1' =>
-      HR (.u (if w = "lo" then rep x % 4294967296 else rep x / 4294967296)) v ∧ m1' = m' := by
+/-- The place of a word of the object that the parameter `p` points to. -/
+theorem lv_objWord (h : RX X f m m') {lk : IntKind} {id : AllocId} {a : Allocation}
+    (hx : (id, a) ∈ X.objs) (he : env.lookup "p" = some ⟨.alloc id, a.base⟩) (hl : IsLoc 4 a) {q : Pointer}
+    (hh : Holds ctx' (.pointer {} (.int lk)) (.ptr q) 4 a.bytes) (hlt : q.addr + 8 < 4294967296 + 1)
+    {w : String} (hw : w = "lo" ∨ w = "hi") :
+    Run True (fun f => evalLv ctx' env f (word (.deref (.load (.pointer {} (ty .ilp32 (.int lk))) (.var "p"))) w)) m'
+      fun p m1' => p = { q with addr := q.addr + if w = "lo" then 0 else 4 } ∧ m1' = m' := by
+  have hsz : ctx'.dm.sizeofPointer = 4 := by rw [hc.tc.dm]; rfl
+  refine Run.succ (d := fun f => evalLv ctx' env f (.deref (.load (.pointer {} (ty .ilp32 (.int lk))) (.var "p"))) >>=
+    fun p => act (memberPtr ctx' p .struct tag w)) (fun f => by rw [word, evalLv]) ?_
+  refine Run.andThen (lv_obj hc h hx he hl hh) ?_
+  rintro q m' ⟨rfl, rfl⟩
+  refine .ok (a := { q with addr := q.addr + if w = "lo" then 0 else 4 }) ?_ ⟨rfl, rfl⟩
+  rcases hw with rfl | rfl
+  · simp only [memberPtr, hc.tc.lo, hsz, ite_true]
+    rw [Nat.mod_eq_of_lt (by show q.addr + 0 < 4294967296; omega)]; rfl
+  · simp only [memberPtr, hc.tc.hi, hsz, String.reduceEq, ite_false]
+    rw [Nat.mod_eq_of_lt (by show q.addr + 4 < 4294967296; omega)]; rfl
+
+/-- The words of the object at `q`, the counterpart of `p`: those of the value that the core program reads there. -/
+theorem load_words (h : RX X f m m') {lk : IntKind} (hlk : wide .ilp32 lk = true) {p q : Pointer}
+    (hq : PtrR f m.allocs.length p q) {x : Int} (hload : loadVal ctx (.int lk) p m = .ok (.int lk x, m)) :
+    q.addr + 8 < 4294967296 + 1 ∧ ∀ w : String, w = "lo" ∨ w = "hi" →
+      loadVal ctx' U { q with addr := q.addr + if w = "lo" then 0 else 4 } m' =
+        .ok (.int .uint (if w = "lo" then rep x % 4294967296 else rep x / 4294967296 : Nat), m') := by
   have hS : ty .ilp32 (.int lk) = S := by rw [ty_int, hlk]; rfl
   have hsU : sizeAlign ctx'.dm ctx'.tenv U = some (4, 4) := hc.tc.cell_size (.u none)
-  have hsz : ctx'.dm.sizeofPointer = 4 := by rw [hc.tc.dm]; rfl
   -- the bytes there
   obtain ⟨bs, hbs, hval⟩ : ∃ bs, m'.loadBytes q 8 8 = .ok bs ∧ LL (rep x % 4294967296) (rep x / 4294967296) bs := by
     obtain ⟨-, -, -, h1⟩ := loadVal_rel (L := False) hc (t := .int lk) rfl h hq hload
@@ -591,28 +606,26 @@ theorem ev_objWord (h : RX X f m m') {lk : IntKind} (hlk : wide .ilp32 lk = true
     | ok bs =>
       rw [loadVal_bytes hc.tc.size hb, decodeVal_S] at h1
       cases h1; exact ⟨_, rfl, h3⟩
-  -- they are in the address space
-  have hlt := load_end h hbs
   have hW := LL.words hval.cell
+  refine ⟨load_end h hbs, fun w hw => ?_⟩
+  rcases hw with rfl | rfl
+  · exact (loadVal_bytes hsU (load_half hbs (.inl rfl))).trans (decodeVal_uint hc.tc.dm (hW.1.2 _ rfl) m')
+  · exact (loadVal_bytes hsU (load_half hbs (.inr rfl))).trans (decodeVal_uint hc.tc.dm (hW.2.1.2 _ rfl) m')
+
+/-- The words of the object that the parameter `p` points to: those of the value that the core program reads there. -/
+theorem ev_objWord (h : RX X f m m') {lk : IntKind} (hlk : wide .ilp32 lk = true) {id : AllocId} {a : Allocation}
+    (hx : (id, a) ∈ X.objs) (he : env.lookup "p" = some ⟨.alloc id, a.base⟩) (hl : IsLoc 4 a) {p q : Pointer}
+    (hq : PtrR f m.allocs.length p q) (hh : Holds ctx' (.pointer {} (.int lk)) (.ptr q) 4 a.bytes) {x : Int}
+    (hload : loadVal ctx (.int lk) p m = .ok (.int lk x, m)) {w : String} (hw : w = "lo" ∨ w = "hi") :
+    Ev True ctx' env (.load U (word (.deref (.load (.pointer {} (ty .ilp32 (.int lk))) (.var "p"))) w)) m' fun v m1' =>
+      HR (.u (if w = "lo" then rep x % 4294967296 else rep x / 4294967296)) v ∧ m1' = m' := by
+  obtain ⟨hlt, hwd⟩ := load_words hc h hlk hq hload
+  have hx1 := rep_lt x
   refine Run.succ (d := fun f => evalLv ctx' env f (word (.deref (.load (.pointer {} (ty .ilp32 (.int lk))) (.var "p"))) w) >>=
     fun p => act (loadVal ctx' U p)) (fun f => by rw [evalRv]) ?_
-  refine Run.andThen (P := fun p m1' => p = { q with addr := q.addr + if w = "lo" then 0 else 4 } ∧ m1' = m') ?_ ?_
-  · refine Run.succ (d := fun f => evalLv ctx' env f (.deref (.load (.pointer {} (ty .ilp32 (.int lk))) (.var "p"))) >>=
-      fun p => act (memberPtr ctx' p .struct tag w)) (fun f => by rw [word, evalLv]) ?_
-    refine Run.andThen (lv_obj hc h hx he hl hh) ?_
-    rintro q m' ⟨rfl, rfl⟩
-    refine .ok (a := { q with addr := q.addr + if w = "lo" then 0 else 4 }) ?_ ⟨rfl, rfl⟩
-    rcases hw with rfl | rfl
-    · simp only [memberPtr, hc.tc.lo, hsz, ite_true]
-      rw [Nat.mod_eq_of_lt (by show q.addr + 0 < 4294967296; omega)]; rfl
-    · simp only [memberPtr, hc.tc.hi, hsz, String.reduceEq, ite_false]
-      rw [Nat.mod_eq_of_lt (by show q.addr + 4 < 4294967296; omega)]; rfl
-  · rintro _ m' ⟨rfl, rfl⟩
-    rcases hw with rfl | rfl
-    · have h1 := hW.1.2 _ rfl
-      exact .ok ((loadVal_bytes hsU (load_half hbs (.inl rfl))).trans (decodeVal_uint hc.tc.dm h1 m')) ⟨⟨rfl, h1.lt⟩, rfl⟩
-    · have h1 := hW.2.1.2 _ rfl
-      exact .ok ((loadVal_bytes hsU (load_half hbs (.inr rfl))).trans (decodeVal_uint hc.tc.dm h1 m')) ⟨⟨rfl, h1.lt⟩, rfl⟩
+  refine Run.andThen (lv_objWord hc h hx he hl hh hlt hw) ?_
+  rintro _ m' ⟨rfl, rfl⟩
+  exact .ok (hwd w hw) ⟨⟨rfl, by split <;> omega⟩, rfl⟩
 
 /-- An operator on two such values. -/
 theorem ev_wbin {op : DataModel.ArithOp} {k : IntKind} {a b : Expr} {p q : HV}
@@ -937,7 +950,7 @@ theorem upd_call (hc : CtxR chk used gs ctx ctx') {lk ck rk : IntKind} {op : Dat
   generalize hslk : DataModel.ilp32.sizeOf lk = sl
   have hsl : sizeAlign ctx.dm ctx.tenv (.int lk) = some (sl, sl) := by rw [hc.dm, ← hslk]; rfl
   -- the parameters
-  have henter := upd_enter hc hfd hpf hidf hfn hr hq hw
+  have henter := upd_enter hc hpar hpf hidf hfn hr hq hw
   rw [hsz, hfr] at henter
   refine Run.bind (Run.act henter) ?_
   rintro _ m2 ⟨ip, ap, ir, ar, k1, k2, k3, k4, k5, rfl, k6⟩

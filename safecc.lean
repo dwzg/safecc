@@ -275,6 +275,7 @@ import safecc.Front.Wide.Expr
 import safecc.Front.Wide.Sim
 import safecc.Front.Wide.Local
 import safecc.Front.Wide.GenCall
+import safecc.Front.Wide.GenVol
 import safecc.Front.Wide.Kinds
 import safecc.Front.Wide.SimExpr
 import safecc.Front.Wide.SimStmt

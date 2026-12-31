@@ -276,6 +276,9 @@ theorem plain_allocObject (s a : Nat) (init : List MemByte) : Plain T (allocObje
 
 theorem plain_emit (ev : Event) : Plain T (emit ev) := plain_modify _
 
+theorem plain_emitAccess (ev : Nat → Nat → Int → Event) (a s : Nat) (x : Int) :
+    Plain T (emitAccess ctx ev a s x) := plain_modify _
+
 theorem plain_killAll (ids : List AllocId) : Plain T (killAll ids) := plain_modify _
 
 theorem plain_pushFrame (f : Fun B) : Plain T (pushFrame ctx f) := by
@@ -289,6 +292,7 @@ macro_rules | `(tactic| plain_step) => `(tactic| with_reducible exact plain_trut
 macro_rules | `(tactic| plain_step) => `(tactic| with_reducible exact plain_exposeAddr _)
 macro_rules | `(tactic| plain_step) => `(tactic| with_reducible exact plain_allocObject _ _ _)
 macro_rules | `(tactic| plain_step) => `(tactic| with_reducible exact plain_emit _)
+macro_rules | `(tactic| plain_step) => `(tactic| with_reducible exact plain_emitAccess _ _ _ _ _)
 macro_rules | `(tactic| plain_step) => `(tactic| with_reducible exact plain_killAll _)
 macro_rules | `(tactic| plain_step) => `(tactic| with_reducible exact plain_pushFrame _ _)
 macro_rules | `(tactic| plain_step) => `(tactic| with_reducible exact plain_popFrame _ _)

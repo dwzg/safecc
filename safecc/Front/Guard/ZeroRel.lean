@@ -924,6 +924,11 @@ theorem MR.setEvents {m m' : Mem} (h : MR X m m') (n : List Event) : MR X { m wi
 theorem ref_emit {e : Event} : Ref X (fun _ _ => True) (emit e) (emit e) :=
   .modify fun m m' hm => by rw [hm.events]; exact hm.setEvents _
 
+/-- The program and the other one have one data model, so one form of access. -/
+theorem ref_emitAccess {ev : Nat → Nat → Int → Event} {a s : Nat} {x : Int} :
+    Ref X (fun _ _ => True) (emitAccess ctx ev a s x) (emitAccess (other ctx F) ev a s x) :=
+  .modify fun m m' hm => by rw [hm.events]; exact hm.setEvents _
+
 theorem ref_uninitVar {env : C.Env} {x : Ident} {t : CType} :
     Ref X (fun _ _ => True) (uninitVar ctx env x t) (uninitVar (other ctx F) env x t) := by
   unfold uninitVar uninitAt
@@ -974,7 +979,7 @@ theorem ref_volatileLoad {k : IntKind} {p : Pointer} :
   · refine .bind ref_loadVal fun v w h => ?_
     refine .bind (ref_asInt h) fun a b h' => ?_
     subst h'
-    exact .bind ref_emit fun _ _ _ => .pure h
+    exact .bind ref_emitAccess fun _ _ _ => .pure h
 
 theorem ref_volatileStore {k : IntKind} {p : Pointer} {v w : Value} (h : VR v w) :
     Ref X VR (volatileStore ctx k p v) (volatileStore (other ctx F) k p w) := by
@@ -991,8 +996,8 @@ theorem ref_volatileStore {k : IntKind} {p : Pointer} {v w : Value} (h : VR v w)
     · subst h
       dsimp only [isDeviceAccess]
       refine .ite (fun _ => .ite (fun _ => .throwBind) fun _ => ?_) fun _ => ?_
-      · exact .bind (P := VR) ref_emit fun _ _ _ => .pure (.refl _)
-      · exact .bind (ref_storeVal (.refl _)) fun _ _ _ => .bind ref_emit fun _ _ _ => .pure (.refl _)
+      · exact .bind (P := VR) ref_emitAccess fun _ _ _ => .pure (.refl _)
+      · exact .bind (ref_storeVal (.refl _)) fun _ _ _ => .bind ref_emitAccess fun _ _ _ => .pure (.refl _)
   | indet =>
     refine .bind (P := VR) (Q := fun _ _ => False) ?_ fun _ _ h => h.elim
     unfold asIntFor

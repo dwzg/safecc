@@ -354,7 +354,7 @@ theorem upd_traps (hc : CtxR true used gs ctx ctx') {lk ck rk : IntKind} {op : D
       pf) [.ptr q, w])
     (m0 := m') .refl hno (x := enterFun ctx' fd.type (.ptr pf) [.ptr q, w])
     (g := fun r k => .stmt r.2.1 r.1.body none (.retF r.1 r.2.2 :: k)) (fun _ => rfl) (fun _ => rfl)
-    (upd_enter hc hfd hpf' hidf hfn hr hq hw)
+    (upd_enter hc (by rw [← hfd, ty_ptr]; rfl) hpf' hidf hfn hr hq hw)
   simp only at h1
   cases post with
   | false =>
@@ -510,6 +510,52 @@ theorem ok_asgF (hc : CtxR chk used gs ctx ctx') {f0 : AllocId → AllocId} {m0 
     cases e
     rw [hc.dm] at ho1 har
     exact hcall.go0.traps (upd_traps hc hch hpr2 hlink hbody hrr (hq.at g1) (IR.of h3) h5 ho1 hkk har hpf hfine k')
+
+/-- **A volatile read of a wide integer** (§6.7.3p7), as the call of the function that gets the address. -/
+theorem ok_vloadW (hc : CtxR chk used gs ctx ctx') {f0 : AllocId → AllocId} {m0 : Mem} {env' : Env} {lk : IntKind}
+    (hw : wide .ilp32 lk = true) {W : Wait} (hW : WK (some lk) W) (hg : Gen.vld ∈ gs) {pf : Pointer}
+    (hpf : ctx'.funPtrs.lookup Gen.vld.name = some pf) :
+    O0 f0 m0 (.vloadF (.int lk)) [.addrF, .arg1F env' [], .call2F (Gen.vld.ty .ilp32) (.ptr pf)] .lval W := by
+  intro f m m' k k' s t' h1 h2 h3
+  cases h3 with
+  | lval hq =>
+  rename_i p q
+  refine ⟨fun s1 m1 h4 => ?_, fun _ ⟨v', φ', k2, e, hf⟩ => by cases e⟩
+  obtain ⟨r, h5, rfl⟩ := act_step (x := volatileRead ctx (.int lk) p) (g := fun r => .retRv r k) h4
+  obtain ⟨hlink, hbody⟩ := hc.gens _ hg
+  obtain ⟨pf', hpf', hkt, hrun⟩ := vld_call hc hw hlink hbody h2 hq h5
+  rw [hpf] at hpf'; cases hpf'
+  have hfine : ∀ j, callFun ctx' j (Gen.vld.ty .ilp32) (.ptr pf) [.ptr q] m' ≠ .error .outOfMemory :=
+    (h2.fine (L := False) (used := used) (gs := gs) (.inr (List.mem_map_of_mem hg)) hpf _ _).resolve_left id
+  obtain ⟨w, m1', h6, f1, h7, h8, h9⟩ := Go.call (hrun.strong (L := False) (.inr hfine)) k'
+  refine ⟨.retRv w k', m1', f1, .inl ?_, h8, h9, .ret (hW.ret hkt.ko h7)⟩
+  exact (Go.one rfl).trans <| (Go.one rfl).go0.trans <| (Go.one rfl).go0.trans <| (Go.one rfl).go0.trans <|
+    (Go.one rfl).go0.trans h6.go0
+
+/-- **A volatile write of a wide integer** (§6.7.3p7), as the call of the function that gets the address and the
+value. -/
+theorem ok_vstoreW (hc : CtxR chk used gs ctx ctx') {f0 : AllocId → AllocId} {m0 : Mem} {env env' : Env} {lk : IntKind}
+    (hw : wide .ilp32 lk = true) {r : Expr} {W : Wait} (hW : WK (some lk) W) (h2 : EOk chk used gs r)
+    (hf : fits .ilp32 (.int lk) r = true) (hg : Gen.vst ∈ gs) {pf : Pointer}
+    (hpf : ctx'.funPtrs.lookup Gen.vst.name = some pf) (he : EnvR f0 m0.allocs.length env env') :
+    O1 f0 m0 (.vstore1F (.int lk) env r) [.addrF, .arg1F env' [expr .ilp32 chk r],
+      .call2F (Gen.vst.ty .ilp32) (.ptr pf)] .lval W := by
+  refine ok1_place (P := Obj) (.inl rfl) (φ2 := fun p => .vstore2F (.int lk) p) (fun _ _ => rfl) he (.val h2)
+      fun {f m m' p q} h3 h4 hq _ k' =>
+    ⟨m', f, arg2 env' (Gen.vst.ty .ilp32) pf (.ptr q),
+      (Go.one rfl).trans <| (Go.one rfl).go0.trans (Go.one rfl).go0, h4, .refl f _, ?_⟩
+  refine ok0_act hW (by simp [arg2]) (x := volatileWrite ctx (.int lk) p) (fun _ _ => rfl)
+    (fun {f1 m1 m1' v w r1 m2} k6 h2 h3 h4 h5 => ?_) fun _ _ _ _ _ => noTrap (by cases ‹Value› <;> rfl)
+  obtain ⟨rk, y, rfl, hrk⟩ := vstore_operand hc.dm hw ((ko_iff.1 h4).fit hf) h5
+  obtain ⟨hlink, -⟩ := hc.gens _ hg
+  obtain ⟨pf', hpf', hkt, hrun⟩ := vst_call hc hw hrk hlink h2 (hq.at k6) (IR.of h3) h5
+  rw [hpf] at hpf'; cases hpf'
+  have hfine : ∀ j, callFun ctx' j (Gen.vst.ty .ilp32) (.ptr pf) [.ptr q, w] m1' ≠ .error .outOfMemory :=
+    (h2.fine (L := False) (used := used) (gs := gs) (.inr (List.mem_map_of_mem hg)) hpf _ _).resolve_left id
+  refine ⟨hkt.ko, fun k => ?_⟩
+  obtain ⟨w1, m3, h6, h7⟩ := Go.call (hrun.strong (L := False) (.inr hfine)) k
+  exact ⟨w1, m3, (Go.one rfl).go0.trans <| (Go.one rfl).go0.trans <| (Go.one rfl).go0.trans <|
+    (Go.one rfl).go0.trans <| (Go.one rfl).go0.trans h6.go0, h7⟩
 
 end
 

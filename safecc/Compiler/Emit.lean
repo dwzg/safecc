@@ -222,13 +222,14 @@ def stOp (dm : DataModel) : CType → Option StOp
   | .pointer .. => some (if X = 32 then .sw else .sd)
   | _ => none
 
-/-- The load of a volatile object of type `t` (`Raw.volatileRead`). -/
+/-- The load of a volatile object of type `t` (`Raw.volatileRead`), which is one access: of at most
+the size of a register (`Interp.accessEvents`). -/
 def vldOp (dm : DataModel) (t : CType) : Option LdOp :=
-  (Raw.volKind t).bind fun k => ldOp X dm (.int k)
+  (Raw.volKind t).bind fun k => if dm.sizeOf k ≤ dm.sizeofPointer then ldOp X dm (.int k) else none
 
-/-- The store to a volatile object of type `t` (`Raw.volatileWrite`). -/
+/-- The store to a volatile object of type `t` (`Raw.volatileWrite`), as `vldOp`. -/
 def vstOp (dm : DataModel) (t : CType) : Option StOp :=
-  (Raw.volKind t).bind fun k => stOp X dm (.int k)
+  (Raw.volKind t).bind fun k => if dm.sizeOf k ≤ dm.sizeofPointer then stOp X dm (.int k) else none
 
 /-- The word load and store, for the frames. -/
 def ldw : LdOp := if X = 32 then .lw else .ld

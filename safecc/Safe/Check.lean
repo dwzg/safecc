@@ -1548,9 +1548,11 @@ def hexAddr (a : Nat) : String := "0x" ++ String.ofList (Nat.toDigits 16 a)
 
 /-- Whether an access to an integer object of kind `k` at `a` reaches a
 device register the platform has (`dev`, `inDevice`), at an address
-aligned for the kind (§6.2.8p1). -/
+aligned for the kind (§6.2.8p1), in one access: no kind larger than a register, as
+one of 64 bits on a target of 32 bits, where such an access is undefined
+(`Interp.isDeviceAccess`). -/
 def devAcc (dm : DataModel) (dev : Nat → Nat → Bool) (k : IntKind) (a : Nat) : Bool :=
-  dev a (dm.sizeOf k) && a % dm.sizeOf k == 0
+  dev a (dm.sizeOf k) && a % dm.sizeOf k == 0 && decide (dm.sizeOf k ≤ dm.sizeofPointer)
 
 /-- What the check knows of the functions of the program, by name: their
 out-parameters (`Var.out`), and whether a function is *quiet*: it may be
@@ -3570,7 +3572,7 @@ def chkRv (Γ : Scope) : Expr → Except String (Ty × Scope)
     | some a =>
       if devAcc dm dev k a = true ∧ k ≠ .bool then .ok (.int k, Γ)
       else .error s!"a volatile read at {hexAddr a} that is not of a device register of the platform, \
-        aligned for its type, or that is of a _Bool (C17 6.7.3p7)"
+        aligned for its type and no larger than a register of the processor, or that is of a _Bool (C17 6.7.3p7)"
     | none => .error "a volatile read that is not of a device register: a volatile object, or \
       a register reached by another way than *(volatile T *)ADDRESS and its members"
   -- a write of a device register: the lvalue, then the value
@@ -3581,7 +3583,7 @@ def chkRv (Γ : Scope) : Expr → Except String (Ty × Scope)
       let r ← chkRv Γ rhs
       if r.1.isInt ∧ devAcc dm dev k a = true then .ok (.int k, r.2)
       else .error s!"a volatile write at {hexAddr a} that is not of a device register of the platform, \
-        aligned for its type, or of a void expression (C17 6.7.3p7)"
+        aligned for its type and no larger than a register of the processor, or of a void expression (C17 6.7.3p7)"
     | none => .error "a volatile write that is not of a device register: a volatile object, or \
       a register reached by another way than *(volatile T *)ADDRESS and its members"
   -- no device register holds a pointer

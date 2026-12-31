@@ -1,6 +1,6 @@
 # 64-bit integers on RV32: proving the lowering
 
-Status: proved for programs without volatile 64-bit objects (2026-12-23).
+Status: proved (2026-12-23), for volatile 64-bit objects since 2026-12-31.
 The last section says what is done and what is not.
 
 On RV32 the core program is lowered before it is compiled
@@ -169,14 +169,8 @@ since the interpreter takes none there (`okE`, `promoted`).
   (`InitMem`) lists the names.
 * **Events.** An access to a volatile object of 64 bits is two accesses of
   words in `low`, the low one first. §6.7.3p7 leaves to the
-  implementation what an access is, but the core semantics has made its
-  choice: one event of 8 bytes. The two disagree, so programs with such
-  objects are outside the fragment (`okProg`). Two ways to include them:
-  let the core semantics emit two events on targets of 32 bits (a change
-  of a locked definition, and right for the hardware), or relate the
-  traces by splitting. It is left open, with a proposal at the end of this
-  note; a volatile object of up to 32 bits, device registers included, is
-  in.
+  implementation what an access is, and the core semantics says the same: two events on a
+  target of 32 bits (`Interp.accessEvents`). See "Volatile objects of 64 bits" at the end of this note.
 
 ## The lowering without temporaries
 
@@ -329,7 +323,7 @@ All files are in `safecc/Front/Wide`.
 4. **Memory** (`Rel.lean`): the relation `MR`; **the actions** of the
    interpreter on related memories (`Act.lean`, `ActVal.lean`,
    `ActMem.lean`).
-5. **The functions made for a program** (`Local.lean`, `GenCall.lean`):
+5. **The functions made for a program** (`Local.lean`, `GenCall.lean`, `GenVol.lean`):
    `upd_call`, `Ev_sel`. While one runs, the lowered program has objects
    that the core program does not have (`Loc`).
 6. **The simulation** (`Expr.lean`, `Sim.lean`, `Kinds.lean`,
@@ -401,8 +395,7 @@ end-to-end theorems use `lowered_behaves`.
 `Wide.okProg` (`Ok.lean`) is computable. It asks for what the elaborator
 gives anyway (the type a conversion names is that of its operand, the two
 arms of `?:` have one type, no floating types, which `Fp.coreProgram` has
-replaced, no object of 2 GB or more), and excludes volatile objects of 64
-bits. The tests of
+replaced), and that there is no object of 2 GB or more. The tests of
 `safecc_tests/Wide.lean` compute it for each of their programs.
 
 ## The hypotheses of the end-to-end theorem
@@ -443,93 +436,41 @@ forever.
 
 ## What is not done
 
-* **Volatile objects of 64 bits**: the proposal below.
 * **That `memNeed` always has a value** is computed for each program, not
   proved for all.
 
-## Proposal: volatile objects of 64 bits on RV32
-
-Nothing of this is implemented.
-
-### What there is to decide
+## Volatile objects of 64 bits on RV32
 
 An access to a volatile object is a side effect (§5.1.2.3p2), and part of
 the observable behaviour (§5.1.2.3p6). What constitutes an access is
 implementation-defined (§6.7.3p7). RV32 has no instruction that loads or
-stores 8 bytes, so the executable makes two accesses of 4 bytes. The core
-semantics and the surface semantics both say that there is one, of 8 bytes
-(`volatileLoad`, `vget`). At a device register the difference is visible:
-the trace of the process has two events, and the device is asked twice.
-So no theorem can include these accesses as the definitions are.
+stores 8 bytes, so the executable makes two accesses of 4 bytes. Until 2026-12-31
+the core semantics and the surface semantics both said that there is one, of 8 bytes,
+and `okProg` excluded the programs that have one.
 
-In ordinary memory the end-to-end theorems show no volatile access, since
-`deviceEvents` keeps those that reach a device.
+**The definition.** `Interp.accessEvents` says which events an access makes: one, if it is
+of at most the size of a register, and otherwise one of each half, the lower address
+first. The size of a register is that of a pointer. Both semantics use it
+(`volatileLoad`, `volatileStore`; `vget`, `vput`, `vrdMem`, `vasgnP`), and so does the raw machine
+(`Raw.volatileLoad`). The value is loaded or stored as a whole, as before: in ordinary memory nothing can come
+between the halves. On RV64 no access is larger than a register, so every definition is what it was.
 
-### The choices
+**Devices.** An access of 64 bits to a register of a device is undefined on RV32
+(`Interp.isDeviceAccess`, `devAt`): the device would be asked twice, and which half it is asked first matters. The safe profile
+rejects one (`devAcc`).
 
-**A. One access of 8 bytes, as now.** No definition changes. A 64-bit
-access to a device on RV32 has to be excluded, for example by
-`accepts a 8 = false` for the platforms of RV32: then the access is
-undefined in the core. Objects in ordinary memory could come in if the
-simulation related `deviceEvents` instead of all events. That makes the
-conclusion of the locked `forTarget_run` weaker, and leaves a definition of
-an access that the machine does not meet: it would have to be given up the
-day the theorem shows accesses to ordinary memory.
+**The lowering.** `Gen.vld` returns the pair of two volatile reads of a word, and `Gen.vst` makes
+two volatile writes. That a call of one does what the access of the core program does is `vld_call` and
+`vst_call` (`GenVol.lean`). For the write, the access of the core program is first two accesses of words
+of the core program (`volatileStore_split`); for each of these there was a lemma.
 
-**B. Two accesses, made by the core semantics.** `volatileLoad` and
-`volatileStore` do one access for each part of register width, the lower
-address first, with the width from the data model.
-- *Locked definitions*: those two, and `vget`, `vput` and `vrdMem` of the
-  surface semantics. Theorem texts stay.
-- *RV64*: the same meaning. No integer is wider than a register, so the new
-  definitions can be proved equal to the old ones there.
-- *Cost*: 30 files of the back end, the safe profile and the lowering
-  mention the two actions. The passes before instruction selection are
-  proved for any kind of integer, so they would have to treat an access as
-  a sequence. After that, `vld` and `vst` are two more made functions to
-  prove.
+**What had been weighed.** The proposal that stood here recommended that the elaborator write the two accesses, and
+estimated 30 files of the back end for a change of the two actions of the core language. That count was of the files that
+mention the actions. Only seven mention the events, each pass has one lemma about them, and the pass that emits the
+instructions had asked already that a volatile access fits a register. So the change of the core semantics
+was the small one: the elaborator and its proofs stay as they are.
 
-**C. Two accesses, made by the elaborator.** The core language keeps its
-rule, one access for each `vload` and `vstore`. On a target of 32 bits the
-elaborator writes a read of a 64-bit volatile object as two reads of
-`unsigned int`, the lower address first, and puts the value together; and a
-store as two stores. It does this already for the halves of a volatile
-`long double`.
-- *Locked definitions*: `vget`, `vput` and `vrdMem`, which give one event
-  for each part. The core semantics, the passes and the theorem texts stay.
-- *RV64*: the core program is the same, and the surface definitions are
-  equal to the old ones, by the same argument as in B.
-- *Cost*: `Conv.lean` (`rval`, `assignEV`, `volatileOpEV`, `volatileOnce`),
-  `ElabVol.lean`, `ElabPEffBase.lean` and the lemmas about the three
-  definitions (5 files mention them). The value stored is needed twice, so
-  the elaborator needs a second object of its own beside `.scratch` (`.unit`, automatic like the others), which
-  may hold the right operand of `op=` at that time. The lvalue is evaluated
-  twice, so the proved fragment has to ask that it has no side effect, as it
-  does for `op=` on volatile objects now.
-- *The lowering* has no wide `vload` left to translate. `okE` keeps its
-  condition, which every program from the elaborator then meets, and `vld`
-  and `vst` go. A small rule that makes a pair directly from two words keeps
-  the code as short as it is.
-
-**D. Two traces and a relation.** The source has one event, the process two,
-and the theorem says that one trace is the other one split. No definition
-changes, but the conclusion gets a function on traces, and the answers of
-the devices to the source have to be derived from those to the machine,
-which for an answer that changes between the two halves is not one value a
-device gave. It is the hardest to read.
-
-### Recommendation
-
-C. §6.7.3p7 gives the choice to the implementation, and the elaborator is
-where this compiler makes such choices. The definition is then what the
-hardware does, on both targets, and neither the back end nor its locked
-definitions change. B has the same meaning for a user and costs more
-proofs. The first step would be the three definitions with the proof that
-they are the old ones on RV64, in a commit of its own, since they are
-locked.
-
-What a user has to know with B or C, and what the safety manual should say:
-a 64-bit volatile access on RV32 is two accesses, low word first, and is not
+What a user has to know, and the safety manual says: a 64-bit volatile access on RV32 is two accesses, low word first, and is not
 atomic. A 64-bit timer may change between them; the way to read one is high,
 low, high, and again if the high words differ. An interrupt may come between
 them too; interrupts are outside the semantics.

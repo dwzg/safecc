@@ -91,7 +91,7 @@ macro_rules | `(tactic| rg_step) => `(tactic| with_reducible exact rg_stuck _)
 macro_rules | `(tactic| rg_step) => `(tactic| with_reducible exact rg_throw _)
 macro_rules | `(tactic| rg_step) => `(tactic| with_reducible exact rg_pure _)
 macro_rules | `(tactic| rg_step) => `(tactic|
-  (apply rg_modify; intro M; first | exact List.suffix_refl _ | exact List.suffix_cons _ _ |
+  (apply rg_modify; intro M; first | exact List.suffix_refl _ | exact List.suffix_cons _ _ | exact List.suffix_append _ _ |
     simp only [write_events, foldl_kill_events]; exact List.suffix_refl _))
 
 /-- Prove `RG` for a `do` block of actions known to keep events. -/

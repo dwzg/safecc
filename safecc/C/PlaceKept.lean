@@ -223,10 +223,18 @@ theorem fixes_emit (ev : Event) : Fixes (emit ev) := by
   cases h
   rfl
 
+theorem fixes_emitAccess (ev : Nat → Nat → Int → Event) (a s : Nat) (x : Int) :
+    Fixes (emitAccess ctx ev a s x) := by
+  constructor
+  intro m a m' h
+  cases h
+  rfl
+
 macro_rules | `(tactic| fixes_step) => `(tactic| with_reducible exact fixes_castVal _ _ _)
 macro_rules | `(tactic| fixes_step) => `(tactic| with_reducible exact fixes_allocObjects _ _ _)
 macro_rules | `(tactic| fixes_step) => `(tactic| with_reducible exact fixes_killAll _)
 macro_rules | `(tactic| fixes_step) => `(tactic| with_reducible exact fixes_emit _)
+macro_rules | `(tactic| fixes_step) => `(tactic| with_reducible exact fixes_emitAccess _ _ _ _ _)
 
 theorem fixes_pushFrame (f : Fun B) : Fixes (pushFrame ctx f) := by
   unfold pushFrame

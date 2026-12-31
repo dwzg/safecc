@@ -1620,7 +1620,7 @@ theorem Reads.mono {m M : Mem} {rd rd' : List Span} (h : Reads m M rd) (hs : ∀
 
 /-- An access to a volatile object is recorded in the memory, which reads as
 before. -/
-theorem Reads.emit (m : Mem) (ev : Event) (rd : List Span) : Reads m (emitEv m ev) rd :=
+theorem Reads.emit (m : Mem) (ev : List Event) (rd : List Span) : Reads m (emitEv m ev) rd :=
   ⟨rfl, rfl, fun _ _ _ _ _ _ _ _ => rfl⟩
 
 theorem Reads.get {m M : Mem} {rd : List Span} (h : Reads m M rd) (id : Nat) :

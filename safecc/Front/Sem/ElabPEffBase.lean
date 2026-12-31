@@ -673,7 +673,7 @@ theorem QR.load_int (hs : Sane dm) (hc : ctx.dm = dm) {k : IntKind} {ce : Expr}
   simp only [bind, StateT.bind, hN f (by omega), Except.bind, act, h2]
 
 /-- An event of the trace changes no object. -/
-theorem Small.emit {m : Mem} (hm : Small dm ctx m) (e : Event) : Small dm ctx (emitEv m e) := hm
+theorem Small.emit {m : Mem} (hm : Small dm ctx m) (e : List Event) : Small dm ctx (emitEv m e) := hm
 
 /-- Only a pointer with provenance is read or written through
 (TS 6010): so no access of the fragment goes to a device
@@ -703,7 +703,9 @@ theorem volatileLoad_ok (hs : Sane dm) (hc : ctx.dm = dm) (hdv : DevOk σ.pf ctx
     unfold devAt at hd
     simp only [Bool.and_eq_true] at hd
     obtain ⟨hin, hb⟩ := hdv _ _ hd.2
-    have hd' : isDeviceAccess ctx p (dm.sizeOf k) = true := by simp [isDeviceAccess, hd.1, hin]
+    have h1w := accessEvents_one (by simpa using hd.1.2 : dm.sizeOf k ≤ dm.sizeofPointer) .vread p.addr
+    have hd' : isDeviceAccess ctx p (dm.sizeOf k) = true := by
+      simp only [isDeviceAccess, hc, hin, Bool.and_true, hd.1]
     unfold readDev at hy
     split at hy
     · cases hy
@@ -722,13 +724,13 @@ theorem volatileLoad_ok (hs : Sane dm) (hc : ctx.dm = dm) (hdv : DevOk σ.pf ctx
           simp only [DataModel.inRange, DataModel.minValue, DataModel.maxValue, DataModel.isSigned, DataModel.width,
             Bool.false_eq_true, ↓reduceIte]
           omega
-        · ev_simp [Interp.sizeAlignOf, sizeAlign, hc, hd', hal', hle, emit, emitEv, modify, modifyGet,
+        · ev_simp [Interp.sizeAlignOf, sizeAlign, hc, hd', hal', hle, h1w, emit, emitAccess, emitEv, modify, modifyGet,
             MonadStateOf.modifyGet, StateT.modifyGet, toVal, SV.toInt]
       · cases hy
     · simp only [hk, ↓reduceIte] at hy
       cases hy
       refine ⟨dm.convert_inRange _ _ (hs.width k), ?_, _, rfl⟩
-      ev_simp [Interp.sizeAlignOf, sizeAlign, hc, hd', hal', hk, emit, emitEv, modify, modifyGet,
+      ev_simp [Interp.sizeAlignOf, sizeAlign, hc, hd', hal', hk, h1w, emit, emitAccess, emitEv, modify, modifyGet,
         MonadStateOf.modifyGet, StateT.modifyGet, toVal, SV.toInt]
   · obtain ⟨h1, h2⟩ := loadVal_sv (ctx := ctx) hs hc hy
     obtain ⟨x, -, hx, -, hnum, -⟩ := h1.num hn
@@ -736,7 +738,7 @@ theorem volatileLoad_ok (hs : Sane dm) (hc : ctx.dm = dm) (hdv : DevOk σ.pf ctx
     obtain ⟨bs, hb, -⟩ := mbind_ok.1 hy
     have hd : isDeviceAccess ctx p (dm.sizeOf k) = false := by simp [isDeviceAccess, prov_of_load hb]
     unfold volatileLoad
-    ev_simp [Interp.sizeAlignOf, sizeAlign, hc, hd, h2, Compiler.Kit.asInt_num hnum, hx, emit, emitEv, modify,
+    ev_simp [Interp.sizeAlignOf, sizeAlign, hc, hd, h2, Compiler.Kit.asInt_num hnum, hx, emit, emitAccess, emitEv, modify,
       modifyGet, MonadStateOf.modifyGet, StateT.modifyGet]
 
 /-- An evaluation by `r` of an lvalue, then a volatile read of its object of
@@ -781,7 +783,7 @@ theorem QR.vload (hs : Sane dm) (hc : ctx.dm = dm) (hdv : DevOk σ.pf ctx.platfo
 def vloadPRun (dm : DataModel) (r : Mem → Except Err (SV × Mem × BFoot)) : Mem → Except Err (SV × Mem × BFoot) :=
   qmapM r fun m v => do
     let p ← readPtr dm m v.toPtr
-    pure (.ptr p, emitEv m (.vread v.toPtr.addr dm.sizeofPointer p.addr))
+    pure (.ptr p, emitEv m (Interp.accessEvents dm.sizeofPointer .vread v.toPtr.addr dm.sizeofPointer p.addr))
 
 theorem vloadPRun_of {q : Quals} {t : CType} {r : Mem → Except Err (SV × Mem × BFoot)} {m m1 : Mem} {v w : SV}
     {f : BFoot} {a : Bool} (h1 : r m = .ok (v, m1, f))
@@ -823,19 +825,19 @@ theorem QR.vloadP (hc : ctx.dm = dm) {q : Quals} {t : CType} {ce : Expr}
   | ok bs =>
     simp only [h1, bind, Except.bind] at hx
     ev_simp [act, volatileRead, volatilePtrLoad, Interp.loadVal, Interp.sizeAlignOf, sizeAlign, hc, h1, hx, toVal,
-      SV.toPtr, asPtr, emit, emitEv, modify, modifyGet, MonadStateOf.modifyGet, StateT.modifyGet]
+      SV.toPtr, asPtr, accessEvents_one (Nat.le_refl _), emit, emitAccess, emitEv, modify, modifyGet, MonadStateOf.modifyGet, StateT.modifyGet]
 
 /-- As `vloadRun`, of a floating object that is accessed by the integer of its encoding. -/
-def vloadFRun (k : FloatKind) (r : Mem → Except Err (SV × Mem × BFoot)) : Mem → Except Err (SV × Mem × BFoot) :=
+def vloadFRun (dm : DataModel) (k : FloatKind) (r : Mem → Except Err (SV × Mem × BFoot)) : Mem → Except Err (SV × Mem × BFoot) :=
   qmapM r fun m v => do
     let b ← readFlt m k v.toPtr
-    pure (.flt k b, emitEv m (.vread v.toPtr.addr (fltSize k) b))
+    pure (.flt k b, emitEv m (Interp.accessEvents dm.sizeofPointer .vread v.toPtr.addr (fltSize k) b))
 
 theorem vloadFRun_of {k : FloatKind} {rk : IntKind} (hk : Elab.Fp.repr k = some rk)
     {r : Mem → Except Err (SV × Mem × BFoot)} {m m1 : Mem} {v w : SV}
     {f : BFoot} {a : Bool} (h1 : r m = .ok (v, m1, f))
     (h2 : lconv dm σ m1 (some (.lv (.float k) ⟨a, true⟩)) v = .ok w) :
-    vloadFRun k r m = .ok (w, vrdMem dm (some (.lv (.float k) ⟨a, true⟩)) v w m1, f) := by
+    vloadFRun dm k r m = .ok (w, vrdMem dm (some (.lv (.float k) ⟨a, true⟩)) v w m1, f) := by
   simp only [lconv] at h2
   cases hx : readFlt m1 k v.toPtr with
   | error u => simp [hx, Functor.map, Except.map] at h2
@@ -872,7 +874,7 @@ integer of its encoding. -/
 theorem QR.vloadF (hs : PSane dm) (hc : ctx.dm = dm) {k : FloatKind} {rk : IntKind}
     (hk : Elab.Fp.repr k = some rk) {ce : Expr}
     {r : Mem → Except Err (SV × Mem × BFoot)} (h : QL dm ctx env ce r) :
-    QR dm ctx env (.vload (.int rk) ce) (.float k) (vloadFRun k r) := by
+    QR dm ctx env (.vload (.int rk) ce) (.float k) (vloadFRun dm k r) := by
   refine fun m hm w m' fp hv => ?_
   unfold vloadFRun qmapM at hv
   obtain ⟨⟨v, m1, f⟩, hr, hv⟩ := qbind_ok.1 hv
@@ -897,7 +899,7 @@ theorem QR.vloadF (hs : PSane dm) (hc : ctx.dm = dm) {k : FloatKind} {rk : IntKi
   rw [h4] at h3
   rw [h5] at hd
   ev_simp [act, volatileRead, volatileLoad, Interp.sizeAlignOf, sizeAlign, hc, hd, h3, h4, h5, asInt, toVal, SV.toPtr,
-    SV.toBits, emit, emitEv, modify, modifyGet, MonadStateOf.modifyGet, StateT.modifyGet]
+    SV.toBits, emit, emitAccess, emitEv, modify, modifyGet, MonadStateOf.modifyGet, StateT.modifyGet]
 
 theorem QR.load_ptr (hc : ctx.dm = dm) {q : Quals} {t : CType} {ce : Expr}
     {r : Mem → Except Err (SV × Mem × BFoot)} (h : QL dm ctx env ce r) :

@@ -576,9 +576,9 @@ theorem fnOfPtr_eq (m : FMem) (p : Pointer) : m.fnOfPtr p = Sem.fnOfPtr m.mem p 
   | empty => rfl
   | alloc id => dsimp only; cases m.allocs[id]? <;> rfl
 
-def emit (m : FMem) (e : Event) : FMem := { m with events := e :: m.events }
+def emit (m : FMem) (es : List Event) : FMem := { m with events := es ++ m.events }
 
-theorem emit_eq (m : FMem) (e : Event) : (m.emit e).mem = emitEv m.mem e := rfl
+theorem emit_eq (m : FMem) (es : List Event) : (m.emit es).mem = emitEv m.mem es := rfl
 
 end FMem
 

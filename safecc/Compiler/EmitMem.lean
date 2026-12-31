@@ -364,7 +364,7 @@ theorem storeVal_ptr {q : safecc.C.Quals} {t' : CType} {a : Nat} {v : Raw.Val} {
 /-- A volatile read (§6.7.3p7): from the device whose region holds it, or
 from the object; either way recorded. -/
 theorem volatileLoad_inv {k : IntKind} {a : Nat} {v : Raw.Val} {M M1 : Raw.Mem}
-    (h : Raw.volatileLoad ctx k a M = .ok (v, M1)) :
+    (hle : ctx.dm.sizeOf k ≤ ctx.dm.sizeofPointer) (h : Raw.volatileLoad ctx k a M = .ok (v, M1)) :
     ∃ n : Nat, (if safecc.C.Interp.inDevice ctx.platform a (ctx.dm.sizeOf k) then
         n = safecc.C.Interp.deviceBits ctx.platform M.events.reverse a (ctx.dm.sizeOf k)
       else M.canAccess a (ctx.dm.sizeOf k) = true ∧
@@ -378,7 +378,7 @@ theorem volatileLoad_inv {k : IntKind} {a : Nat} {v : Raw.Val} {M M1 : Raw.Mem}
   obtain ⟨hp, hal, rfl⟩ := sizeAt_inv h1
   simp only [safecc.C.sizeAlign, Option.some.injEq] at hp
   subst hp
-  dsimp only at h2
+  simp only [safecc.C.Interp.accessEvents_one hle] at h2
   split at h2
   · next hd =>
     obtain ⟨m, M3, h3, h4⟩ := rbind_ok h2
@@ -404,7 +404,7 @@ theorem volatileLoad_inv {k : IntKind} {a : Nat} {v : Raw.Val} {M M1 : Raw.Mem}
 /-- A volatile write (§6.7.3p7): to the device whose region holds it, or to
 the object; either way recorded. -/
 theorem volatileStore_inv {k : IntKind} {a : Nat} {v : Raw.Val} {M M1 : Raw.Mem} {u : Unit}
-    (h : Raw.volatileStore ctx k a v M = .ok (u, M1)) :
+    (hle : ctx.dm.sizeOf k ≤ ctx.dm.sizeofPointer) (h : Raw.volatileStore ctx k a v M = .ok (u, M1)) :
     ∃ n, v = .int n ∧ ¬ (ctx.dm.sizeOf k ≠ 0 ∧ a % ctx.dm.sizeOf k ≠ 0) ∧
       (if safecc.C.Interp.inDevice ctx.platform a (ctx.dm.sizeOf k) then
         M1 = { M with events := .vwrite a (ctx.dm.sizeOf k) (ctx.dm.convert k (ctx.dm.convert k n)) ::
@@ -419,12 +419,12 @@ theorem volatileStore_inv {k : IntKind} {a : Nat} {v : Raw.Val} {M M1 : Raw.Mem}
   obtain ⟨hp, hal, rfl⟩ := sizeAt_inv h1
   simp only [safecc.C.sizeAlign, Option.some.injEq] at hp
   subst hp
+  simp only [safecc.C.Interp.accessEvents_one hle] at h2
   cases v with
   | int n =>
     obtain ⟨x, M3, h3, h4⟩ := rbind_ok h2
     obtain ⟨rfl, rfl⟩ := rpure_ok h3
     refine ⟨n, rfl, hal, ?_⟩
-    dsimp only at h4
     split at h4
     · next hd => cases h4; simp [hd]
     · next hd =>
@@ -1024,8 +1024,12 @@ theorem sim_vload (H : Hyp t ctx c) (ht : t ∈ safecc.Target.all) (L : Lay t ct
   obtain ⟨hd32, hdo, hdg⟩ := instrOk_dest hok rfl hdt
   obtain ⟨o, ho'⟩ := Option.isSome_iff_exists.1 (instrOk_vld hok)
   -- a pointer is read as the number of its address
-  obtain ⟨k, hk0, ho⟩ : ∃ k, Raw.volKind ty = some k ∧
-      Emit.ldOp t.xlen t.dataModel (.int k) = some o := Option.bind_eq_some_iff.1 ho'
+  obtain ⟨k, hk0, hle, ho⟩ : ∃ k, Raw.volKind ty = some k ∧ t.dataModel.sizeOf k ≤ t.dataModel.sizeofPointer ∧
+      Emit.ldOp t.xlen t.dataModel (.int k) = some o := by
+    obtain ⟨k, h1, h2⟩ := Option.bind_eq_some_iff.1 ho'
+    split at h2
+    · rename_i hle; exact ⟨k, h1, hle, h2⟩
+    · cases h2
   simp only [Raw.Op.eval, view_low hu32] at hv
   split at hv
   case isFalse => cases hv
@@ -1040,7 +1044,7 @@ theorem sim_vload (H : Hyp t ctx c) (ht : t ∈ safecc.Target.all) (L : Lay t ct
   obtain ⟨hb, hext⟩ := ld_int ht ho
   have hd := SelSim.dmok_all t ht
   have hpos : 0 < o.bytes := hb ▸ sizeOf_pos hd k
-  obtain ⟨n, hsrc, hal, rfl, rfl⟩ := volatileLoad_inv h1
+  obtain ⟨n, hsrc, hal, rfl, rfl⟩ := volatileLoad_inv (by rw [H.dm]; exact hle) h1
   rw [H.dm, ← hb] at hsrc hal
   have hal := mod_of hpos hal
   have he := trInstr_op (X := t.xlen) (E := Emit.envOf t ctx c) (W := wb t) (ret := a.fd.ret)
@@ -1140,8 +1144,12 @@ theorem sim_vstore (H : Hyp t ctx c) (ht : t ∈ safecc.Target.all) (L : Lay t c
   obtain ⟨hb32, hbo⟩ := instrOk_uses hok (u := b) (by simp [Allocate.Op.uses])
   obtain ⟨o, ho'⟩ := Option.isSome_iff_exists.1 (instrOk_vst hok)
   -- a pointer is written as the number of its address
-  obtain ⟨k, hk0, ho⟩ : ∃ k, Raw.volKind ty = some k ∧
-      Emit.stOp t.xlen t.dataModel (.int k) = some o := Option.bind_eq_some_iff.1 ho'
+  obtain ⟨k, hk0, hle, ho⟩ : ∃ k, Raw.volKind ty = some k ∧ t.dataModel.sizeOf k ≤ t.dataModel.sizeofPointer ∧
+      Emit.stOp t.xlen t.dataModel (.int k) = some o := by
+    obtain ⟨k, h1, h2⟩ := Option.bind_eq_some_iff.1 ho'
+    split at h2
+    · rename_i hle; exact ⟨k, h1, hle, h2⟩
+    · cases h2
   have hbt : (ty = .int .bool) ↔ (k = .bool) := by
     cases ty <;> simp only [Raw.volKind] at hk0 <;> cases hk0 <;> simp
   simp only [Raw.Op.eval, view_low hu32, view_low hb32] at hv
@@ -1157,7 +1165,7 @@ theorem sim_vstore (H : Hyp t ctx c) (ht : t ∈ safecc.Target.all) (L : Lay t c
   have hd := SelSim.dmok_all t ht
   have hb := st_int ho
   have hpos : 0 < o.bytes := hb ▸ sizeOf_pos hd k
-  obtain ⟨n, hn, hal, hsrc⟩ := volatileStore_inv h1
+  obtain ⟨n, hn, hal, hsrc⟩ := volatileStore_inv (by rw [H.dm]; exact hle) h1
   rw [H.dm, ← hb] at hsrc hal
   have hal := mod_of hpos hal
   have hnb : n < 2 ^ t.xlen := hrg.bnd b n hn

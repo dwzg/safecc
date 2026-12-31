@@ -654,8 +654,11 @@ def readPtr (m : Mem) (p : Pointer) : Except UB Pointer := do
 
 /-- Whether a volatile access of `n` bytes at `p` goes to a register of a device (§6.7.3p7): `p`
 points to no object, but was made from an integer, which is implementation-defined (§6.3.2.3p5),
-and the devices accept such an access at its address (`Interp.inDevice`). -/
-def devAt (p : Pointer) (n : Nat) : Bool := p.prov == .empty && Interp.inDevice σ.pf p.addr n
+and the devices accept such an access at its address (`Interp.inDevice`). It is an access of the
+processor, of at most the size of a register (`Interp.isDeviceAccess`): the two of a 64-bit
+integer on a target of 32 bits (`Interp.accessEvents`) reach no device. -/
+def devAt (p : Pointer) (n : Nat) : Bool :=
+  p.prov == .empty && decide (n ≤ dm.sizeofPointer) && Interp.inDevice σ.pf p.addr n
 
 /-- What a volatile read of the integer type `k` at `p` finds in the register of a device
 (§6.7.3p7): the bits that the device answers after the accesses so far, as a value of
@@ -670,7 +673,7 @@ def readDev (m : Mem) (k : IntKind) (p : Pointer) : Except UB SV :=
 /-- The value of the volatile object of the integer type `k` at `p` (§6.3.2.1p2), which is a
 register of a device or lies in memory. -/
 def readVol (m : Mem) (k : IntKind) (p : Pointer) : Except UB SV :=
-  if devAt σ p (dm.sizeOf k) then readDev dm σ m k p else readSV dm m k p
+  if devAt dm σ p (dm.sizeOf k) then readDev dm σ m k p else readSV dm m k p
 
 /-- Lvalue conversion (§6.3.2.1p2, p3) of what an expression of the
 classification `c` evaluates to. -/

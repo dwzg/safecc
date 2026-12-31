@@ -111,9 +111,7 @@ Constraints & The constraints on jumps, labels, scopes, constant
 Floating types & The operations on them that \cref{sec:fp} lists as left
   out.\\
 Preprocessor & Phase 4, with the freestanding headers built in.\\
-RV32 wide integers & Volatile 64-bit integers on RV32, and the lowering
-  of 64-bit integers that the driver uses with run-time checks. That without them is proved, and so is
-  the one that is to replace it (\cref{sec:wide}).\\
+RV32 wide integers & Accesses of 64 bits to registers of devices on RV32 (\cref{sec:wide}).\\
 Front-end corners & Alignment specifiers of automatic objects in the declaration of a \lean{for} statement, of an array whose
   size its initializer gives, or with the definition of a structure type;
   arrays in the values of assignments and conditional expressions;

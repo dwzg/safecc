@@ -689,12 +689,12 @@ omit [PtrInv] in
 /-- A read of a device register (§6.7.3p7): the value the platform gives,
 recorded as an event (§5.1.2.3p6). -/
 theorem volatileLoad_dev {k : IntKind} {a : Nat}
-    (hd : inDevice ctx.platform a (ctx.dm.sizeOf k) = true) (hal : a % ctx.dm.sizeOf k = 0)
-    (hk : k ≠ .bool) (m : Mem) :
+    (hd : inDevice ctx.platform a (ctx.dm.sizeOf k) = true) (hw : ctx.dm.sizeOf k ≤ ctx.dm.sizeofPointer)
+    (hal : a % ctx.dm.sizeOf k = 0) (hk : k ≠ .bool) (m : Mem) :
     ∃ x, volatileLoad ctx k ⟨.empty, a⟩ m =
       .ok (.int k x, { m with events := .vread a (ctx.dm.sizeOf k) x :: m.events }) := by
   refine ⟨ctx.dm.convert k (deviceBits ctx.platform m.events.reverse a (ctx.dm.sizeOf k)), ?_⟩
-  simp [volatileLoad, sizeAlignOf, sizeAlign, isDeviceAccess, hd, hal, hk, bind, StateT.bind,
+  simp [volatileLoad, sizeAlignOf, sizeAlign, isDeviceAccess, hd, hw, hal, hk, bind, StateT.bind,
     Except.bind, pure, StateT.pure, Except.pure, emit, modify, modifyGet, MonadStateOf.modifyGet,
     StateT.modifyGet]
   rfl
@@ -703,12 +703,12 @@ omit [PtrInv] in
 /-- A write of a device register: the value converted to the kind of the
 register (§6.5.16.1p2), recorded as an event (§5.1.2.3p6). -/
 theorem volatileStore_dev {k : IntKind} {a : Nat}
-    (hd : inDevice ctx.platform a (ctx.dm.sizeOf k) = true) (hal : a % ctx.dm.sizeOf k = 0)
-    (k' : IntKind) (y : Int) (m : Mem) :
+    (hd : inDevice ctx.platform a (ctx.dm.sizeOf k) = true) (hw : ctx.dm.sizeOf k ≤ ctx.dm.sizeofPointer)
+    (hal : a % ctx.dm.sizeOf k = 0) (k' : IntKind) (y : Int) (m : Mem) :
     volatileStore ctx k ⟨.empty, a⟩ (.int k' y) m =
       .ok (.int k (ctx.dm.convert k y),
         { m with events := .vwrite a (ctx.dm.sizeOf k) (ctx.dm.convert k y) :: m.events }) := by
-  simp [volatileStore, sizeAlignOf, sizeAlign, isDeviceAccess, hd, hal, bind, StateT.bind,
+  simp [volatileStore, sizeAlignOf, sizeAlign, isDeviceAccess, hd, hw, emitAccess, accessEvents_one hw, hal, bind, StateT.bind,
     Except.bind, pure, StateT.pure, Except.pure, emit, modify, modifyGet, MonadStateOf.modifyGet,
     StateT.modifyGet, asInt, asPromInt, asIntFor, convTag]
 

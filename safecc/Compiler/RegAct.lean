@@ -991,6 +991,12 @@ theorem commQ_emit (ev : safecc.C.Event) : CommQ R P (fun _ _ => True) (emit ev)
   exact comm_modify (fun m _ => rfl) (fun m ho => ho.events _) (fun m => keep_events m _)
     (fun m => Nat.le_refl _)
 
+theorem commQ_emitAccess (ev : Nat → Nat → Int → safecc.C.Event) (a s : Nat) (x : Int) :
+    CommQ R P (fun _ _ => True) (emitAccess ctx ev a s x) := by
+  unfold emitAccess
+  exact comm_modify (fun m _ => rfl) (fun m ho => ho.events _) (fun m => keep_events m _)
+    (fun m => Nat.le_refl _)
+
 theorem commQ_uninitAt {p : Pointer} (hp : Outside R p) (t : CType) :
     CommQ R P (fun _ _ => True) (uninitAt ctx p t) := by
   unfold uninitAt
@@ -1060,7 +1066,7 @@ theorem commQ_volatileLoad (k : safecc.C.IntKind) {p : Pointer} (hp : Outside R 
           commQ_bind (commQ_emit _) fun _ => commQ_pure fun _ _ _ => trivial
   · refine commQ_bind (commQ_loadVal ctx _ hp) fun v => ?_
     refine commQ_bind (commQ_frame' (comm_asInt _) (stable_VG v)) fun _ => ?_
-    exact commQ_bind (commQ_frame (P := fun _ => True) (commQ_emit _) (stable_VG v)) fun _ =>
+    exact commQ_bind (commQ_frame (P := fun _ => True) (commQ_emitAccess _ _ _ _ _) (stable_VG v)) fun _ =>
       commQ_pure fun _ _ h => h.2
 
 theorem commQ_volatileStore (k : safecc.C.IntKind) {p : Pointer} (hp : Outside R p)
@@ -1080,9 +1086,9 @@ theorem commQ_volatileStore (k : safecc.C.IntKind) {p : Pointer} (hp : Outside R
       cases t <;> exact h
     · trivial
   have hjp : ∀ u : Unit, CommQ R (fun m => VG R m v) (fun w m => VG R m w)
-      (emit (.vwrite p.addr s (ctx.dm.convert k x)) >>= fun _ =>
+      (emitAccess ctx .vwrite p.addr s (ctx.dm.convert k x) >>= fun _ =>
         pure (convTag k (ctx.dm.convert k x) v)) :=
-    fun _ => commQ_bind (commQ_frame' (commQ_emit _) (stable_VG v)) fun _ =>
+    fun _ => commQ_bind (commQ_frame' (commQ_emitAccess _ _ _ _ _) (stable_VG v)) fun _ =>
       commQ_pure fun m _ h => hg m h.2
   split
   · split

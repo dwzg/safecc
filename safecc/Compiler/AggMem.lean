@@ -299,12 +299,12 @@ theorem low_volatileStore (k : safecc.C.IntKind) (a : Nat) (v : Raw.Val) :
   dsimp only
   have hj : ∀ x : Int, Low (top := top)
       (if safecc.C.Interp.inDevice ctx.platform a s = true then
-        (modify fun m => { m with events := .vwrite a s x :: m.events } : Raw.Act Unit)
+        (modify fun m => { m with events := safecc.C.Interp.accessEvents ctx.dm.sizeofPointer .vwrite a s x ++ m.events } : Raw.Act Unit)
       else do
         Raw.access a s
         let r ← (modify fun m => m.write a (safecc.C.Mem.leBytes s (x % 2 ^ (8 * s)).toNat) :
           Raw.Act PUnit)
-        (modify fun m => { m with events := .vwrite a s x :: m.events } : Raw.Act Unit)) :=
+        (modify fun m => { m with events := safecc.C.Interp.accessEvents ctx.dm.sizeofPointer .vwrite a s x ++ m.events } : Raw.Act Unit)) :=
     fun x => lowP_ite (lowP_events _) (lowP_access a s (lowP_bind
       (lowP_write a s _ (Nat.le_of_eq (safecc.C.Mem.leBytes_length _ _)))
       (fun _ _ _ hp h => by cases h; exact hp) fun _ => lowP_events _))

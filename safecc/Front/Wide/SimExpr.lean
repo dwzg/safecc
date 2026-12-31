@@ -1,5 +1,6 @@
 -- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 import safecc.Front.Wide.Words
+import safecc.Front.Wide.GenVol
 
 /-!
 # The simulation: the step for expressions
@@ -747,26 +748,88 @@ theorem sim_rv (hc : CtxR chk used gs ctx ctx') {n : Nat} (ih : Sim chk L used g
   | vload k e =>
     rw [evalRv] at h
     simp only [okE, Bool.and_eq_true, Bool.not_eq_true'] at hok
-    simp only [expr, gensE, hok.1.1, Bool.false_eq_true, ite_false, callees, List.nil_append] at hu hg ⊢
     obtain ⟨p, m2, h1, h2⟩ := bindM_ok h
     have h2 := act_ok h2
+    cases hw : wideT .ilp32 k with
+    | true =>
+      -- the function that reads the two words gets the address
+      simp only [expr, gensE, hw, ite_true, List.mem_append, List.mem_singleton] at hu hg ⊢
+      obtain ⟨lk, rfl⟩ : ∃ lk, k = .int lk := by cases k <;> first | exact ⟨_, rfl⟩ | cases hw
+      obtain ⟨hlink, hbody⟩ := hc.gens _ (hg _ (.inl rfl))
+      obtain ⟨pf, idf, hpf, -⟩ := hlink.ptr
+      have hpf : ctx'.funPtrs.lookup Gen.vld.name = some pf := hpf
+      refine Run.succ (d := fun f => evalRv ctx' env' f (.funcAddr Gen.vld.name) >>= fun fv =>
+        evalArgs ctx' env' f [.addrOf (expr .ilp32 chk e)] >>= fun vs =>
+          callFun ctx' f (Gen.vld.ty .ilp32) fv vs) (fun f => by unfold Gen.call; rw [evalRv]) ?_
+      refine Run.bind (P := fun v m1 => v = .ptr pf ∧ m1 = m') (Run.succ (d := fun _ => act (funcVal ctx' _))
+        (fun f => by rw [evalRv]) (Run.act (.ok (by simp only [funcVal, hpf]; rfl) ⟨rfl, rfl⟩))) ?_
+      rintro _ m' ⟨rfl, rfl⟩
+      have hav : Ev L ctx' env' (.addrOf (expr .ilp32 chk e)) m' (PV f m m2 (.ptr p)) := by
+        refine Run.succ (d := fun f => evalLv ctx' env' f (expr .ilp32 chk e) >>= fun p => pure (.ptr p))
+          (fun f => by rw [evalRv]) ?_
+        refine Run.bind (ih.lv hok.2 (fun g h => hu g (by simp [Gen.call, callees, calleesL, h]))
+          (fun g h => hg g (.inr h)) he hr h1) ?_
+        rintro q m1' ⟨f1, k1, k3⟩
+        exact Run.pure ⟨f1, ⟨q, rfl, k1⟩, k3⟩
+      refine Run.bind (args1 hav) ?_
+      rintro _ m1' ⟨_, rfl, f1, ⟨q, rfl, hq⟩, k2, k3⟩
+      obtain ⟨pf', hpf', -, hrun⟩ := vld_call hc hw hlink hbody k2 hq h2
+      rw [hpf] at hpf'; cases hpf'
+      exact (hrun.strong (k2.fine (used := used) (gs := gs) (.inr
+        (List.mem_map_of_mem (hg _ (.inl rfl)))) hpf _ _)).mono fun _ _ h => .trans k3 h
+    | false =>
+    simp only [expr, gensE, hw, Bool.false_eq_true, ite_false, callees, List.nil_append] at hu hg ⊢
     refine Run.succ (d := fun f => evalLv ctx' env' f (freshE (expr .ilp32 chk e)) >>= fun p => act (volatileRead ctx' (ty .ilp32 k) p))
       (fun f => by rw [evalRv]) ?_
     refine Run.andThen (lv_fresh hc (ih.lv hok.2 (callees_freshE hu) hg he hr h1)
       (fun hx => var_prov hc hr he hx h1)) ?_
     rintro q m1' ⟨f1, ⟨⟨hlt, had, hfr⟩, hpr⟩, k2, k3⟩
     have hq : PtrR f1 m2.allocs.length p q := ⟨hlt, had, fun i hi => ⟨(hpr i hi).1, (hpr i hi).2 (by
-      obtain ⟨s, al, hck⟩ := volatileRead_check hc.dm hok.1.2 k2.mr.wf h2
+      obtain ⟨s, al, hck⟩ := volatileRead_check hc.dm hok.1 k2.mr.wf h2
       exact volatile_live hck i hi)⟩⟩
-    exact (volatileRead_rel hc hok.1.1 hok.1.2 k2 hq hfr h2).2.mono fun _ _ h => .trans k3 h
+    exact (volatileRead_rel hc hw hok.1 k2 hq hfr h2).2.mono fun _ _ h => .trans k3 h
   | vstore k l r =>
     rw [evalRv] at h
     simp only [okE, Bool.and_eq_true, Bool.not_eq_true'] at hok
-    simp only [expr, gensE, hok.1.1.1.1, Bool.false_eq_true, ite_false, callees, List.nil_append,
-      List.mem_append] at hu hg ⊢
     obtain ⟨p, m2, h1, h2⟩ := bindM_ok h
     obtain ⟨v2, m3, h3, h4⟩ := bindM_ok h2
     have h4 := act_ok h4
+    cases hw : wideT .ilp32 k with
+    | true =>
+      -- the function that writes the two words gets the address and the value
+      simp only [expr, gensE, hw, ite_true, List.mem_append, List.mem_singleton] at hu hg ⊢
+      obtain ⟨lk, rfl⟩ : ∃ lk, k = .int lk := by cases k <;> first | exact ⟨_, rfl⟩ | cases hw
+      obtain ⟨hlink, hbody⟩ := hc.gens _ (hg _ (.inl (.inl rfl)))
+      obtain ⟨pf, idf, hpf, -⟩ := hlink.ptr
+      have hpf : ctx'.funPtrs.lookup Gen.vst.name = some pf := hpf
+      have hkr := hsrc.rv hok.2 h3
+      obtain ⟨rk, y, rfl, hrk⟩ := vstore_operand hc.dm hw (hkr.fit hok.1.1.2) h4
+      refine Run.succ (d := fun f => evalRv ctx' env' f (.funcAddr Gen.vst.name) >>= fun fv =>
+        evalArgs ctx' env' f [.addrOf (expr .ilp32 chk l), expr .ilp32 chk r] >>= fun vs =>
+          callFun ctx' f (Gen.vst.ty .ilp32) fv vs) (fun f => by unfold Gen.call; rw [evalRv]) ?_
+      refine Run.bind (P := fun v m1 => v = .ptr pf ∧ m1 = m') (Run.succ (d := fun _ => act (funcVal ctx' _))
+        (fun f => by rw [evalRv]) (Run.act (.ok (by simp only [funcVal, hpf]; rfl) ⟨rfl, rfl⟩))) ?_
+      rintro _ m' ⟨rfl, rfl⟩
+      have hav : Ev L ctx' env' (.addrOf (expr .ilp32 chk l)) m' (PV f m m2 (.ptr p)) := by
+        refine Run.succ (d := fun f => evalLv ctx' env' f (expr .ilp32 chk l) >>= fun p => pure (.ptr p))
+          (fun f => by rw [evalRv]) ?_
+        refine Run.bind (ih.lv hok.1.2 (fun g h => hu g (by simp [Gen.call, callees, calleesL, h]))
+          (fun g h => hg g (.inl (.inr h))) he hr h1) ?_
+        rintro q m1' ⟨f1, k1, k3⟩
+        exact Run.pure ⟨f1, ⟨q, rfl, k1⟩, k3⟩
+      refine Run.bind (args2 (Q := fun v w => PQ f m m3 fun f2 => VR f2 m3.allocs.length (.ptr p) v ∧ IR rk y w)
+        hav ?_) ?_
+      · rintro v m1' ⟨f1, k1, k2, k3⟩
+        exact (ih.rv hok.2 (fun g h => hu g (by simp [Gen.call, callees, calleesL, h])) (fun g h => hg g (.inr h))
+          (he.at k3) k2 h3).mono fun w m2' ⟨f2, l1, l2, l3⟩ => ⟨f2, ⟨k1.at l3, l1⟩, l2, k3.trans l3⟩
+      · rintro _ m2' ⟨_, w, rfl, f2, ⟨⟨q, rfl, hq⟩, hvw⟩, l2, l3⟩
+        obtain ⟨pf', hpf', -, hrun⟩ := vst_call hc hw hrk hlink l2 hq hvw h4
+        rw [hpf] at hpf'; cases hpf'
+        exact (hrun.strong (l2.fine (used := used) (gs := gs) (.inr
+          (List.mem_map_of_mem (hg _ (.inl (.inl rfl))))) hpf _ _)).mono fun _ _ h => .trans l3 h
+    | false =>
+    simp only [expr, gensE, hw, Bool.false_eq_true, ite_false, callees, List.nil_append,
+      List.mem_append] at hu hg ⊢
     refine Run.succ (d := fun f => evalLv ctx' env' f (freshE (expr .ilp32 chk l)) >>= fun p =>
       evalRv ctx' env' f (expr .ilp32 chk r) >>= fun v => act (volatileWrite ctx' (ty .ilp32 k) p v)) (fun f => by rw [evalRv]) ?_
     refine Run.bind (lv_fresh hc (ih.lv hok.1.2 (callees_freshE fun g h => hu g (.inl h)) (fun g h => hg g (.inl h)) he hr h1)
@@ -781,7 +844,7 @@ theorem sim_rv (hc : CtxR chk used gs ctx ctx') {n : Nat} (ih : Sim chk L used g
       refine ⟨Nat.lt_of_lt_of_le g1 k6.grow.len, ?_⟩
       rw [k6.same i g1]
       exact g2 (k6.grow.liveAt g1 (volatile_live hck i hi))⟩
-    exact (volatileWrite_rel hc hok.1.1.1.1 hok.1.1.1.2 k5 hq hfr k4 ((hsrc.rv hok.2 h3).fit hok.1.1.2) h4).2.mono
+    exact (volatileWrite_rel hc hw hok.1.1.1 k5 hq hfr k4 ((hsrc.rv hok.2 h3).fit hok.1.1.2) h4).2.mono
       fun _ _ h => .trans (k3.trans k6) h
   | assignOp lk op ck post l r =>
     rw [evalRv] at h

@@ -627,6 +627,10 @@ def devOut (b frag : String) (w : Nat := 0) : Bool :=
 #guard devBody "*(volatile unsigned int *)0x10000004 = 1u; return 0;" uartPre = "in"
 #guard devBody "return *(volatile unsigned long *)0x10000000 != 0;" uartPre = "in"
 #guard devBody "return *(volatile unsigned long *)0x10000000 != 0;" uartPre (t := Target.rv32) = "in"
+-- an access of 64 bits is one on RV64 only
+#guard devBody "return *(volatile unsigned long long *)0x10000000 != 0;" uartPre = "in"
+#guard ((devBody "return *(volatile unsigned long long *)0x10000000 != 0;" uartPre (t := Target.rv32)).splitOn
+  "no larger than a register of the processor").length == 2
 #guard profDev ("static void put(int c) { *(volatile unsigned char *)0x10000000 = (unsigned char)c; }\n" ++
   "int main(void) { put('a'); put('b'); return 0; }") 0x10000000 8 = "in"
 -- the program is checked for the platform: without the device, or

@@ -232,7 +232,7 @@ def volatileLoad (k : IntKind) (a : Nat) : Act Val := do
       access a s
       let n := safecc.C.Mem.leValue ((← get).read a s)
       pure (if k = .bool then (n : Int) else ctx.dm.convert k n)
-  modify fun m => { m with events := .vread a s x :: m.events }
+  modify fun m => { m with events := safecc.C.Interp.accessEvents ctx.dm.sizeofPointer .vread a s x ++ m.events }
   return .int (ofInt (xlen ctx) x)
 
 /-- A volatile write of the value in a register, as kind `k`, at `a`
@@ -246,7 +246,7 @@ def volatileStore (k : IntKind) (a : Nat) (v : Val) : Act Unit := do
   else do
     access a s
     modify fun m => m.write a (safecc.C.Mem.leBytes s (x % (2 : Int) ^ (8 * s)).toNat)
-  modify fun m => { m with events := .vwrite a s x :: m.events }
+  modify fun m => { m with events := safecc.C.Interp.accessEvents ctx.dm.sizeofPointer .vwrite a s x ++ m.events }
 
 /-- The integer kind as which the machine accesses a volatile object of type `t`: a
 pointer is an address, a number of the kind `unsigned long` (J.3.13), once its

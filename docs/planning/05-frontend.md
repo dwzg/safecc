@@ -1344,9 +1344,8 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
      for programs without undefined behaviour: the functions against
      `DataModel.arith`, and the translation of expressions.
    - *Volatile objects of 64 bits* are accessed as two words, the low
-     one first (§6.7.3p7, implementation-defined). The interpreter, on
-     the core program, shows one access of 8 bytes where the executable
-     makes two of 4.
+     one first (§6.7.3p7, implementation-defined). The semantics says the
+     same (`Interp.accessEvents`), and it is proved (`Wide.vld_call`, `Wide.vst_call`).
    - *Open: speed.* Every operation and every constant is a call that
      passes structures.
 

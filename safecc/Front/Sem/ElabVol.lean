@@ -213,7 +213,7 @@ theorem QR.vstoreP (hc : ctx.dm = dm) {q : Quals} {t : CType} {ce1 ce2 : Expr}
   simp only [pstore, SV.toPtr] at hm4
   refine ⟨Small.emit (hm2.store hm4) _, trivial, ?_⟩
   ev_simp [act, volatileWrite, volatilePtrStore, asPtr, toVal, SV.toPtr, vsize, vseen, storeVal, Interp.sizeAlignOf, sizeAlign, hc,
-    hm4, set, StateT.set, MonadStateOf.set, emit, emitEv, modify, modifyGet, MonadStateOf.modifyGet, StateT.modifyGet]
+    hm4, set, StateT.set, MonadStateOf.set, accessEvents_one (Nat.le_refl _), emit, emitEv, modify, modifyGet, MonadStateOf.modifyGet, StateT.modifyGet]
 
 /-- A simple assignment to a volatile object converts the value first
 (`vasgn`), as the elaborator does. -/
@@ -291,10 +291,10 @@ theorem volStoreF_of (hs : Sane dm) (hc : ctx.dm = dm) (hdv : DevOk σ.pf ctx.pl
   simp only [pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h1'
   obtain ⟨rfl, rfl⟩ := h1'
   obtain ⟨z, rfl, hz, hin, -, -⟩ := (volatileLoad_ok (ctx := ctx) hs hc hdv h1).1.num hn
-  have hv : vloadRun dm σ lk (noF R1) m = .ok (x, emitEv m (.vread p.toPtr.addr (dm.sizeOf lk) x.toInt), {}) := by
+  have hv : vloadRun dm σ lk (noF R1) m = .ok (x, emitEv m (Interp.accessEvents dm.sizeofPointer .vread p.toPtr.addr (dm.sizeOf lk) x.toInt), {}) := by
     simp [vloadRun, qmapM, noF_of e1, h1, lift, Except.mapError, Except.map, bind, Except.bind, pure, Except.pure]
   have hu : qbfUpd dm aop lk kr (qnum (vloadRun dm σ lk (noF R1))) (qnum (noF R2)) m =
-      .ok (.int res, emitEv m (.vread p.toPtr.addr (dm.sizeOf lk) x.toInt), BFoot.union {} {}) := by
+      .ok (.int res, emitEv m (Interp.accessEvents dm.sizeofPointer .vread p.toPtr.addr (dm.sizeOf lk) x.toInt), BFoot.union {} {}) := by
     unfold qbfUpd
     refine qbin_of (qmap_of (qnum_of hv hn) rfl) (qmap_of (qnum_of (noF_of (e2 _)) hy) rfl) ?_ rfl
     simp only [SV.toInt_int]
@@ -687,10 +687,10 @@ theorem volStorePF_of {aop : DataModel.ArithOp} {q : Quals} {t : CType}
   simp only [pure, Except.pure, Except.ok.injEq, Prod.mk.injEq, SV.toPtr_ptr] at h5
   obtain ⟨rfl, rfl⟩ := h5
   simp only [pstore] at h4
-  have hv : vloadPRun dm (noF R1) m = .ok (.ptr old, emitEv m (.vread p.toPtr.addr dm.sizeofPointer old.addr), {}) := by
+  have hv : vloadPRun dm (noF R1) m = .ok (.ptr old, emitEv m (Interp.accessEvents dm.sizeofPointer .vread p.toPtr.addr dm.sizeofPointer old.addr), {}) := by
     simp [vloadPRun, qmapM, noF_of e1, h1, lift, Except.mapError, bind, Except.bind, pure, Except.pure]
   have hu : qbin (vloadPRun dm (noF R1)) (qnum (noF R2)) (fun m v w => padd dm σ m t v.toPtr
-      (if (aop == .sub) = true then -w.toInt else w.toInt)) m = .ok (.ptr new, emitEv m (.vread p.toPtr.addr dm.sizeofPointer old.addr),
+      (if (aop == .sub) = true then -w.toInt else w.toInt)) m = .ok (.ptr new, emitEv m (Interp.accessEvents dm.sizeofPointer .vread p.toPtr.addr dm.sizeofPointer old.addr),
         BFoot.union {} {}) := by
     refine qbin_of hv (qnum_of (noF_of (e2 _)) hy) ?_ rfl
     simp only [padd, SV.toPtr_ptr, h2, Functor.map, Except.map]

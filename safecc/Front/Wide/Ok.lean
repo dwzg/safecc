@@ -8,9 +8,8 @@ import safecc.Compiler.Select
 `okProg` asks of a core program what the elaborator gives anyway: the type
 that a conversion names is that of its operand, both arms of `?:` have one
 type, arguments have the types of the parameters, and there is no floating
-type, which `Elab.Fp.coreProgram` has replaced. It excludes two things
-that C has (`docs/planning/11-wide.md`): volatile objects of 64 bits
-(§6.7.3p7), whose accesses the lowering makes two; and objects of 2 GB or
+type, which `Elab.Fp.coreProgram` has replaced. It excludes one thing
+that C has (`docs/planning/11-wide.md`): objects of 2 GB or
 more, whose elements an `int` does not count (the elaborator's fragment
 has none).
 -/
@@ -87,8 +86,8 @@ def okE : Expr → Bool
   | .cast s d e => srcOk s d e && tyOk d && okE e
   | .cond c a b => kindOf a == kindOf b && okE c && okE a && okE b
   | .assign t l r => tyOk t && fits dm t r && okE l && okE r
-  | .vload t e => !wideT dm t && tyOk t && okE e
-  | .vstore t l r => !wideT dm t && tyOk t && fits dm t r && okE l && okE r
+  | .vload t e => tyOk t && okE e
+  | .vstore t l r => tyOk t && fits dm t r && okE l && okE r
   | .call t f args => tyOk t && (match t with | .function _ ps _ => fitsAll dm ps args | _ => true) &&
       okE f && okEs args
 def okEs : List Expr → Bool

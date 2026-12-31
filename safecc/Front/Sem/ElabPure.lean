@@ -1706,7 +1706,8 @@ theorem volatileStore_ok (hs : Sane dm) (hc : ctx.dm = dm) (hdv : DevOk σ.pf ct
     rename_i hd
     unfold devAt at hd
     simp only [Bool.and_eq_true] at hd
-    have hd' : isDeviceAccess ctx p (dm.sizeOf k) = true := by simp [isDeviceAccess, hd.1, (hdv _ _ hd.2).1]
+    have hd' : isDeviceAccess ctx p (dm.sizeOf k) = true := by
+      simp only [isDeviceAccess, hc, (hdv _ _ hd.2).1, Bool.and_true, hd.1]
     split at hw
     · cases hw
     rename_i hal
@@ -1714,7 +1715,7 @@ theorem volatileStore_ok (hs : Sane dm) (hc : ctx.dm = dm) (hdv : DevOk σ.pf ct
     cases hw
     refine ⟨rfl, ?_, m, _, .inl rfl, rfl⟩
     unfold volatileStore
-    ev_simp [Interp.sizeAlignOf, sizeAlign, hc, hd', hal', has, hcv, htag, hx, emit, emitEv, modify,
+    ev_simp [Interp.sizeAlignOf, sizeAlign, hc, hd', hal', has, hcv, htag, hx, emit, emitAccess, emitEv, modify,
       modifyGet, MonadStateOf.modifyGet, StateT.modifyGet]
   · refine ⟨rfl, ?_, m1, _, .inr hw, rfl⟩
     have hst := storeVal_sv (ctx := ctx) hc hf hw
@@ -1729,7 +1730,7 @@ theorem volatileStore_ok (hs : Sane dm) (hc : ctx.dm = dm) (hdv : DevOk σ.pf ct
       obtain ⟨-, -, hp, -⟩ := Mem.check_some hck
       simp [isDeviceAccess, hp]
     unfold volatileStore
-    ev_simp [Interp.sizeAlignOf, sizeAlign, hc, hd, has, hcv, htag, hst, hx, emit, emitEv, modify,
+    ev_simp [Interp.sizeAlignOf, sizeAlign, hc, hd, has, hcv, htag, hst, hx, emit, emitAccess, emitEv, modify,
       modifyGet, MonadStateOf.modifyGet, StateT.modifyGet]
 
 /-- A volatile store of the core language: a simple assignment to a volatile
@@ -1786,7 +1787,7 @@ theorem QR.vstoreF (hs : PSane dm) (hc : ctx.dm = dm) {k : FloatKind} {rk : IntK
     simp [isDeviceAccess, hp]
   refine ⟨Small.emit (hm2.store hm4) _, ⟨rfl, hb⟩, ?_⟩
   ev_simp [act, volatileWrite, volatileStore, asIntFor, hch, asPromInt, toVal, SV.toBits, hv, h4, convTag, hd, hsz, h3, hc,
-    Interp.sizeAlignOf, sizeAlign, vsize, vseen, emit, emitEv, modify, modifyGet, MonadStateOf.modifyGet, StateT.modifyGet]
+    Interp.sizeAlignOf, sizeAlign, vsize, vseen, emit, emitAccess, emitEv, modify, modifyGet, MonadStateOf.modifyGet, StateT.modifyGet]
 
 /-- The store of an assignment to an object of arithmetic type, as the elaborator makes it (`Elab.accStore`). -/
 theorem QR.accStore (hs : PSane dm) (hc : ctx.dm = dm) (hdv : DevOk σ.pf ctx.platform) {t tr : CType} {vq : Bool} (hot : objTy σ.tags t = true)

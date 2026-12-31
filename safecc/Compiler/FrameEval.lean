@@ -375,7 +375,7 @@ theorem keeps_volatileLoad (k : safecc.C.IntKind) (a : Nat) :
   unfold Raw.volatileLoad
   refine keeps_bind (keeps_sizeAt ctx _ a) fun p => ?_
   have hj : ∀ x : Int, Keeps (do
-      modify fun (m : Raw.Mem) => { m with events := .vread a p.1 x :: m.events }
+      modify fun (m : Raw.Mem) => { m with events := safecc.C.Interp.accessEvents ctx.dm.sizeofPointer .vread a p.1 x ++ m.events }
       pure (Raw.Val.int (Sel.ofInt (Raw.xlen ctx) x)) : Raw.Act Raw.Val) :=
     fun x => keeps_bind (keeps_modify _ fun _ => rfl) fun _ => keeps_pure _
   refine keeps_ite ?_ ?_
@@ -391,12 +391,12 @@ theorem keeps_volatileStore (k : safecc.C.IntKind) (a : Nat) (v : Raw.Val) :
   dsimp only
   have hj : ∀ x : Int, Keeps
       (if safecc.C.Interp.inDevice ctx.platform a s = true then
-        (modify fun m => { m with events := .vwrite a s x :: m.events } : Raw.Act Unit)
+        (modify fun m => { m with events := safecc.C.Interp.accessEvents ctx.dm.sizeofPointer .vwrite a s x ++ m.events } : Raw.Act Unit)
       else do
         Raw.access a s
         let r ← (modify fun m => m.write a (safecc.C.Mem.leBytes s (x % 2 ^ (8 * s)).toNat) :
           Raw.Act PUnit)
-        (modify fun m => { m with events := .vwrite a s x :: m.events } : Raw.Act Unit)) :=
+        (modify fun m => { m with events := safecc.C.Interp.accessEvents ctx.dm.sizeofPointer .vwrite a s x ++ m.events } : Raw.Act Unit)) :=
     fun x => keeps_ite (keeps_modify _ fun _ => rfl) (keeps_bind (keeps_access _ _) fun _ =>
       keeps_bind (keeps_modify _ fun _ => rfl) fun _ => keeps_modify _ fun _ => rfl)
   cases v <;> first

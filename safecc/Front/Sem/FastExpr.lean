@@ -70,7 +70,7 @@ def readDev (m : FMem) (k : IntKind) (p : Pointer) : Except UB SV :=
 
 /-- `Sem.readVol`, on an `FMem`. -/
 def readVol (m : FMem) (k : IntKind) (p : Pointer) : Except UB SV :=
-  if devAt σ p (dm.sizeOf k) then readDev dm σ m k p else readSV dm m k p
+  if devAt dm σ p (dm.sizeOf k) then readDev dm σ m k p else readSV dm m k p
 
 /-- `Sem.lconv`, on an `FMem`. -/
 def lconv (m : FMem) : Option Cl → SV → Except UB SV
@@ -148,7 +148,7 @@ def pToInt (dm : DataModel) (k : IntKind) (m : FMem) (p : Pointer) : Except UB (
 /-- `Sem.vrdMem`, on an `FMem`. -/
 def vrdMem (c : Option Cl) (v w : SV) (m : FMem) : FMem :=
   match vty c with
-  | some t => m.emit (.vread v.toPtr.addr (vsize dm t) (vseen t w))
+  | some t => m.emit (Interp.accessEvents dm.sizeofPointer .vread v.toPtr.addr (vsize dm t) (vseen t w))
   | none => m
 
 /-- `Sem.qconv`, on an `FMem`. -/
@@ -177,17 +177,17 @@ def qconvN (c : Option Cl) (r : SV × FMem × BFoot) : Except Err (SV × FMem ×
 def vget (k : IntKind) (m : FMem) (p : Pointer) : Except UB (SV × FMem) := do
   let v ← readVol dm σ m k p
   let _ ← v.num
-  pure (v, m.emit (.vread p.addr (dm.sizeOf k) v.toInt))
+  pure (v, m.emit (Interp.accessEvents dm.sizeofPointer .vread p.addr (dm.sizeOf k) v.toInt))
 
 /-- `Sem.writeVol`, on an `FMem`. -/
 def writeVol (m : FMem) (k : IntKind) (p : Pointer) (v : SV) : Except UB FMem :=
-  if devAt σ p (dm.sizeOf k) then (if p.addr % dm.sizeOf k ≠ 0 then throw .misaligned else pure m)
+  if devAt dm σ p (dm.sizeOf k) then (if p.addr % dm.sizeOf k ≠ 0 then throw .misaligned else pure m)
   else writeSV dm m k p v
 
 /-- `Sem.vput`, on an `FMem`. -/
 def vput (k : IntKind) (m : FMem) (p : Pointer) (v : SV) : Except UB FMem := do
   let m' ← writeVol dm σ m k p v
-  pure (m'.emit (.vwrite p.addr (dm.sizeOf k) v.toInt))
+  pure (m'.emit (Interp.accessEvents dm.sizeofPointer .vwrite p.addr (dm.sizeOf k) v.toInt))
 
 /-- `Sem.vasgn`, on an `FMem`. -/
 def vasgn (k : IntKind) (m : FMem) (p : Pointer) (v : SV) : Except UB (SV × FMem) := do
@@ -200,7 +200,7 @@ def vasgnP (t : CType) (m : FMem) (p : Pointer) (v : SV) : Except UB (SV × FMem
   let m' ← pstore dm σ m t p v
   pure ((match t with
     | .float _ => v
-    | _ => .ptr v.toPtr), m'.emit (.vwrite p.addr (vsize dm t) (vseen t v)))
+    | _ => .ptr v.toPtr), m'.emit (Interp.accessEvents dm.sizeofPointer .vwrite p.addr (vsize dm t) (vseen t v)))
 
 /-- `Sem.vupd`, on an `FMem`. -/
 def vupd (k : IntKind) (aop : DataModel.ArithOp) (kr : IntKind) (post : Bool) (m : FMem) (p : Pointer)
@@ -215,7 +215,7 @@ def vupd (k : IntKind) (aop : DataModel.ArithOp) (kr : IntKind) (post : Bool) (m
 def vupdP (q : Quals) (t : CType) (aop : DataModel.ArithOp) (post : Bool) (m : FMem) (p : Pointer) (y : SV) :
     Except UB (SV × FMem) := do
   let old ← readPtr dm m p
-  let m1 := m.emit (.vread p.addr dm.sizeofPointer old.addr)
+  let m1 := m.emit (Interp.accessEvents dm.sizeofPointer .vread p.addr dm.sizeofPointer old.addr)
   let new ← m1.move (8 * dm.sizeofPointer) old (if aop = .sub then -y.toInt else y.toInt) (szOf dm σ.tags t)
   let (_, m2) ← vasgnP dm σ (.pointer q t) m1 p (.ptr new)
   pure (.ptr (if post then old else new), m2)

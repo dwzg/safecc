@@ -740,6 +740,13 @@ edit safecc/Front/Sem/PBase.lean
 +    | _ => none
 +  | _ => none
 
+mutant spec-volatile-halves
+kind spec
+what the two accesses of a 64-bit volatile integer on a target of 32 bits are in the wrong order (§6.7.3p7)
+edit safecc/C/Interp.lean
+-  else [ev (a + w) (s - w) (x / (2 : Int) ^ (8 * w) % (2 : Int) ^ (8 * (s - w))), ev a w (x % (2 : Int) ^ (8 * w))]
++  else [ev a w (x % (2 : Int) ^ (8 * w)), ev (a + w) (s - w) (x / (2 : Int) ^ (8 * w) % (2 : Int) ^ (8 * (s - w)))]
+
 mutant spec-volatile-param
 kind spec
 what the accesses to a volatile parameter are no accesses to a volatile object (§6.9.1p9, §6.7.3p7)
@@ -875,8 +882,8 @@ mutant spec-device-size
 kind spec
 what a store in a register of a device is seen with another number of bytes (§5.1.2.3p6)
 edit safecc/Front/Sem/PBase.lean
--  pure (emitEv m' (.vwrite p.addr (dm.sizeOf k) v.toInt))
-+  pure (emitEv m' (.vwrite p.addr 1 v.toInt))
+-  pure (emitEv m' (Interp.accessEvents dm.sizeofPointer .vwrite p.addr (dm.sizeOf k) v.toInt))
++  pure (emitEv m' (Interp.accessEvents dm.sizeofPointer .vwrite p.addr 1 v.toInt))
 
 mutant spec-device-history
 kind spec
@@ -890,9 +897,9 @@ kind spec
 what a store in a register of a device makes no access (§5.1.2.3p6)
 edit safecc/Front/Sem/PBase.lean
 -  let m' ← writeVol dm σ m k p v
--  pure (emitEv m' (.vwrite p.addr (dm.sizeOf k) v.toInt))
+-  pure (emitEv m' (Interp.accessEvents dm.sizeofPointer .vwrite p.addr (dm.sizeOf k) v.toInt))
 +  let m' ← writeVol dm σ m k p v
-+  pure (if devAt σ p (dm.sizeOf k) then m' else emitEv m' (.vwrite p.addr (dm.sizeOf k) v.toInt))
++  pure (if devAt dm σ p (dm.sizeOf k) then m' else emitEv m' (Interp.accessEvents dm.sizeofPointer .vwrite p.addr (dm.sizeOf k) v.toInt))
 
 mutant spec-octal
 kind spec

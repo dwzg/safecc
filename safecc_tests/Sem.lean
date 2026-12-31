@@ -5555,6 +5555,14 @@ def rdE (o n : Nat) (v : Int) : Bool × Nat × Nat × Int := (false, o, n, v)
 /-- A store in the object `o` of size `n` of the value `v`. -/
 def wrE (o n : Nat) (v : Int) : Bool × Nat × Nat × Int := (true, o, n, v)
 
+/-- The events `tr` on a target of 32 bits: an access of 8 bytes is two of 4, the lower address first
+(`Interp.accessEvents`, §6.7.3p7), and the objects of these are numbered in the order of the first access too. -/
+def halves (tr : List (Bool × Nat × Nat × Int)) : List (Bool × Nat × Nat × Int) :=
+  let l := tr.flatMap fun (w, o, n, v) =>
+    if n = 8 then [(w, 2 * o, 4, v % 2 ^ 32), (w, 2 * o + 1, 4, v / 2 ^ 32 % 2 ^ 32)] else [(w, 2 * o, n, v)]
+  let nums := l.foldl (fun l e => if l.contains e.2.1 then l else l ++ [e.2.1]) []
+  l.map fun (w, o, n, v) => (w, nums.idxOf o, n, v)
+
 /-- The exit status and the events of the program for `t` that the
 elaborator makes of a source text. -/
 def coreTrace (t : Target) (src : String) : Option (Int × List (Bool × Nat × Nat × Int)) :=
@@ -5684,7 +5692,7 @@ def volTraces : List (String × Int × List (Bool × Nat × Nat × Int)) := [
     } }",
     7, [rdE 0 4 2])]
 #guard volTraces.all fun (src, r, tr) => (lunitOf src).isSome &&
-  coreTrace .rv64 src == some (r, tr) && coreTrace .rv32 src == some (r, tr)
+  coreTrace .rv64 src == some (r, tr) && coreTrace .rv32 src == some (r, halves tr)
 
 /-- Expressions over `volatile int v`, `volatile unsigned char w` and `int x`,
 which are 5, 200 and 7, each with its value and its events by the
@@ -5728,7 +5736,7 @@ def volExprs : List (String × Int × List (Bool × Nat × Nat × Int)) := [
 #guard volExprs.all fun (e, r, tr) =>
   let objs := "volatile int v = 5; volatile unsigned char w = 200; int x = 7; int main(void) { return "
   surfTrace [("v", [5, 0, 0, 0]), ("w", [200]), ("x", [7, 0, 0, 0])] (objs ++ e ++ "; }") == some (r, tr) &&
-  coreTrace .rv64 (objs ++ e ++ "; }") == some (r, tr) && coreTrace .rv32 (objs ++ e ++ "; }") == some (r, tr)
+  coreTrace .rv64 (objs ++ e ++ "; }") == some (r, tr) && coreTrace .rv32 (objs ++ e ++ "; }") == some (r, halves tr)
 
 -- a read of a volatile object is a side effect on it (§5.1.2.3p2), so two
 -- accesses to one that no sequence point separates are undefined (§6.5p2),
@@ -5810,7 +5818,7 @@ def volBits : List (String × Int × List (Bool × Nat × Nat × Int)) := [
   ("struct s { volatile unsigned a : 3; }; int main(void) { struct s x; x.a = 1; return x.a; }", 1,
     [rdE 0 4 0, wrE 0 4 1, rdE 0 4 1])]
 #guard volBits.all fun (src, r, tr) => (lunitOf src).isSome &&
-  coreTrace .rv64 src == some (r, tr) && coreTrace .rv32 src == some (r, tr)
+  coreTrace .rv64 src == some (r, tr) && coreTrace .rv32 src == some (r, halves tr)
 -- one that crosses the boundary of every unit without another member is accessed by its bytes, and is
 -- outside the fragment
 #guard
@@ -5843,7 +5851,7 @@ def volBitExprs : List (String × Int × List (Bool × Nat × Nat × Int)) := [
 def volBitPre : String := "struct s { volatile unsigned a : 3, b : 5; int c; }; struct t { unsigned short d : 9; short e; };
   struct s g = {3, 5, 9}; struct t h = {263, 4}; volatile struct t *p = &h; int main(void) { return "
 #guard volBitExprs.all fun (e, r, tr) => (lunitOf (volBitPre ++ e ++ "; }")).isSome &&
-  coreTrace .rv64 (volBitPre ++ e ++ "; }") == some (r, tr) && coreTrace .rv32 (volBitPre ++ e ++ "; }") == some (r, tr)
+  coreTrace .rv64 (volBitPre ++ e ++ "; }") == some (r, tr) && coreTrace .rv32 (volBitPre ++ e ++ "; }") == some (r, halves tr)
 -- and by the surface semantics itself, but for those through the pointer
 def volBitObjs : List (String × List Nat) := [("g", [43, 0, 0, 0, 9, 0, 0, 0])]
 #guard volBitExprs.all fun (e, r, tr) => e.contains 'p' || surfTrace volBitObjs (volBitPre ++ e ++ "; }") == some (r, tr)
@@ -5881,7 +5889,7 @@ def volFlts : List (String × Int × List (Bool × Nat × Nat × Int)) := [
   ("static volatile float a[2] = {1, 2}; static volatile int i; int main(void) { a[i]++; return (int)a[0]; }", 2,
     [rdE 0 4 0, rdE 1 4 0x3f800000, wrE 1 4 0x40000000, rdE 1 4 0x40000000])]
 #guard volFlts.all fun (src, r, tr) => (lunitOf src).isSome &&
-  coreTrace .rv64 src == some (r, tr) && coreTrace .rv32 src == some (r, tr)
+  coreTrace .rv64 src == some (r, tr) && coreTrace .rv32 src == some (r, halves tr)
 -- the surface semantics itself, without floating operators, which this evaluation does not have
 def volFltObjs : List (String × List Nat) := [("f", [0, 0, 192, 63]), ("g", [0, 0, 64, 64])]
 def volFltSrc (e : String) : String := "volatile float f, g; int main(void) { return " ++ e ++ "; }"
@@ -5936,7 +5944,7 @@ def volWhole : List (String × Int × List (Bool × Nat × Nat × Int)) := [
   ("struct t { int y; struct s { volatile int x[2]; } s; }; static struct t a, b; int main(void)
     { a.s.x[1] = 6; b = a; return b.s.x[1]; }", 6, [wrE 0 4 6, rdE 1 4 6])]
 #guard volWhole.all fun (src, r, tr) => (lunitOf src).isSome &&
-  coreTrace .rv64 src == some (r, tr) && coreTrace .rv32 src == some (r, tr)
+  coreTrace .rv64 src == some (r, tr) && coreTrace .rv32 src == some (r, halves tr)
 -- a volatile member of a value that is no lvalue (§6.5.2.3p3): that of a call is read from
 -- the object that keeps it (§6.2.4p8); that of an assignment is outside
 #guard inRun "struct s { volatile int x; }; static struct s f(void) { struct s r; r.x = 4; return r; } int main(void) { return f().x; }" 4

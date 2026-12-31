@@ -217,8 +217,13 @@ theorem calm_exposeAddr (p : Pointer) : Calm (exposeAddr p) := by
 theorem calm_emit (ev : Event) : Calm (emit ev) :=
   calm_modify fun _ => ⟨rfl, rfl, rfl, rfl, rfl⟩
 
+theorem calm_emitAccess (ev : Nat → Nat → Int → Event) (a s : Nat) (x : Int) :
+    Calm (emitAccess ctx ev a s x) :=
+  calm_modify fun _ => ⟨rfl, rfl, rfl, rfl, rfl⟩
+
 macro_rules | `(tactic| calm_step) => `(tactic| with_reducible exact calm_exposeAddr _)
 macro_rules | `(tactic| calm_step) => `(tactic| with_reducible exact calm_emit _)
+macro_rules | `(tactic| calm_step) => `(tactic| with_reducible exact calm_emitAccess _ _ _ _ _)
 
 theorem calm_castVal (dst : CType) (v : Value) : Calm (castVal ctx dst v) := by
   unfold castVal; calm

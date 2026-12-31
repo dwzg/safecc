@@ -93,12 +93,12 @@ def offRun (e : String) : String :=
 #guard run "struct t { unsigned n : 12; } v[2]; int main(void) { v[v[0].n].n = v[0].n++; return 0; }\n"
   == "undefined: unsequenced"
 -- 64-bit integers on RV32: from less memory than the executable has
--- (`Wide.userPlatform`); not a volatile one, for which the lowering is not proved
+-- (`Wide.userPlatform`)
 def square : String := "int main(void) { long long x = 3000000000; return x * x / 1000000000000000000; }\n"
 #guard run square == "9"
 #guard run square Target.rv32 == "9"
 #guard run "volatile long long x = 7; int main(void) { return x; }\n" == "7"
-#guard run "volatile long long x = 7; int main(void) { return x; }\n" Target.rv32 == "wide"
+#guard run "volatile long long x = 7; int main(void) { return x; }\n" Target.rv32 == "7"
 -- outside the fragment
 #guard run "int main(void) { register int a[2]; return 0; }\n" == "outside"
 

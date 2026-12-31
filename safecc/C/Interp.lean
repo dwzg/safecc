@@ -665,16 +665,36 @@ def deviceBits (pf : Platform) (evs : List Event) (addr s : Nat) : Nat :=
 def emit (ev : Event) : Act Unit :=
   modify fun m => { m with events := ev :: m.events }
 
+/-- The events of one access of `s` bytes at `a` to a volatile object, with the number `x`,
+the last one first; `ev` is `Event.vread` or `Event.vwrite`, and `w` the size of a register
+in bytes. What constitutes an access is implementation-defined (§6.7.3p7): one of at most `w`
+bytes is one event, and a larger one, that of a 64-bit integer on a target of 32 bits, is one
+of each half, the lower address first, as the target has no instruction that accesses both. -/
+def accessEvents (w : Nat) (ev : Nat → Nat → Int → Event) (a s : Nat) (x : Int) : List Event :=
+  if s ≤ w then [ev a s x]
+  else [ev (a + w) (s - w) (x / (2 : Int) ^ (8 * w) % (2 : Int) ^ (8 * (s - w))), ev a w (x % (2 : Int) ^ (8 * w))]
+
+/-- An access that fits in a register is one event. -/
+theorem accessEvents_one {w s : Nat} (h : s ≤ w) (ev : Nat → Nat → Int → Event) (a : Nat) (x : Int) :
+    accessEvents w ev a s x = [ev a s x] := if_pos h
+
+/-- Record the events of an access to a volatile object (`accessEvents`). -/
+def emitAccess (ctx : Ctx B) (ev : Nat → Nat → Int → Event) (a s : Nat) (x : Int) : Act Unit :=
+  modify fun m => { m with events := accessEvents ctx.dm.sizeofPointer ev a s x ++ m.events }
+
 /-- Whether a volatile access of `size` bytes through `p` goes to a device
-register: `p` has no provenance (it came from an integer, §6.3.2.3p5) and
-its target is a device register (`inDevice`). Device registers can only be reached by
-volatile accesses; any other access through such a pointer is UB. -/
+register: `p` has no provenance (it came from an integer, §6.3.2.3p5),
+its target is a device register (`inDevice`), and the access is one of the target's, of at most
+the size of a register. Device registers can only be reached by
+volatile accesses; any other access through such a pointer is UB. So a 64-bit access to a device on
+a target of 32 bits is undefined: the program has to say which half it accesses first. -/
 def isDeviceAccess (ctx : Ctx B) (p : Pointer) (size : Nat) : Bool :=
-  p.prov == .empty && inDevice ctx.platform p.addr size
+  p.prov == .empty && decide (size ≤ ctx.dm.sizeofPointer) && inDevice ctx.platform p.addr size
 
 /-- A volatile read of an integer of kind `k` at `p` (§6.7.3p7). A device
 register's bytes come from the platform, which sees the device events so
-far; an ordinary object is read from memory. Either way the read is an observable event (§5.1.2.3p6). -/
+far; an ordinary object is read from memory. Either way the read is an observable event (§5.1.2.3p6),
+or two for an object larger than a register (`accessEvents`). -/
 def volatileLoad (ctx : Ctx B) (k : IntKind) (p : Pointer) : Act Value := do
   let (s, a) ← sizeAlignOf ctx (.int k)
   if isDeviceAccess ctx p s then
@@ -687,7 +707,7 @@ def volatileLoad (ctx : Ctx B) (k : IntKind) (p : Pointer) : Act Value := do
     return .int k x
   else
     let v ← loadVal ctx (.int k) p
-    emit (.vread p.addr s (← asInt v))
+    emitAccess ctx .vread p.addr s (← asInt v)
     return v
 
 /-- The number of `v`, which has been converted to kind `k` (§6.5.16.1p2), so
@@ -711,7 +731,7 @@ def volatileStore (ctx : Ctx B) (k : IntKind) (p : Pointer) (v : Value) : Act Va
     if a ≠ 0 ∧ p.addr % a ≠ 0 then throw (.ub .misaligned)
   else
     storeVal ctx (.int k) p (convTag k x v)
-  emit (.vwrite p.addr s x)
+  emitAccess ctx .vwrite p.addr s x
   return convTag k x v
 
 /-- A volatile read of a pointer of type `t` at `p` (§6.7.3p7): one access, whose

@@ -479,17 +479,45 @@ theorem rv_push (hc : CtxR chk used gs ctx ctx') {f : AllocId → AllocId} {m m'
       (ok_ptrAssign hc hok.1.1 hW ⟨hok.2, callees_narrowE hub, fun g h => hg g (.inr h)⟩ hub he)
   | vload t e =>
     cases hs
-    simp only [okE, Bool.and_eq_true, Bool.not_eq_true'] at hok
-    simp only [expr, gensE, hok.1.1, Bool.false_eq_true, ite_false, callees, List.nil_append] at hu hg ⊢
+    simp only [okE, Bool.and_eq_true] at hok
+    have hW' := kindOf_ty.2.2.1 e ▸ hW
+    cases hw : wideT .ilp32 t with
+    | true =>
+      simp only [expr, gensE, hw, ite_true, List.mem_append, List.mem_singleton] at hu hg ⊢
+      obtain ⟨lk, rfl⟩ : ∃ lk, t = .int lk := by cases t <;> first | exact ⟨_, rfl⟩ | cases hw
+      have hgm := hg _ (.inl rfl)
+      obtain ⟨pf, idf, hpf, -⟩ := (hc.gens _ hgm).1.ptr
+      have hpf : ctx'.funPtrs.lookup Gen.vld.name = some pf := hpf
+      refine .lv hr he ⟨hok.2, fun g h => hu g (by simp [Gen.call, callees, calleesL, h]), fun g h => hg g (.inr h)⟩
+        .lval ?_ (ok_vloadW (env' := env') hc hw hW' hgm hpf).one
+      exact (Go.one rfl).trans <| (Go.one (funcVal_step hpf _ _ _)).go0.trans <| (Go.one rfl).go0.trans <|
+        (Go.one rfl).go0.trans (Go.one rfl).go0
+    | false =>
+    simp only [expr, gensE, hw, Bool.false_eq_true, ite_false, callees, List.nil_append] at hu hg ⊢
     exact .lv hr he ⟨hok.2, callees_freshE hu, hg⟩ (plW_ok e) ((Go.one rfl).trans (by
-      rw [List.append_assoc]; exact push_fresh)) (ok_vload hc hok.1.1 hok.1.2 (kindOf_ty.2.2.1 e ▸ hW)).one
+      rw [List.append_assoc]; exact push_fresh)) (ok_vload hc hw hok.1 hW').one
   | vstore t l r =>
     cases hs
-    simp only [okE, Bool.and_eq_true, Bool.not_eq_true'] at hok
-    simp only [expr, gensE, hok.1.1.1.1, Bool.false_eq_true, ite_false, callees, List.nil_append, List.mem_append] at hu hg ⊢
+    simp only [okE, Bool.and_eq_true] at hok
+    have hW' := kindOf_ty.2.2.2 l r ▸ hW
+    cases hw : wideT .ilp32 t with
+    | true =>
+      simp only [expr, gensE, hw, ite_true, List.mem_append, List.mem_singleton] at hu hg ⊢
+      obtain ⟨lk, rfl⟩ : ∃ lk, t = .int lk := by cases t <;> first | exact ⟨_, rfl⟩ | cases hw
+      have hgm := hg _ (.inl (.inl rfl))
+      obtain ⟨pf, idf, hpf, -⟩ := (hc.gens _ hgm).1.ptr
+      have hpf : ctx'.funPtrs.lookup Gen.vst.name = some pf := hpf
+      refine .lv hr he ⟨hok.1.2, fun g h => hu g (by simp [Gen.call, callees, calleesL, h]),
+        fun g h => hg g (.inl (.inr h))⟩ .lval ?_
+        (ok_vstoreW hc hw hW' ⟨hok.2, fun g h => hu g (by simp [Gen.call, callees, calleesL, h]),
+          fun g h => hg g (.inr h)⟩ hok.1.1.2 hgm hpf he)
+      exact (Go.one rfl).trans <| (Go.one (funcVal_step hpf _ _ _)).go0.trans <| (Go.one rfl).go0.trans <|
+        (Go.one rfl).go0.trans (Go.one rfl).go0
+    | false =>
+    simp only [expr, gensE, hw, Bool.false_eq_true, ite_false, callees, List.nil_append, List.mem_append] at hu hg ⊢
     exact .lv hr he ⟨hok.1.2, callees_freshE fun g h => hu g (.inl h), fun g h => hg g (.inl h)⟩ (plW_ok l) ((Go.one rfl).trans (by
       rw [List.append_assoc]; exact push_fresh))
-      (ok_vstore hc hok.1.1.1.1 hok.1.1.1.2 (kindOf_ty.2.2.2 l r ▸ hW) ⟨hok.2, fun g h => hu g (.inr h), fun g h => hg
+      (ok_vstore hc hw hok.1.1.1 hW' ⟨hok.2, fun g h => hu g (.inr h), fun g h => hg
           g (.inr h)⟩
         hok.1.1.2 he)
   | comma a b =>

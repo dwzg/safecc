@@ -1147,15 +1147,15 @@ def vseen (t : CType) (v : SV) : Int :=
   | .float _ => v.toBits
   | _ => v.toPtr.addr
 
-/-- The memory `m` with the event `e` after those before it
-(§5.1.2.3p6). -/
-def emitEv (m : Mem) (e : Event) : Mem := { m with events := e :: m.events }
+/-- The memory `m` with the events `es` of an access to a volatile object, the last one first
+(`Interp.accessEvents`), after those before it (§5.1.2.3p6). -/
+def emitEv (m : Mem) (es : List Event) : Mem := { m with events := es ++ m.events }
 
 /-- The memory after the lvalue conversion of `v`, of the classification
 `c`, gave `w`: a volatile object was read (§5.1.2.3p2, §6.7.3p7). -/
 def vrdMem (c : Option Cl) (v w : SV) (m : Mem) : Mem :=
   match vty c with
-  | some t => emitEv m (.vread v.toPtr.addr (vsize dm t) (vseen t w))
+  | some t => emitEv m (Interp.accessEvents dm.sizeofPointer .vread v.toPtr.addr (vsize dm t) (vseen t w))
   | none => m
 
 /-- The bytes that the lvalue conversion of `v`, of the classification
@@ -1258,20 +1258,20 @@ is observed with a number, so there must be one. The object may be a register of
 def vget (k : IntKind) (m : Mem) (p : Pointer) : Except UB (SV × Mem) := do
   let v ← readVol dm σ m k p
   let _ ← v.num
-  pure (v, emitEv m (.vread p.addr (dm.sizeOf k) v.toInt))
+  pure (v, emitEv m (Interp.accessEvents dm.sizeofPointer .vread p.addr (dm.sizeOf k) v.toInt))
 
 /-- The memory after the value `v` of the type `k` is stored in the volatile object at `p`
 (§6.5.16.1p2), which lies in memory or is a register of a device (`devAt`). A store in a register
 changes no object; its address has to be aligned for the type (§6.3.2.3p7). -/
 def writeVol (m : Mem) (k : IntKind) (p : Pointer) (v : SV) : Except UB Mem :=
-  if devAt σ p (dm.sizeOf k) then (if p.addr % dm.sizeOf k ≠ 0 then throw .misaligned else pure m)
+  if devAt dm σ p (dm.sizeOf k) then (if p.addr % dm.sizeOf k ≠ 0 then throw .misaligned else pure m)
   else writeSV dm m k p v
 
 /-- A store of the value `x` of the type `k` in the volatile object at `p`
 (§6.5.16.1p2, §6.7.3p7), one access: the memory after it. -/
 def vput (k : IntKind) (m : Mem) (p : Pointer) (v : SV) : Except UB Mem := do
   let m' ← writeVol dm σ m k p v
-  pure (emitEv m' (.vwrite p.addr (dm.sizeOf k) v.toInt))
+  pure (emitEv m' (Interp.accessEvents dm.sizeofPointer .vwrite p.addr (dm.sizeOf k) v.toInt))
 
 /-- The store of a simple assignment to the volatile object of type `k` at
 `p` (§6.5.16.1p2): the value `v` converted to `k`, in one access; the value
@@ -1290,7 +1290,7 @@ def vasgnP (t : CType) (m : Mem) (p : Pointer) (v : SV) : Except UB (SV × Mem) 
   let m' ← pstore dm σ m t p v
   pure ((match t with
     | .float _ => v
-    | _ => .ptr v.toPtr), emitEv m' (.vwrite p.addr (vsize dm t) (vseen t v)))
+    | _ => .ptr v.toPtr), emitEv m' (Interp.accessEvents dm.sizeofPointer .vwrite p.addr (vsize dm t) (vseen t v)))
 
 /-- The update of a compound assignment `E op= y` (`post` false), or of
 `E++` (`post` true, `y` 1), of the volatile object of type `k` at `p`, `y`
@@ -1420,7 +1420,7 @@ stored in one. -/
 def vupdP (q : Quals) (t : CType) (aop : DataModel.ArithOp) (post : Bool) (m : Mem) (p : Pointer) (y : SV) :
     Except UB (SV × Mem) := do
   let old ← readPtr dm m p
-  let m1 := emitEv m (.vread p.addr dm.sizeofPointer old.addr)
+  let m1 := emitEv m (Interp.accessEvents dm.sizeofPointer .vread p.addr dm.sizeofPointer old.addr)
   let new ← m1.move (8 * dm.sizeofPointer) old (if aop = .sub then -y.toInt else y.toInt) (szOf dm σ.tags t)
   let (_, m2) ← vasgnP dm σ (.pointer q t) m1 p (.ptr new)
   pure (.ptr (if post then old else new), m2)

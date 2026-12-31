@@ -57,7 +57,8 @@ and the limits found while writing this paper.
   an identifier list, and safecc's own \lean{__counted_by} among specifiers, which are not C.
 \item These theorems are about a function. The executable is recursive, so it can run out of stack on a program that is
   nested deeply enough; 100{,}000 nested parentheses are parsed.
-\item On RV32: volatile 64-bit integers (\cref{sec:wide}).
+\item On RV32: an access of 64 bits to a register of a device, which is undefined there, as the target makes two
+  (\cref{sec:wide}).
 \end{itemize}
 
 \paragraph{Speed of the executables.}

@@ -35,12 +35,9 @@
 # those of gen_promote.py compute with the values of bit-fields as they are, in
 # the types that these have in expressions, and store to volatile ones and their
 # neighbours. A program outside the fragment of the surface semantics is an error, but for these:
-# some of gen_assign.py (volatile objects of floating types, and `op=` on other volatile ones with a
-# floating operand); all of gen_scopes.py, as they define enumerations in parameter lists, casts and
-# the operands of `sizeof`, which the fragment does not read; those of gen_tokens.py with a string
-# literal that has a prefix L, u or U, as it reads those of `char` only; and on RV32 those of
-# gen_promote.py with a volatile bit-field that is accessed by 64 bits, for which the lowering is
-# not proved.
+# all of gen_scopes.py, as they define enumerations in parameter lists, casts and
+# the operands of `sizeof`, which the fragment does not read; and those of gen_tokens.py with a string
+# literal that has a prefix L, u or U, as it reads those of `char` only.
 # Those of gen_scopes.py use three names as typedef names, objects, constants,
 # parameters and tags in nested scopes, and those of gen_tokens.py add up the types and
 # values of constants and string literals. Those of gen_rounding.py have the
@@ -193,9 +190,8 @@ for gen in ints bits safe safe_floats safe_traps safe_moves safe_zero safe_store
       else
         # or a generator could stop testing the semantics, and nobody would see it
         case "$gen $t" in
-          scopes*|assign*) out=ok ;;
+          scopes*) out=ok ;;
           tokens*) out="$(if grep -Eq '[LuU]"' "$f"; then echo ok; fi)" ;;
-          "promote rv32") out="$(if grep -q "the lowering is not proved for it" "$dir/err"; then echo ok; fi)" ;;
           *) out="" ;;
         esac
         if [ -z "$out" ]; then

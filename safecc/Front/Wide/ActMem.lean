@@ -844,7 +844,7 @@ def Fresh (ctx : Ctx Stmt) (p q : Pointer) : Prop :=
 theorem isDevice_eq (hc : CtxR chk used gs ctx ctx') {f : AllocId → AllocId} {n : Nat} {p q : Pointer}
     (hq : PtrR f n p q) (hf : Fresh ctx p q) {s : Nat} (hs : 0 < s) : isDeviceAccess ctx' q s = isDeviceAccess ctx p s := by
   unfold isDeviceAccess
-  rw [hc.inDevice, hq.addr]
+  rw [hc.inDevice, hq.addr, hc.dm, hc.tc.dm]
   cases hp : p.prov with
   | empty =>
     cases hd : inDevice ctx.platform p.addr s with
@@ -853,6 +853,16 @@ theorem isDevice_eq (hc : CtxR chk used gs ctx ctx') {f : AllocId → AllocId} {
   | alloc i => rw [(hq.prov i hp).2]; rfl
 
 theorem sizeOf_pos (k : IntKind) : 0 < DataModel.ilp32.sizeOf k := by cases k <;> decide
+
+/-- An access of at most four bytes is one event. -/
+theorem emitAccess_word {c : Ctx Stmt} (hd : c.dm = .ilp32) {s : Nat} (hs : s ≤ 4) (ev : Nat → Nat → Int → Event)
+    (a : Nat) (x : Int) : emitAccess c ev a s x = emit (ev a s x) := by
+  unfold emitAccess emit
+  rw [hd, accessEvents_one (show s ≤ DataModel.ilp32.sizeofPointer from hs)]
+  rfl
+
+theorem sizeOf_word {k : IntKind} (hk : wide .ilp32 k = false) : DataModel.ilp32.sizeOf k ≤ 4 := by
+  cases k <;> first | decide | exact absurd hk (by decide)
 
 theorem convTag_int (k k' : IntKind) (x y : Int) : convTag k x (.int k' y) = .int k x := rfl
 
@@ -899,6 +909,7 @@ theorem volatileLoad_rel (hc : CtxR chk used gs ctx ctx') {k : IntKind} (hk : wi
   have hty : ty .ilp32 (.int k) = .int k := by rw [ty_int, hk]; rfl
   generalize hs : DataModel.ilp32.sizeOf k = s
   have hs0 : 0 < s := hs ▸ sizeOf_pos k
+  have hs4 : s ≤ 4 := hs ▸ sizeOf_word hk
   -- the two ways an access goes, for any context of this data model
   have hdev : ∀ (c : Ctx Stmt), c.dm = .ilp32 → ∀ (p : Pointer) (m : Mem), isDeviceAccess c p s = true →
       volatileLoad c k p m = (if s ≠ 0 ∧ p.addr % s ≠ 0 then .error (.ub .misaligned) else
@@ -930,7 +941,7 @@ theorem volatileLoad_rel (hc : CtxR chk used gs ctx ctx') {k : IntKind} (hk : wi
     unfold volatileLoad
     funext m
     simp only [sizeAlignOf, sizeAlign, hd, hs, bind, StateT.bind, Except.bind, pure, StateT.pure, Except.pure, hda,
-      Bool.false_eq_true, ite_false]
+      Bool.false_eq_true, ite_false, emitAccess_word hd hs4]
   cases hd : isDeviceAccess ctx p s with
   | true =>
     rw [hdev ctx hc.dm p m hd] at h
@@ -990,6 +1001,7 @@ theorem volatileStore_rel (hc : CtxR chk used gs ctx ctx') {k : IntKind} (hk : w
   have hty : ty .ilp32 (.int k) = .int k := by rw [ty_int, hk]; rfl
   generalize hsz : DataModel.ilp32.sizeOf k = s
   have hs0 : 0 < s := hsz ▸ sizeOf_pos k
+  have hs4 : s ≤ 4 := hsz ▸ sizeOf_word hk
   have hdev : ∀ (c : Ctx Stmt), c.dm = .ilp32 → ∀ (p : Pointer) (v : Value) (y : Int) (m : Mem),
       asIntFor k v m = .ok (y, m) → isDeviceAccess c p s = true →
       volatileStore c k p v m = (if s ≠ 0 ∧ p.addr % s ≠ 0 then .error (.ub .misaligned) else
@@ -998,7 +1010,7 @@ theorem volatileStore_rel (hc : CtxR chk used gs ctx ctx') {k : IntKind} (hk : w
     intro c hd p v y m hy hda
     unfold volatileStore
     simp only [sizeAlignOf, sizeAlign, hd, hsz, bind, StateT.bind, Except.bind, pure, StateT.pure, Except.pure,
-      hy, hda, ite_true]
+      hy, hda, ite_true, emitAccess_word hd hs4]
     split <;> rfl
   have hobj : ∀ (c : Ctx Stmt), c.dm = .ilp32 → ∀ (p : Pointer) (v : Value) (y : Int) (m : Mem),
       asIntFor k v m = .ok (y, m) → isDeviceAccess c p s = false →
@@ -1009,7 +1021,7 @@ theorem volatileStore_rel (hc : CtxR chk used gs ctx ctx') {k : IntKind} (hk : w
     intro c hd p v y m hy hda
     unfold volatileStore
     simp only [sizeAlignOf, sizeAlign, hd, hsz, bind, StateT.bind, Except.bind, pure, StateT.pure, Except.pure,
-      hy, hda, Bool.false_eq_true, ite_false]
+      hy, hda, Bool.false_eq_true, ite_false, emitAccess_word hd hs4]
   cases hy : asIntFor k v m with
   | error e =>
     unfold volatileStore at h

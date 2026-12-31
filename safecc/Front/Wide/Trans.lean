@@ -398,17 +398,14 @@ def Gen.fn (g : Gen) : FunDef :=
   | .vld =>
     let obj : Expr := .deref (.load (.pointer {} S) (.var "p"))
     { name := g.name, ret := S, params := [("p", .pointer {} S)],
-      body := .block [("r", S)]
-        (.seq (.expr (.assign U (word (.var "r") "lo") (.vload U (word obj "lo"))))
-          (.seq (.expr (.assign U (word (.var "r") "hi") (.vload U (word obj "hi"))))
-            (.return (some (.load S (.var "r")))))) }
+      body := .return (some (pairE (.vload U (word obj "lo")) (.vload U (word obj "hi")))) }
   | .vst =>
     let obj : Expr := .deref (.load (.pointer {} S) (.var "p"))
-    { name := g.name, ret := S, params := [("p", .pointer {} S), ("v", S)],
+    { name := g.name, ret := S, params := [("p", .pointer {} S), ("r", S)],
       body :=
-        .seq (.expr (.vstore U (word obj "lo") (.load U (word (.var "v") "lo"))))
-          (.seq (.expr (.vstore U (word obj "hi") (.load U (word (.var "v") "hi"))))
-            (.return (some (.load S (.var "v"))))) }
+        .seq (.expr (.vstore U (word obj "lo") (.load U (word (.var "r") "lo"))))
+          (.seq (.expr (.vstore U (word obj "hi") (.load U (word (.var "r") "hi"))))
+            (.return (some (.load S (.var "r"))))) }
 
 /-- A call of a function made for the program. -/
 def Gen.call (g : Gen) (args : List Expr) : Expr := .call (g.ty dm) (.funcAddr g.name) args

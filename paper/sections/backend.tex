@@ -220,10 +220,13 @@ To make the proof possible the lowering was written anew. The old one put
 temporary objects into the blocks of the program, which moved the program's
 own objects to other addresses, and a program can see addresses. In the new
 one every object keeps its address, and what an operation needs besides is in
-objects of the called function, which are dead when it returns. One thing
-is left out: an access to a volatile 64-bit integer is one event of the core
-semantics and two loads of the machine, and which of them §6.7.3p7 should
-count on RV32 is not decided.
+objects of the called function, which are dead when it returns.
+
+RV32 has no instruction that loads or stores 64 bits. What an access to a volatile object is, §6.7.3p7 leaves to the
+implementation, and safecc defines it in both semantics: one of a size that a register has is one event, and that of a
+64-bit integer on RV32 is two, of its halves, the lower address first. The lowering calls a function that makes the two.
+Neither is atomic together with the other, so a program that reads a 64-bit timer has to read its halves itself. At a
+register of a device such an access is undefined on RV32.
 
 These theorems start from a run that returns. A second proof, a simulation on the small steps of the abstract machine, has
 no such condition. \lean{Wide.lowered_behaves} says that if the core program does not fail, the lowered one does not

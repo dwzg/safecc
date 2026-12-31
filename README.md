@@ -68,8 +68,7 @@ repository has:
   `safecc --run FILE...` runs the program in the interpreter of the
   semantics, which reports undefined behaviour. On RV32 the compiler
   takes the program after 64-bit integers have become pairs of words
-  (`safecc.Front.Wide`), which is proved but for volatile 64-bit
-  integers, with the memory that the added functions need set aside
+  (`safecc.Front.Wide`), which is proved, with the memory that the added functions need set aside
   (`driver_compile_exit_room`). For a program whose `main` does not return,
   as a control loop, `runFile_loop_spec` says that the process never fails and
   never ends, if the source makes any number of turns of the loop, which may be in
@@ -99,7 +98,7 @@ repository has:
   programs of the proved fragment. `safecc --run --checked FILE...` runs
   that semantics. On RV32 the checks of 64-bit arithmetic are in the
   functions it is lowered to, which is proved
-  (`safecc.Front.Wide.lowered_behaves`), but for volatile integers of 64 bits;
+  (`safecc.Front.Wide.lowered_behaves`);
 - the first stages of the safe profile (`safecc --safe FILE... -o OUT`,
   `safecc.Safe.check`): programs of functions and objects of integer
   types, automatic or of static storage duration, with `switch`, and

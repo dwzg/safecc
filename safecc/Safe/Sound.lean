@@ -2329,8 +2329,8 @@ theorem sound_rv (hfpt : outs.calls = true → ∀ U p, FunPt ctx U p → FunOK 
       · rename_i hacc
         cases hc
         obtain ⟨hacc, hk⟩ := hacc
-        simp only [devAcc, Bool.and_eq_true, beq_iff_eq] at hacc
-        obtain ⟨x, hx⟩ := volatileLoad_dev (hdev _ _ hacc.1) hacc.2 hk m
+        simp only [devAcc, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at hacc
+        obtain ⟨x, hx⟩ := volatileLoad_dev (hdev _ _ hacc.1.1) hacc.2 hacc.1.2 hk m
         refine OkM.bind (evalLv_dev hg.2.2.1 fuel lv a ha) ?_
         rintro _ _ ⟨rfl, rfl⟩
         exact OkM.act (OkA.of_eq hx ⟨.mk_int k x, hg.events _, Frame.events _ _ _ _⟩)
@@ -2349,13 +2349,13 @@ theorem sound_rv (hfpt : outs.calls = true → ∀ U p, FunPt ctx U p → FunOK 
       · rename_i hacc
         cases hc
         obtain ⟨hi, hacc⟩ := hacc
-        simp only [devAcc, Bool.and_eq_true, beq_iff_eq] at hacc
+        simp only [devAcc, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at hacc
         refine OkM.bind (evalLv_dev hg.2.2.1 fuel lv a ha) ?_
         rintro _ _ ⟨rfl, rfl⟩
         refine OkM.bind (ih.rv _ _ _ _ _ _ _ _ hg hr) ?_
         rintro v m1 ⟨hv, hg1, hf1⟩
         obtain ⟨k', y, rfl⟩ := hv.int hi
-        exact OkM.act (OkA.of_eq (volatileStore_dev (hdev _ _ hacc.1) hacc.2 k' y m1)
+        exact OkM.act (OkA.of_eq (volatileStore_dev (hdev _ _ hacc.1.1) hacc.2 hacc.1.2 k' y m1)
           ⟨.mk_int _ _, hg1.events _, hf1.trans (Frame.events _ _ _ _)⟩)
       · cases hc
     · cases hc

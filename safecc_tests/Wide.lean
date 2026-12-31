@@ -28,9 +28,9 @@ here for frames of 100 bytes. -/
 def bounded (prog : Program) : Bool := (Wide.memNeed (fun _ => 100) prog).isSome
 
 /-- What the core program of `main` with body `b` gives on RV32, if the
-lowered program gives the same and the compiler takes it. `ok` says
-whether the lowering is proved for the program (`Wide.okProg`). -/
-def val (b : String) (pre : String := "") (ok : Bool := true) : String :=
+lowered program gives the same, the compiler takes it and the lowering is proved for
+the program (`Wide.okProg`). -/
+def val (b : String) (pre : String := "") : String :=
   match core (pre ++ " int main(void) { " ++ b ++ " }") with
   | .error e => s!"error: {e}"
   | .ok prog =>
@@ -42,7 +42,7 @@ def val (b : String) (pre : String := "") (ok : Bool := true) : String :=
       if r != r' then s!"the core program: {r}, the lowered program: {r'}"
       else if !Compiler.Select.supported Target.rv32 (Compiler.Pipeline.toCfgReg low) then
         "the lowered program has 64-bit integers in registers"
-      else if Wide.okProg .ilp32 prog != ok then s!"okProg is {!ok}"
+      else if !Wide.okProg .ilp32 prog then "okProg is false"
       else if !bounded prog then "no bound on the memory of the added functions"
       else r
 
@@ -142,8 +142,8 @@ def rejects (src frag : String) : Bool :=
 
 /-! ## Volatile objects of 64 bits (§6.7.3p7): two accesses, the low word first -/
 
-#guard val "volatile long long v = 0x100000002LL; v += 0x300000001LL; return (int)(v >> 32) * 10 + (int)v;" (ok := false) = "exit 43"
-#guard val "volatile unsigned long long v = 5, *p = &v; (*p)++; *p *= 3; return (int)v + (v == 18);" (ok := false) = "exit 19"
+#guard val "volatile long long v = 0x100000002LL; v += 0x300000001LL; return (int)(v >> 32) * 10 + (int)v;" = "exit 43"
+#guard val "volatile unsigned long long v = 5, *p = &v; (*p)++; *p *= 3; return (int)v + (v == 18);" = "exit 19"
 /- A pointer that becomes an integer, and a copy of a structure whose
 alignment is below that of a word: the lowering is proved for both. -/
 #guard val "struct { short a[2]; } s = {{1, 2}}, t; t = s; long long v = (unsigned long)&s != 0; \
@@ -164,8 +164,18 @@ result of a postfix operator (§6.5.2.4p2). -/
 `Wide.lowered` with checks, in the checked semantics (`Compiler.runChecked`): it ends as the core program does there,
 with the status 134 where an operator is undefined on its operands. The theorem is `Wide.lowered_behaves`. -/
 
+/-- An event with its address counted from that of the first event: the functions that the lowering adds have addresses
+too, so the objects are elsewhere in the lowered program. -/
+def fromFirst (es : List Event) : List Event :=
+  let a0 := match es.head? with
+    | some (.vread a ..) | some (.vwrite a ..) => a
+    | none => 0
+  es.map fun
+    | .vread a s x => .vread (a + 0x100000 - a0) s x
+    | .vwrite a s x => .vwrite (a + 0x100000 - a0) s x
+
 /-- What the core program gives with checks, and the number of its volatile accesses, if the program lowered with checks
-gives the same status and the same accesses. -/
+gives the same status and the same accesses (`fromFirst`). -/
 def chk (b : String) (pre : String := "") : String :=
   match core (pre ++ " int main(void) { " ++ b ++ " }") with
   | .error e => s!"error: {e}"
@@ -175,11 +185,24 @@ def chk (b : String) (pre : String := "") : String :=
     let out := outcome (r.map (·.1)) ++ (match r with
       | .ok (_, es) => if es.isEmpty then "" else s!", {es.length} events"
       | .error _ => "")
-    let evs := fun (r : Except Stop (Int × List Event)) => reprStr (r.toOption.map (·.2))
+    let evs := fun (r : Except Stop (Int × List Event)) => reprStr (r.toOption.map (fromFirst ·.2))
     if outcome (r.map (·.1)) != outcome (r'.map (·.1)) || evs r != evs r' then
       s!"the core program: {out}, the lowered program: {outcome (r'.map (·.1))}, {evs r'}"
     else if !Wide.okProg .ilp32 prog then "okProg is false"
     else out
+
+-- a volatile access of 64 bits is two of words in both programs, the low one first (§6.7.3p7): here a store,
+-- a read, a store and a read; and one of 32 bits is one
+#guard chk "volatile long long v = 0x100000002LL; v += 1; return (int)v;" = "exit 3, 8 events"
+#guard chk "volatile int v = 2; v += 1; return v;" = "exit 3, 4 events"
+#guard chk "volatile unsigned long long a[2]; int i = 0; a[i++] = 7; a[i--] = 0x500000000ULL; return (int)(a[1] >> 32) + (int)a[0] + i;" = "exit 12, 8 events"
+#guard chk "volatile double d = 1.5; d *= 2; return (int)d;" = "exit 3, 8 events"
+#guard (match core "int main(void) { volatile long long v = -2; return (int)v + 2; }" with
+  | .ok p => (Compiler.runCheckedTrace Target.rv32 (Wide.lowered .ilp32 true p)).toOption.map fun r => r.2.map fun
+    | .vread a s x => (false, a % 8, s, x)
+    | .vwrite a s x => (true, a % 8, s, x)
+  | .error _ => none) == some [(true, 0, 4, 4294967294), (true, 4, 4, 4294967295),
+    (false, 0, 4, 4294967294), (false, 4, 4, 4294967295)]
 
 /-- The two functions for `max` and `min`, and values that the compiler cannot know. -/
 def lims : String := "long long max = 0x7fffffffffffffffLL, min = -0x7fffffffffffffffLL - 1, one = 1, zero = 0; "
