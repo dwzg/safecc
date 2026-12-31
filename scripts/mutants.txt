@@ -105,8 +105,8 @@ mutant volatile-place-twice
 kind elaborator
 what the lvalue of a compound assignment to a volatile object is evaluated again for its value, after its address was kept (§6.5.16.2p3)
 edit safecc/Front/Elab/Conv.lean
--    let v ← volatileOnce op post lk { l with e := .deref (.load pt (.var place)) } r stash
-+    let v ← volatileOnce op post lk l r stash
+-    let v ← once { l with e := .deref (.load pt (.var place)) }
++    let v ← once l
 
 mutant volatile-unit-small
 kind elaborator

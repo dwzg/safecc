@@ -28,7 +28,7 @@ SEM = Path(__file__).resolve().parent.parent / "safecc/Front/Sem"
 EXPR = [
     ("Int.lean", "readInt"), ("Assign.lean", "writeInt"), ("BitField.lean", "bfRaw bfRead"),
     ("Ptr.lean", "readFlt readPtr readSV readDev readVol lconv padd pdiff pcmp"), ("PAssign.lean", "writeSV pstore stash unstash"),
-    ("PBase.lean", "pconv pToInt vrdMem qconv qnum qnumFor qconvN vget writeVol vput vasgn vasgnP vupd qmap vaStartRun qmapM qbin qseq settled qstore "
+    ("PBase.lean", "pconv pToInt vrdMem qconv qnum qnumFor qconvN vget writeVol vput vasgn vasgnP vupd vupdP vupdT qmap vaStartRun qmapM qbin qseq settled qstore "
      "qupd keepInt qvupd RUNOP fpConv fpBin fpUn qargsCons slotRun qtrailCons qcall qcallD callVia derefFn callRun "
      "ptrConvRun qtest condArm castRun bfStoreBytes qbfUpd qbfStore qbfStoreR qstashed qbfUpdR qbfPost "
      "qbfGet placed qbfPlaced qbfStoreP qbfUpdP qbfPlacedL qbfStoreL qbfUpdL qbfGetP qbfPostP"),

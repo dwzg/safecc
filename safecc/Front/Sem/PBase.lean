@@ -1413,6 +1413,26 @@ def qupd (t : CType) (aop : DataModel.ArithOp) (kr : IntKind) (post : Bool)
     pure (.ptr (if post then old else new), m')
   | _ => pure (.int 0, m)
 
+/-- The update of a compound assignment `E += y` or `E -= y` (`post` false), or of `E++` or `E--`
+(`post` true, `y` 1), of the volatile object of type `q t *` at `p` (§6.5.16.2p3, §6.5.6p8,
+§6.5.2.4p2, §6.5.3.1p2), as `vupd`: the pointer is read in one access, moved by `y` elements, and
+stored in one. -/
+def vupdP (q : Quals) (t : CType) (aop : DataModel.ArithOp) (post : Bool) (m : Mem) (p : Pointer) (y : SV) :
+    Except UB (SV × Mem) := do
+  let old ← readPtr dm m p
+  let m1 := emitEv m (.vread p.addr dm.sizeofPointer old.addr)
+  let new ← m1.move (8 * dm.sizeofPointer) old (if aop = .sub then -y.toInt else y.toInt) (szOf dm σ.tags t)
+  let (_, m2) ← vasgnP dm σ (.pointer q t) m1 p (.ptr new)
+  pure (.ptr (if post then old else new), m2)
+
+/-- The update of the volatile object of the integer or pointer type `t` at `p`. -/
+def vupdT (t : CType) (aop : DataModel.ArithOp) (kr : IntKind) (post : Bool) (m : Mem) (p : Pointer) (y : SV) :
+    Except UB (SV × Mem) :=
+  match t with
+  | .int k => vupd dm σ k aop kr post m p y
+  | .pointer q t' => vupdP dm σ q t' aop post m p y
+  | _ => pure (.int 0, m)
+
 /-- The memory after the implementation keeps the integer `x` in its own
 object at `stash`, an `unsigned long long` (`Elab.scratchVar`), if it does. -/
 def keepInt (stash : Option Pointer) (m : Mem) (x : Int) : Except Err Mem :=
@@ -1421,23 +1441,23 @@ def keepInt (stash : Option Pointer) (m : Mem) (x : Int) : Except Err Mem :=
   | none => .ok m
 
 /-- A compound assignment `E1 op= E2` (or `++` and `--`, with `E2` 1) to a
-volatile object of type `k` (§6.5.16.2p3, §6.5.2.4p2, §6.5.3.1p2), `E1` by
+volatile object of the integer or pointer type `t` (§6.5.16.2p3, §6.5.2.4p2, §6.5.3.1p2), `E1` by
 `r1`, which gives the object, and `E2`, of type `kr`, by `r2`:
 - `E2` is evaluated first (the operands are unsequenced, §6.5.16p3), so that
   a function it calls does not run between the read and the store
   (§6.5.16.2p3). The implementation may keep its value (`keepInt`).
 - Then `E1` is evaluated, once, and gives the object, at `p`; it is read
-  once and written once (`vupd`).
+  once and written once (`vupdT`).
 - The accesses of `E1`, the read of the object among them, must not clash
   with those of `E2` (§6.5p2), nor the store touch a modification that is
   pending (`qstore`, §6.5.16p3). -/
-def qvupd (stash : Option Pointer) (k : IntKind) (aop : DataModel.ArithOp) (kr : IntKind) (post : Bool)
+def qvupd (stash : Option Pointer) (t : CType) (aop : DataModel.ArithOp) (kr : IntKind) (post : Bool)
     (r1 r2 : Mem → Except Err (SV × Mem × BFoot)) : Mem → Except Err (SV × Mem × BFoot) := fun m => do
   let (y, m1, fr) ← r2 m
   let m2 ← keepInt dm stash m1 y.toInt
   let (p, m3, fl) ← r1 m2
-  qstore dm σ (.int k) true (fun m => pure (p, m, fl)) (fun m => pure (y, m, fr))
-    (fun m p y => vupd dm σ k aop kr post m p y) m3
+  qstore dm σ t true (fun m => pure (p, m, fl)) (fun m => pure (y, m, fr))
+    (fun m p y => vupdT dm σ t aop kr post m p y) m3
 
 /-- Whether an expression of the classification `c`, whose evaluation has
 an access to a volatile object if `b`, has one with its lvalue conversion

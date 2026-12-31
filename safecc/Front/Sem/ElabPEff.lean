@@ -85,7 +85,7 @@ theorem qrun_bitPost {dec : Bool} {l : Ast.Expr} {b : BitF} {ps : Pointer}
   · simp only [hb, bfL_bfLV hb, hp]
     cases bfBase l <;> cases placePtr σ <;> rfl
 
-set_option maxHeartbeats 400000 in
+set_option maxHeartbeats 1000000 in
 /-- The elaborator is correct on the fragment: what it gives for an
 expression of classification `c` refines `qrun` (`QRes`). -/
 theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
@@ -1813,7 +1813,7 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
           cases vq with
           | true =>
             -- a volatile object: read once and written once (§6.7.3p7)
-            exact elab_volAsg hs hc (fun e n' _ => elab_peff hs hc e n') ha hop haop hpl hpr hvt (by simpa using hok) he
+            exact elab_volAsg hs hc (fun e n' _ => elab_peff hs hc e n') ha hop haop (.inl ⟨_, rfl⟩) hpl hpr hvt (by simpa using hok) he
           | false =>
           rw [elabExpr] at he
           split at he <;> try contradiction
@@ -1852,10 +1852,8 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
           · cases ht
           rename_i hfa
           cases ht
-          simp only [Bool.and_eq_true, Bool.not_eq_true'] at hfa
-          obtain ⟨rfl, hfa⟩ := hfa
           rw [← hvt] at hfa
-          exact elab_fltAsg hs hc (fun e n' _ => elab_peff hs hc e n') ha hop haop (vq := false) nofun hpl hpr hfa he
+          exact elab_fltAsg hs hc (fun e n' _ => elab_peff hs hc e n') ha hop haop (fun _ => rfl) hpl hpr hfa he
         · cases ht
       · -- an object of a floating type (§6.5.16.2p2, p3)
         rename_i aop k _ cr haop hpl hpr
@@ -1865,7 +1863,7 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
         rename_i hfa
         cases ht
         exact elab_fltAsg hs hc (fun e n' _ => elab_peff hs hc e n') ha hop haop (fltRepr_vol (qty_wf l hpl).2) hpl hpr hfa he
-      · rename_i aop q t' cr haop hpl hpr
+      · rename_i aop q t' vq cr haop hpl hpr
         split at ht
         · rename_i has
           split at ht
@@ -1874,7 +1872,17 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
           rename_i hot
           split at ht
           · rename_i kr hvt
+            split at ht
+            rotate_left
+            · cases ht
+            rename_i hok
             cases ht
+            cases vq with
+            | true =>
+              -- a volatile pointer: read once and written once (§6.7.3p7)
+              exact elab_volAsg hs hc (fun e n' _ => elab_peff hs hc e n') ha hop haop (.inr ⟨_, _, rfl, hot, has⟩) hpl hpr hvt
+                (by simpa using hok) he
+            | false =>
             rw [elabExpr] at he
             split at he <;> try contradiction
             all_goals (rename_i hx; cases hx)
@@ -1927,7 +1935,7 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
       | true =>
         -- a volatile object: read once and written once (§6.7.3p7)
         simp only [Bool.not_true, Bool.false_or, Bool.and_eq_true, beq_iff_eq] at hok
-        obtain ⟨hk, e3, q3⟩ := elab_volInc hs hc (n := n) (fun e n' _ => elab_peff hs hc e n') ha hpl hok
+        obtain ⟨hk, e3, q3⟩ := elab_volInc hs hc (n := n) (fun e n' _ => elab_peff hs hc e n') ha (.inl ⟨_, rfl⟩) hpl hok
           (by simp) h1 he
         obtain ⟨E, rfl⟩ : ∃ E, v = { e := E, t := .int k } := ⟨_, e3⟩
         refine ⟨hk, rfl, rfl, rfl, rfl, q3.mono fun m _ x m' fp hx => ⟨fp, ?_⟩⟩
@@ -1954,14 +1962,24 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
       cases ht
       simp only [Bool.and_eq_true, decide_eq_true_eq] at hpu
       exact elab_fltPre hs hc (fun e n' _ => elab_peff hs hc e n') ha (fltRepr_vol (qty_wf l hpl).2) hpl hpu.1 hpu.2 he
-    · rename_i q t' hpl
-      simp only [Option.ite_none_right_eq_some, Option.some.injEq] at ht
-      obtain ⟨hot, rfl⟩ := ht
+    · rename_i q t' vq hpl
+      simp only [Option.ite_none_right_eq_some, Option.some.injEq, Bool.and_eq_true] at ht
+      obtain ⟨⟨hot, hok⟩, rfl⟩ := ht
       have hw : objTy σ.tags (.pointer q t') = true := (qty_wf l hpl).1
       simp only [Cl.WF, objTy, Bool.and_eq_true, Bool.not_eq_true'] at hw
       rw [elabExpr] at he
       el_simp at he
       obtain ⟨⟨l1, s1⟩, h1, he⟩ := bind_ok.1 he
+      cases vq with
+      | true =>
+        -- a volatile pointer: read once and written once (§6.7.3p7)
+        simp only [Bool.not_true, Bool.false_or] at hok
+        obtain ⟨hk, e3, q3⟩ := elab_volInc hs hc (n := n) (fun e n' _ => elab_peff hs hc e n') ha
+          (.inr ⟨_, _, rfl, hot, by cases dec <;> simp⟩) hpl hok (by simp) h1 he
+        obtain ⟨E, rfl⟩ : ∃ E, v = { e := E, t := .pointer q t' } := ⟨_, e3⟩
+        refine ⟨hk, rfl, rfl, rfl, rfl, q3.mono fun m _ x m' fp hx => ⟨fp, ?_⟩⟩
+        simpa [qrun, hpl, vptr, vkind, fltTyp, pure, Except.pure] using hx
+      | false =>
       obtain ⟨k1, f1, b1, -, t1, -, vol1, ev1⟩ := (elab_peff hs hc l n ha hpl h1).lv
       have h1i : dm.inRange .int 1 := by simpa [bit] using inRange_bit hs.sane true
       have evc := QR.const (env := env) hc h1i
@@ -2058,8 +2076,8 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
       | true =>
         -- a volatile object: read once and written once (§6.7.3p7)
         simp only [Bool.not_true, Bool.false_or, Bool.and_eq_true, beq_iff_eq, bne_iff_ne, ne_eq] at hok
-        obtain ⟨hk, e3, q3⟩ := elab_volInc hs hc (n := n) (fun e n' _ => elab_peff hs hc e n') ha hpl hok.1
-          (fun _ => hok.2) h1 he
+        obtain ⟨hk, e3, q3⟩ := elab_volInc hs hc (n := n) (fun e n' _ => elab_peff hs hc e n') ha (.inl ⟨_, rfl⟩) hpl hok.1
+          (fun _ => by simpa using hok.2) h1 he
         obtain ⟨E, rfl⟩ : ∃ E, v = { e := E, t := .int k } := ⟨_, e3⟩
         refine ⟨hk, rfl, rfl, rfl, rfl, q3.mono fun m _ x m' fp hx => ⟨fp, ?_⟩⟩
         simpa [qrun, hpl, pure, Except.pure] using hx
@@ -2086,14 +2104,24 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
       cases ht
       simp only [Bool.and_eq_true, decide_eq_true_eq] at hpu
       exact elab_fltPost hs hc (fun e n' _ => elab_peff hs hc e n') ha (fltRepr_vol (qty_wf l hpl).2) hpl hpu.1 hpu.2 he
-    · rename_i q t' hpl
-      simp only [Option.ite_none_right_eq_some, Option.some.injEq] at ht
-      obtain ⟨hot, rfl⟩ := ht
+    · rename_i q t' vq hpl
+      simp only [Option.ite_none_right_eq_some, Option.some.injEq, Bool.and_eq_true] at ht
+      obtain ⟨⟨hot, hok⟩, rfl⟩ := ht
       have hw : objTy σ.tags (.pointer q t') = true := (qty_wf l hpl).1
       simp only [Cl.WF, objTy, Bool.and_eq_true, Bool.not_eq_true'] at hw
       rw [elabExpr] at he
       el_simp at he
       obtain ⟨⟨l1, s1⟩, h1, he⟩ := bind_ok.1 he
+      cases vq with
+      | true =>
+        -- a volatile pointer: read once and written once (§6.7.3p7)
+        simp only [Bool.not_true, Bool.false_or] at hok
+        obtain ⟨hk, e3, q3⟩ := elab_volInc hs hc (n := n) (fun e n' _ => elab_peff hs hc e n') ha
+          (.inr ⟨_, _, rfl, hot, by cases dec <;> simp⟩) hpl hok (by simp) h1 he
+        obtain ⟨E, rfl⟩ : ∃ E, v = { e := E, t := .pointer q t' } := ⟨_, e3⟩
+        refine ⟨hk, rfl, rfl, rfl, rfl, q3.mono fun m _ x m' fp hx => ⟨fp, ?_⟩⟩
+        simpa [qrun, hpl, vptr, vkind, fltTyp, pure, Except.pure] using hx
+      | false =>
       obtain ⟨k1, f1, b1, -, t1, -, vol1, ev1⟩ := (elab_peff hs hc l n ha hpl h1).lv
       have h1i : dm.inRange .int 1 := by simpa [bit] using inRange_bit hs.sane true
       have evc := QR.const (env := env) hc h1i

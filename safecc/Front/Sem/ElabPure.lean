@@ -1632,13 +1632,6 @@ theorem QR.loadLv (hs : PSane dm) (hc : ctx.dm = dm) {t : CType} (hot : objTy σ
     simp only [lconv, Bool.false_eq_true, ↓reduceIte]
   · exact (QR.load_flt hs hc hk h).mono fun m _ v m' fp hv => key (fun _ _ => rfl) m v m' fp hv
 
-/-- An object of the fragment that a floating operation updates is no volatile integer. -/
-theorem vkind_fltRepr {t : CType} {vq : Bool} (h : vq = true → (fltRepr t).isSome = true) :
-    vkind (some (.lv t ⟨false, vq⟩)) = none := by
-  cases vq with
-  | false => cases t <;> rfl
-  | true => cases t <;> first | rfl | cases h rfl
-
 /-- A volatile object of floating type in the fragment is one the implementation accesses once. -/
 theorem fltRepr_vol {k : FloatKind} {vq : Bool} (h : volTy (.float k) ⟨false, vq⟩ = true) :
     vq = true → (fltRepr (.float k)).isSome = true := by
@@ -1647,7 +1640,7 @@ theorem fltRepr_vol {k : FloatKind} {vq : Bool} (h : volTy (.float k) ⟨false, 
 
 /-- `QR.loadLv` for an object that is volatile if `vq`, where the elaborator accesses it as
 such (`Elab.accLoad`). -/
-theorem QR.accLoad (hs : PSane dm) (hc : ctx.dm = dm) {t : CType} {vq : Bool} (hot : objTy σ.tags t = true)
+theorem QR.accLoad (hs : PSane dm) (hc : ctx.dm = dm) (hdv : DevOk σ.pf ctx.platform) {t : CType} {vq : Bool} (hot : objTy σ.tags t = true)
     (ht : ArithTy t) (hv : vq = true → (fltRepr t).isSome = true)
     {lve : Expr} {r : Mem → Except Err (SV × Mem × BFoot)} (h : QL dm ctx env lve r) :
     QR dm ctx env (Elab.accLoad vq t lve) t fun m => r m >>= qconv dm σ (some (.lv t ⟨false, vq⟩)) := by
@@ -1656,6 +1649,14 @@ theorem QR.accLoad (hs : PSane dm) (hc : ctx.dm = dm) {t : CType} {vq : Bool} (h
   | true =>
     obtain ⟨rk, hrk⟩ := Option.isSome_iff_exists.1 (hv rfl)
     cases t with
+    | int k =>
+      cases hrk
+      refine (QR.vload hs.sane hc hdv h).mono fun m _ v m' fp hv => ?_
+      obtain ⟨⟨p, m1, f1⟩, h1, hv⟩ := qbind_ok.1 hv
+      unfold qconv at hv
+      obtain ⟨w, h2, hv⟩ := qbind_ok.1 hv
+      cases hv
+      exact ⟨f1, vloadRun_of (σ := σ) h1 (lift_eq_ok.1 h2)⟩
     | float k =>
       have hk : Elab.Fp.repr k = some rk := hrk
       simp only [Elab.accLoad, hrk]
@@ -1666,6 +1667,87 @@ theorem QR.accLoad (hs : PSane dm) (hc : ctx.dm = dm) {t : CType} {vq : Bool} (h
       cases hv
       exact ⟨f1, vloadFRun_of (σ := σ) hk h1 (lift_eq_ok.1 h2)⟩
     | _ => cases hrk
+
+/-- A value of the type `k` converted to `k` is itself. -/
+theorem Fits.conv (hs : Sane dm) {k : IntKind} {v : SV} (h : Fits dm (.int k) v) : v.conv dm k = v := by
+  cases v with
+  | int x => exact congrArg SV.int (dm.convert_of_inRange _ _ (hs.width _) h)
+  | byte x t => exact congrArg (SV.byte · t) (dm.convert_of_inRange _ _ (hs.width _) h.2)
+  | _ => cases h
+
+/-- A volatile write of the core language (§6.7.3p7), to an object of the
+memory or a register of a device, of a value `v` of the type of the object, is the store `vasgn`, one
+access. A register is no object, so there the memory only gets the access. -/
+theorem volatileStore_ok (hs : Sane dm) (hc : ctx.dm = dm) (hdv : DevOk σ.pf ctx.platform) {k : IntKind} {m m' : Mem}
+    {p : Pointer} {v w : SV} (hf : Fits dm (.int k) v) (h : vasgn dm σ k m p v = .ok (w, m')) :
+    w = v ∧ volatileStore ctx k p (toVal (.int k) v) m = .ok (toVal (.int k) v, m') ∧
+      ∃ m1 e, (m1 = m ∨ writeSV dm m k p v = .ok m1) ∧ m' = emitEv m1 e := by
+  unfold vasgn vput at h
+  rw [hf.conv hs] at h
+  obtain ⟨n, hn, h⟩ := mbind_ok.1 h
+  obtain ⟨m2, h1, h⟩ := mbind_ok.1 h
+  obtain ⟨m1, hw, h1⟩ := mbind_ok.1 h1
+  cases h
+  cases h1
+  obtain ⟨x, rfl, hx, hr, hnum, hk⟩ := hf.num hn
+  have has : asIntFor k (toVal (.int k) v) m = .ok (x, m) := by
+    cases hc : k.isChar with
+    | true => simp only [asIntFor, hc, ↓reduceIte]; exact Compiler.Kit.asInt_num hnum m
+    | false => rw [hk hc, Compiler.Kit.asIntFor_int]; rfl
+  have hcv : dm.convert k x = x := dm.convert_of_inRange _ _ (hs.width _) hr
+  have htag : convTag k x (toVal (.int k) v) = toVal (.int k) v := by
+    cases v with
+    | int y => cases hx; rfl
+    | byte y t => cases hx; rfl
+    | _ => cases hf
+  unfold writeVol at hw
+  split at hw
+  · -- a register
+    rename_i hd
+    unfold devAt at hd
+    simp only [Bool.and_eq_true] at hd
+    have hd' : isDeviceAccess ctx p (dm.sizeOf k) = true := by simp [isDeviceAccess, hd.1, (hdv _ _ hd.2).1]
+    split at hw
+    · cases hw
+    rename_i hal
+    have hal' : p.addr % dm.sizeOf k = 0 := by simpa using hal
+    cases hw
+    refine ⟨rfl, ?_, m, _, .inl rfl, rfl⟩
+    unfold volatileStore
+    ev_simp [Interp.sizeAlignOf, sizeAlign, hc, hd', hal', has, hcv, htag, hx, emit, emitEv, modify,
+      modifyGet, MonadStateOf.modifyGet, StateT.modifyGet]
+  · refine ⟨rfl, ?_, m1, _, .inr hw, rfl⟩
+    have hst := storeVal_sv (ctx := ctx) hc hf hw
+    have hd : isDeviceAccess ctx p (dm.sizeOf k) = false := by
+      have : ∃ bs, m.storeBytes p bs (dm.sizeOf k) = .ok m1 := by
+        cases v with
+        | int x => exact ⟨_, hw⟩
+        | byte x t => exact ⟨_, hw⟩
+        | _ => cases hf
+      obtain ⟨bs, this⟩ := this
+      obtain ⟨id, off, a, hck, -⟩ := storeBytes_ok this
+      obtain ⟨-, -, hp, -⟩ := Mem.check_some hck
+      simp [isDeviceAccess, hp]
+    unfold volatileStore
+    ev_simp [Interp.sizeAlignOf, sizeAlign, hc, hd, has, hcv, htag, hst, hx, emit, emitEv, modify,
+      modifyGet, MonadStateOf.modifyGet, StateT.modifyGet]
+
+/-- A volatile store of the core language: a simple assignment to a volatile
+object (§6.5.16.1p2, §6.7.3p7), of a value converted to its type. -/
+theorem QR.vstore (hs : Sane dm) (hc : ctx.dm = dm) (hdv : DevOk σ.pf ctx.platform) {k : IntKind} {ce1 ce2 : Expr}
+    {r1 r2 : Mem → Except Err (SV × Mem × BFoot)} (h1 : QL dm ctx env ce1 r1)
+    (h2 : QR dm ctx env ce2 (.int k) r2) :
+    QR dm ctx env (.vstore (.int k) ce1 ce2) (.int k) (qstore dm σ (.int k) false r1 r2 (vasgn dm σ k)) := by
+  refine QR.stepA (fun f m => by rw [evalRv]) h1 h2 fun q v w m2 m3 hm2 hfv hr => ?_
+  obtain ⟨rfl, h3, m1, e, hw, rfl⟩ := volatileStore_ok (ctx := ctx) hs hc hdv hfv hr
+  refine ⟨?_, hfv, by simp only [act, volatileWrite, h3]⟩
+  refine Small.emit ?_ _
+  rcases hw with rfl | hw
+  · exact hm2
+  cases w with
+  | int x => exact hm2.store hw
+  | byte x t => exact hm2.store hw
+  | _ => cases hfv
 
 /-- The core stores a floating object as the integer of its encoding. -/
 theorem storeVal_fltI (hs : PSane dm) (hc : ctx.dm = dm) {k : FloatKind} {rk : IntKind}
@@ -1706,9 +1788,8 @@ theorem QR.vstoreF (hs : PSane dm) (hc : ctx.dm = dm) {k : FloatKind} {rk : IntK
   ev_simp [act, volatileWrite, volatileStore, asIntFor, hch, asPromInt, toVal, SV.toBits, hv, h4, convTag, hd, hsz, h3, hc,
     Interp.sizeAlignOf, sizeAlign, vsize, vseen, emit, emitEv, modify, modifyGet, MonadStateOf.modifyGet, StateT.modifyGet]
 
-/-- The store of an assignment to an object of floating type, or to an integer if it is not
-volatile, as the elaborator makes it (`Elab.accStore`). -/
-theorem QR.accStore (hs : PSane dm) (hc : ctx.dm = dm) {t tr : CType} {vq : Bool} (hot : objTy σ.tags t = true)
+/-- The store of an assignment to an object of arithmetic type, as the elaborator makes it (`Elab.accStore`). -/
+theorem QR.accStore (hs : PSane dm) (hc : ctx.dm = dm) (hdv : DevOk σ.pf ctx.platform) {t tr : CType} {vq : Bool} (hot : objTy σ.tags t = true)
     (hfc : fltConv t tr = true) (hv : vq = true → (fltRepr t).isSome = true) {ce1 ce2 : Expr}
     {r1 r2 : Mem → Except Err (SV × Mem × BFoot)} (h1 : QL dm ctx env ce1 r1) (h2 : QR dm ctx env ce2 t r2) :
     QR dm ctx env (Elab.accStore vq t ce1 ce2) t (qstore dm σ t false r1 r2 (fput dm σ vq t)) := by
@@ -1728,6 +1809,9 @@ theorem QR.accStore (hs : PSane dm) (hc : ctx.dm = dm) {t tr : CType} {vq : Bool
   | true =>
     obtain ⟨rk, hrk⟩ := Option.isSome_iff_exists.1 (hv rfl)
     cases t with
+    | int k =>
+      cases hrk
+      exact QR.vstore hs.sane hc hdv h1 h2
     | float k =>
       have hk : Elab.Fp.repr k = some rk := hrk
       simp only [Elab.accStore, hrk]
@@ -1966,7 +2050,7 @@ theorem fpStep_run (hs : PSane dm) (hc : ctx.dm = dm) {l r : Ast.Expr} {aop : Da
   -- the read of the object, with its own access only
   let r0 : Mem → Except Err (SV × Mem × BFoot) := fun m => (r1' m).map fun x => (x.1, x.2.1, {})
   have qv : QR dm ctx env (accLoad vq t lve) t fun m => r0 m >>= qconv dm σ (some (.lv t ⟨false, vq⟩)) :=
-    (QR.accLoad (σ := σ) hs hc hot a1 hv hql).mono fun m _ v m' fp hv => by
+    (QR.accLoad (σ := σ) hs hc ha5.dev hot a1 hv hql).mono fun m _ v m' fp hv => by
       obtain ⟨x, hx, hv⟩ := qbind_ok.1 hv
       obtain ⟨⟨p, m1, f1⟩, h1, rfl⟩ := map_okE hx
       unfold qconv at hv
@@ -2007,7 +2091,7 @@ theorem fpStep_run (hs : PSane dm) (hc : ctx.dm = dm) {l r : Ast.Expr} {aop : Da
     simp only [hr, hz, lift, Except.mapError, bind, Except.bind, ↓reduceIte]
     rfl
   have hq := (hopK fr b' hb').2
-  exact (QR.accStore (σ := σ) hs hc hot hfc hv hql hq) m3 hm2 w m' _ (qstore_of h1 e2' e3 e4).choose_spec
+  exact (QR.accStore (σ := σ) hs hc ha5.dev hot hfc hv hql hq) m3 hm2 w m' _ (qstore_of h1 e2' e3 e4).choose_spec
 
 /-- The value of `ce`, kept in the elaborator's own object and read again. -/
 theorem Stashes.via {K : FloatKind} {ps : Pointer} {st : Expr → Expr} {rd : Expr}
@@ -2052,7 +2136,7 @@ theorem fpPost_run (hs : PSane dm) (hc : ctx.dm = dm) {l : Ast.Expr} {aop : Data
   let r0 : Mem → Except Err (SV × Mem × BFoot) := fun m => (r1' m).map fun x => (x.1, x.2.1, {})
   have a1 : ArithTy (.float k) := .inr ⟨_, rfl, hot⟩
   have qv : QR dm ctx env (accLoad vq (.float k) lve) (.float k) fun m => r0 m >>= qconvN dm σ (some (.lv (.float k) ⟨false, vq⟩)) :=
-    ((QR.accLoad (σ := σ) hs hc hot a1 hv hql).num (by simp)).mono fun m _ v m' fp hv => by
+    ((QR.accLoad (σ := σ) hs hc ha5.dev hot a1 hv hql).num (by simp)).mono fun m _ v m' fp hv => by
       rw [bind_qconvN] at hv
       obtain ⟨u, hu, hn⟩ := qnum_ok hv
       obtain ⟨x, hx, hv⟩ := qbind_ok.1 hu
@@ -2104,7 +2188,7 @@ theorem fpPost_run (hs : PSane dm) (hc : ctx.dm = dm) {l : Ast.Expr} {aop : Data
         obtain ⟨v2, -, -, ⟨hn, -, -⟩ | ⟨o, x, -, -, rfl⟩⟩ := fpConv_ok hu
         · rename_i h9 _; cases h9; cases hn
         · cases x <;> rfl) hx) e2
-  obtain ⟨-, hm5, N, hN⟩ := (QR.accStore (σ := σ) (tr := .float k) hs hc hot rfl hv hql hq) m3 hm3 w1 m' _ (qstore_of h1 e2' e3 e4).choose_spec
+  obtain ⟨-, hm5, N, hN⟩ := (QR.accStore (σ := σ) (tr := .float k) hs hc ha5.dev hot rfl hv hql hq) m3 hm3 w1 m' _ (qstore_of h1 e2' e3 e4).choose_spec
   rw [hne] at hz
   obtain ⟨hf1, -, N', hN'⟩ := hS.read hb0 {} m' hm5 (.flt k b0) m' {} (qbind_ok'.2 ⟨_, lift_eq_ok.2 hz, by simp [SV.toBits]; rfl⟩)
   refine ⟨hf1, hm5, max N N' + 1, fun f hf => ?_⟩
@@ -2699,17 +2783,21 @@ theorem elab_fltAsg (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat} (ih : ElabBelow
   simp only [Option.some_or] at he
   obtain ⟨hfc, hf, hsc, hway⟩ := fasgOk_some hfa
   obtain ⟨ps, hps⟩ := Option.isSome_iff_exists.1 hsc
-  rw [← placeNm_nv (b := l1.volatile && (l1.bits.isNone && isInt l1.t)) (by
-    cases vq with
-    | false => simp [vol1]
-    | true =>
-      have := hv rfl
-      rw [t1]; cases t <;> first | (simp [isInt]; done) | cases this), placeNm_of (ha1.keep k2) (formWay_of_lvWay hway)] at he
+  have hnfl : (!isFloat l1.t && !isFloat r1.t) = false := by
+    rw [t1, t2]
+    cases t <;> cases hcv : cr.vt <;> rw [hcv] at hfc <;> first | rfl | cases hfc
+  rw [← placeNm_nv (b := l1.volatile && (l1.bits.isNone && (!isFloat l1.t && !isFloat r1.t))) (by
+    rw [hnfl]; simp), placeNm_of (ha1.keep k2) (formWay_of_lvWay hway)] at he
   obtain ⟨k3, E, rfl, q3⟩ := fpAsgBy_ok hs hc ih ha h1 (ha1.keep k2) hv hpl t1 b1 vol1 ev1 hpr t2 ev2 hps hfc hf hway (nfVar_of (ha1.keep k2)) he
   have hnv : NVOk (.assign op l r) { e := E, t := t } = true := NVOk.ofT (t := t) rfl rfl htc
   refine ⟨(k1.trans k2).trans k3, rfl, rfl, hnv, rfl, ?_⟩
   refine q3.mono fun m _ x m' fp hx => ⟨fp, ?_⟩
-  simpa [qrun, qvalN, qval, qrun_qconvN, hop, haop, hpl, vkind_fltRepr hv, hpr, hfc, hps, placeFor] using hx
+  cases t with
+  | int k =>
+    cases vq <;>
+      simpa [qrun, qvalN, qval, qrun_qconvN, hop, haop, hpl, vkind, vptr_arith hfc, hpr, hfc, hps, placeFor] using hx
+  | float k => simpa [qrun, qvalN, qval, qrun_qconvN, hop, haop, hpl, vptr_arith hfc, hpr, hfc, hps, placeFor] using hx
+  | _ => cases hfc
 
 /-- What it gives for `++E` and `--E` of a floating type (§6.5.3.1p2). -/
 theorem elab_fltPre (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat} (ih : ElabBelow dm σ ctx env (n + 1))

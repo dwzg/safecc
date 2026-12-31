@@ -5875,6 +5875,9 @@ def volFlts : List (String × Int × List (Bool × Nat × Nat × Int)) := [
   -- through an lvalue with a side effect, which is evaluated once
   ("static volatile double a[2] = {1, 2}; static int i; int main(void) { a[i++] *= 3; return (int)a[0] + i; }", 4,
     [rdE 0 8 0x3ff0000000000000, wrE 0 8 0x4008000000000000, rdE 0 8 0x4008000000000000]),
+  -- an integer object and a floating operand (§6.3.1.8, §6.3.1.4p1)
+  ("volatile int v = 5; int i; volatile unsigned char a[2] = {7, 9}; int main(void) { v += 2.6; a[i++] *= 1.5f; return v * 100 + a[0]; }", 710,
+    [rdE 0 4 5, wrE 0 4 7, rdE 1 1 7, wrE 1 1 10, rdE 0 4 7, rdE 1 1 10]),
   ("static volatile float a[2] = {1, 2}; static volatile int i; int main(void) { a[i]++; return (int)a[0]; }", 2,
     [rdE 0 4 0, rdE 1 4 0x3f800000, wrE 1 4 0x40000000, rdE 1 4 0x40000000])]
 #guard volFlts.all fun (src, r, tr) => (lunitOf src).isSome &&
@@ -5890,12 +5893,19 @@ def volFltSrc (e : String) : String := "volatile float f, g; int main(void) { re
 #guard ["(f, 2) + (f, 3)", "(f = 2, 2) + (f, 3)", "(f = 2, 2) + (f = 1, 3)", "(f = (f = 1), 3)"].all fun e =>
   (lunitOf (volFltSrc e)).isSome && surfTrace volFltObjs (volFltSrc e) == none
 
--- outside the fragment: `op=`, `++` and `--` on volatile pointers,
+-- `op=`, `++` and `--` on volatile pointers (§6.5.6p8): the pointer is read once and stored once
+#guard inRun "int x[4] = {1, 2, 3, 4}; int *volatile p = x; int main(void) { p += 2; int r = *p; r = r * 10 + *p++; r = r * 10 + *p; r = r * 10 + *--p; p -= 1; r = r * 10 + *p--; return r % 1000 + (p == x); }" 433
+#guard inRun "int x[4] = {1, 2, 3, 4}; static int n; int one(void) { n++; return 1; } struct s { int *volatile p; } a[2] = {{x}, {x}}; int main(void) { int i = 0; a[i++].p += one(); (&a[1])->p++; *a[1].p++ = 7; return i * 100 + *a[0].p * 10 + (int)(a[1].p - x) + x[1] + n; }" 180
+#guard inRun "char s[] = \"abc\"; const char *volatile end = s; int main(void) { while (*end++) ; return (int)(end - s); }" 4
+#guard ["p++ == p", "p++ - p++", "(p += 1) == p"].all fun e =>
+  let src := "int *volatile p; int x = 7; int main(void) { return " ++ e ++ "; }"
+  (lunitOf src).isSome && surfTrace [("p", List.replicate 8 0), ("x", [7, 0, 0, 0])] src == none
+#guard coreTrace .rv64 "int x[2]; int *volatile p = x; int main(void) { p++; return p - x; }" |>.any fun (r, tr) =>
+  r == 1 && tr.map (fun e => (e.1, e.2.1, e.2.2.1)) == [rdE 0 8 0, wrE 0 8 0, rdE 0 8 0].map fun e => (e.1, e.2.1, e.2.2.1)
+
+-- outside the fragment:
 -- volatile `long double` objects and parameters, and `op=` with a floating operand on a volatile bit-field
 def volOut : List String := [
-  "int x[2]; int *volatile p = x; int main(void) { p += 1; return *p; }",
-  "int x[2]; int *volatile p = x; int main(void) { p++; return *p; }",
-  "int x[2]; int *volatile p = x + 1; int main(void) { return *--p; }",
   "int f(int *volatile p) { return *p; } int x; int main(void) { return f(&x); }",
   "int x; int main(void) { int *volatile p[1] = {&x}; return *p[0]; }",
   "volatile long double d; int main(void) { return d; }",
@@ -5905,8 +5915,6 @@ def volOut : List String := [
   "int main(void) { volatile int a[2] = {1, 2}; return a[0]; }",
   "struct s { int x; }; int main(void) { volatile struct s a = {1}; return a.x; }",
   "int main(void) { return *(volatile int[1]){3}; }",
-  -- a value of a floating type
-  "int i; volatile int a[2]; int main(void) { a[i++] += 1.5; return 0; }",
   -- the value of `b++` for a `_Bool`
   "volatile _Bool b; int main(void) { b++; return 0; }"]
 #guard volOut.all fun src => lunitOf src == none && elabOk src
@@ -6790,9 +6798,9 @@ def dv (ty : String) (n : Nat) (e : String) : Option Int :=
 #guard inRun "volatile int a[3]; int f(void) { return 1; } int main(void) { int i = 0; a[i++] += 2; a[f()] -= f(); --a[(i = 2)]; return a[0] * 10 + a[f()]++ - a[2] + i; }" 22
 #guard inRun "volatile int a[4], k; int f(void) { a[k]++; return 1; } int main(void) { a[k] += 5; a[f() + 1] += a[f()] += f(); k++; a[k]++; return a[0] * 10 + a[1] + a[2]; }" 83
 #guard inRun "volatile unsigned r[2]; volatile unsigned *reg(int i) { return r + i; } unsigned bit(int n) { *reg(1) |= 1u << n; return 1u << n; } int main(void) { *reg(0) |= bit(2); *reg(0) ^= bit(1); return r[0] * 10 + r[1]; }" 66
--- not of the fragment: with a value of a floating type, and `_Bool` with a postfix
--- operator
-#guard outRun "volatile int a[3]; int main(void) { int i = 0; a[i++] += 2.5; return a[0] + i; }" 3
+-- and with a value of a floating type
+#guard inRun "volatile int a[3]; int main(void) { int i = 0; a[i++] += 2.5; return a[0] + i; }" 3
+-- not of the fragment: `_Bool` with a postfix operator
 #guard outRun "volatile _Bool b[2]; int main(void) { int i = 0; b[i++]++; return b[0] + i; }" 2
 -- unsequenced (§6.5p2)
 #guard lunitOf "volatile int a[3]; int main(void) { int i = 0; a[i++] += i; return 0; }" != none
@@ -6995,7 +7003,6 @@ def everydayOut : List (String × List String) := [
     "struct s { volatile unsigned a : 3; }; int main(void) { struct s s = {0}; s.a += 1.5; return s.a - 1; }",
     "volatile long double g; int main(void) { g = 1.5L; return g != 1.5L; }",
     "static int f(volatile int n) { return n; } int main(void) { return f(0); }",
-    "static int a[2] = {1, 2}; int *volatile p = a; int main(void) { p++; return *p - 2; }",
     "#include <stddef.h>\nint main(void) { const wchar_t *s = L\"ab\"; return s[1] != 98; }"]),
   ("types of functions without a prototype", [
     "static int f(int x) { return x; } int (*g)() = 0; int main(void) { g = f; return g(0); }"])]

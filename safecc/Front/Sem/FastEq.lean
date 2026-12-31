@@ -154,6 +154,26 @@ theorem vupd_eq (k : IntKind) (aop : DataModel.ArithOp) (kr : IntKind) (post : B
   refine bind0 rfl fun res => ?_
   exact bindM (vput_eq ..) fun _ => rfl
 
+/-- What a store through `qstore` does for an assignment to a volatile pointer or floating
+object. -/
+theorem vasgnP_eq (t : CType) (m : FMem) (p : Pointer) (v : SV) :
+    (vasgnP dm σ t m p v).map c2 = Sem.vasgnP dm σ t m.mem p v :=
+  bindM (pstore_eq ..) fun _ => rfl
+
+theorem vupdP_eq (q : Quals) (t : CType) (aop : DataModel.ArithOp) (post : Bool) (m : FMem) (p : Pointer) (y : SV) :
+    (vupdP dm σ q t aop post m p y).map c2 = Sem.vupdP dm σ q t aop post m.mem p y := by
+  unfold vupdP Sem.vupdP
+  refine bind0 (readPtr_eq ..) fun old => ?_
+  refine bind0 (FMem.move_eq ..) fun new => ?_
+  exact bindM (vasgnP_eq ..) fun _ => rfl
+
+theorem vupdT_eq (t : CType) (aop : DataModel.ArithOp) (kr : IntKind) (post : Bool) (m : FMem) (p : Pointer) (y : SV) :
+    (vupdT dm σ t aop kr post m p y).map c2 = Sem.vupdT dm σ t aop kr post m.mem p y := by
+  cases t with
+  | int k => exact vupd_eq ..
+  | pointer q u => exact vupdP_eq ..
+  | _ => rfl
+
 /-! ## The operators -/
 
 theorem qconv_eq (k : Option Cl) (r : SV × FMem × BFoot) :
@@ -237,11 +257,11 @@ theorem keepInt_eq (st : Option Pointer) (m : FMem) (x : Int) :
   · exact liftM (writeInt_eq ..)
   · rfl
 
-theorem qvupd_eq {rF r sF s} (st : Option Pointer) (k : IntKind) (aop : DataModel.ArithOp) (kr : IntKind)
+theorem qvupd_eq {rF r sF s} (st : Option Pointer) (t : CType) (aop : DataModel.ArithOp) (kr : IntKind)
     (post : Bool) (h : Sim rF r) (h' : Sim sF s) :
-    Sim (qvupd dm σ st k aop kr post rF sF) (Sem.qvupd dm σ st k aop kr post r s) := fun m =>
+    Sim (qvupd dm σ st t aop kr post rF sF) (Sem.qvupd dm σ st t aop kr post r s) := fun m =>
   bindM (h' m) fun ⟨_, _, _⟩ => bindM (keepInt_eq ..) fun m2 => bindM (h m2) fun ⟨_, m3, _⟩ =>
-    qstore_eq _ _ (fun _ => rfl) (fun _ => rfl) (fun _ _ _ => vupd_eq ..) m3
+    qstore_eq _ _ (fun _ => rfl) (fun _ => rfl) (fun _ _ _ => vupdT_eq ..) m3
 
 theorem runOp_eq (f : FStore) {st : FpStore} [h : StEq f st] (o : FOp) (m : FMem) :
     (runOp dm f o m).map c2 = Sem.runOp dm st o m.mem := by
@@ -653,12 +673,6 @@ theorem qbfPostP_eq (b : BitF) (ps pp : Pointer) (aop : DataModel.ArithOp) {rF r
 
 /-! ## Initializer lists -/
 
-/-- What a store through `qstore` does for an assignment and for the leaves
-of an initializer list. -/
-theorem vasgnP_eq (t : CType) (m : FMem) (p : Pointer) (v : SV) :
-    (vasgnP dm σ t m p v).map c2 = Sem.vasgnP dm σ t m.mem p v :=
-  bindM (pstore_eq ..) fun _ => rfl
-
 theorem storeAt_eq (t : CType) (m : FMem) (p : Pointer) (v : SV) :
     (do
       let m' ← pstore dm σ m t p (match t with
@@ -797,7 +811,9 @@ theorem fput_eq (vq : Bool) (t : CType) (m : FMem) (p : Pointer) (v : SV) :
     (fput dm σ vq t m p v).map c2 = Sem.fput dm σ vq t m.mem p v := by
   unfold fput Sem.fput
   split
-  · exact vasgnP_eq ..
+  · cases t with
+    | int k => exact vasgn_eq ..
+    | _ => exact vasgnP_eq ..
   · exact storeAt_eq t m p v
 
 theorem fpStep_eq (vq : Bool) (l r : Ast.Expr) (op : Ast.BinOp) (t tr : CType) (p : SV) (fl : BFoot) (y : SV) (fr : BFoot) :
@@ -835,14 +851,14 @@ theorem heldAt_eq (pp : Pointer) (p : SV) (fl : BFoot) : Sim (heldAt dm pp p fl)
     dsimp only
     split <;> rfl
 
-theorem qvupdL_eq (pp : Pointer) (st : Option Pointer) (k : IntKind) (aop : DataModel.ArithOp) (kr : IntKind)
+theorem qvupdL_eq (pp : Pointer) (st : Option Pointer) (t : CType) (aop : DataModel.ArithOp) (kr : IntKind)
     (post : Bool) {rF r sF s} (h : Sim rF r) (h' : Sim sF s) :
-    Sim (qvupdL dm σ pp st k aop kr post rF sF) (Sem.qvupdL dm σ pp st k aop kr post r s) := fun m =>
-  bindM (addrKept_eq pp (.int k) h m) fun ⟨_, m1, _⟩ => qvupd_eq _ _ _ _ _ (heldAt_eq pp _ _) h' m1
+    Sim (qvupdL dm σ pp st t aop kr post rF sF) (Sem.qvupdL dm σ pp st t aop kr post r s) := fun m =>
+  bindM (addrKept_eq pp t h m) fun ⟨_, m1, _⟩ => qvupd_eq _ _ _ _ _ (heldAt_eq pp _ _) h' m1
 
-theorem qvupdBy_eq (tw : Bool) (pp st : Option Pointer) (k : IntKind) (aop : DataModel.ArithOp) (kr : IntKind)
+theorem qvupdBy_eq (tw : Bool) (pp st : Option Pointer) (t : CType) (aop : DataModel.ArithOp) (kr : IntKind)
     (post : Bool) {rF r sF s} (h : Sim rF r) (h' : Sim sF s) :
-    Sim (qvupdBy dm σ tw pp st k aop kr post rF sF) (Sem.qvupdBy dm σ tw pp st k aop kr post r s) := by
+    Sim (qvupdBy dm σ tw pp st t aop kr post rF sF) (Sem.qvupdBy dm σ tw pp st t aop kr post r s) := by
   cases tw <;> cases pp <;> first
     | exact qvupd_eq _ _ _ _ _ h h'
     | exact qvupdL_eq _ _ _ _ _ _ h h'
@@ -1426,6 +1442,8 @@ theorem qrun_eq (hc : CallsEq c σ.call) : ∀ (e : Ast.Expr) (m : FMem),
           · cases stashPtr σ _ with
             | none => rfl
             | some ps => exact fpAsgBy_eq _ _ _ _ _ _ _ _ _ (E! l) (val_eq _ _) m
+          split
+          · exact qvupdBy_eq _ _ _ _ _ _ _ (E! l) (val_eq _ _) m
           · exact qstore_eq _ _ (E! l) (val_eq _ _) (fun _ _ _ => qupd_eq ..) m
   | .postfix dec l, m => by
     simp only [qrun, Sem.qrun]
@@ -1445,7 +1463,11 @@ theorem qrun_eq (hc : CallsEq c σ.call) : ∀ (e : Ast.Expr) (m : FMem),
             cases stashPtr σ k with
             | none => rfl
             | some ps => exact fpPostBy_eq _ _ _ _ _ _ _ (E! l) m
-          | _ => exact qstore_eq _ _ (E! l) (val_eq _ _) (fun _ _ _ => qupd_eq ..) m
+          | _ =>
+            dsimp only
+            split
+            · exact qvupdBy_eq _ _ _ _ _ _ _ (E! l) (val_eq _ _) m
+            · exact qstore_eq _ _ (E! l) (val_eq _ _) (fun _ _ _ => qupd_eq ..) m
   | .compound (.mk _ d) items b, m => by
     simp only [qrun, Sem.qrun]
     cases d.name?.bind σ.ids with
@@ -1468,11 +1490,17 @@ theorem qrun_eq (hc : CallsEq c σ.call) : ∀ (e : Ast.Expr) (m : FMem),
           dsimp only
           split
           · exact qstore_eq _ _ (E! l) (ptrConvRun_eq _ _ (V! r)) (fun _ _ _ => vasgn_eq ..) m
+          split
+          · cases stashPtr σ _ with
+            | none => rfl
+            | some ps => exact fpAsgBy_eq _ _ _ _ _ _ _ _ _ (E! l) (N! r) m
           · exact qvupdBy_eq _ _ _ _ _ _ _ (E! l) (N! r) m
         | none =>
           dsimp only
           split
           · exact qstore_eq _ _ (E! l) (ptrConvRun_eq _ _ (V! r)) (storeAtV_eq _ t) m
+          split
+          · exact qvupdBy_eq _ _ _ _ _ _ _ (E! l) (N! r) m
           split
           · cases stashPtr σ _ with
             | none => rfl

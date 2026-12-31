@@ -390,11 +390,13 @@ value and no access of the program depends on it. -/
 def vstash (r : Ast.Expr) (vr : Option Bool) (ps : Option Pointer) : Option Pointer :=
   if quietE r && vr == some false then none else ps
 
-/-- The store of `v` in the object of the floating type `t` at `p`, and the value of the
+/-- The store of `v` in the object of the arithmetic type `t` at `p`, and the value of the
 assignment (§6.5.16p3): for a volatile object (`vq`) one access, and the value stored
-(`vasgnP`); otherwise the value of the object after it. -/
+(`vasgn`, `vasgnP`); otherwise the value of the object after it. -/
 def fput (vq : Bool) (t : CType) (m : Mem) (p : Pointer) (v : SV) : Except UB (SV × Mem) :=
-  if vq then vasgnP dm σ t m p v
+  if vq then (match t with
+    | .int k => vasgn dm σ k m p v
+    | _ => vasgnP dm σ t m p v)
   else do
     let m' ← pstore dm σ m t p (match t with
       | .int k => v.conv dm k
@@ -462,22 +464,36 @@ def heldAt (pp : Pointer) (p : SV) (fl : BFoot) : Mem → Except Err (SV × Mem 
   if q ≠ p.toPtr then throw .clobbered
   pure (p, m, fl)
 
+/-- Whether an lvalue of the type `t` with the qualifiers `q` designates a volatile object of
+pointer type. -/
+def vptr : CType → Qual → Bool
+  | .pointer .., q => q.volatile
+  | _, _ => false
+
+@[simp] theorem vptr_nv {t : CType} {a : Bool} : vptr t ⟨a, false⟩ = false := by cases t <;> rfl
+@[simp] theorem vptr_int {k : IntKind} {q : Qual} : vptr (.int k) q = false := rfl
+@[simp] theorem vptr_flt {k : FloatKind} {q : Qual} : vptr (.float k) q = false := rfl
+@[simp] theorem vptr_ptr {q' : Quals} {t : CType} {q : Qual} : vptr (.pointer q' t) q = q.volatile := rfl
+
+theorem vptr_arith {t tr : CType} {q : Qual} (h : fltConv t tr = true) : vptr t q = false := by
+  cases t <;> first | rfl | cases h
+
 /-- As `qvupd`, where `E1` is evaluated once by the implementation too, before `E2`,
 and its address kept at `pp`, while a function that `E2` calls may run
 (§6.5.16p3: the operands are unsequenced). -/
-def qvupdL (pp : Pointer) (stash : Option Pointer) (k : IntKind) (aop : DataModel.ArithOp) (kr : IntKind)
+def qvupdL (pp : Pointer) (stash : Option Pointer) (t : CType) (aop : DataModel.ArithOp) (kr : IntKind)
     (post : Bool) (r1 r2 : Mem → Except Err (SV × Mem × BFoot)) : Mem → Except Err (SV × Mem × BFoot) := fun m => do
-  let (p, m1, fl) ← addrKept dm σ pp (.int k) r1 m
-  qvupd dm σ stash k aop kr post (heldAt dm pp p fl) r2 m1
+  let (p, m1, fl) ← addrKept dm σ pp t r1 m
+  qvupd dm σ stash t aop kr post (heldAt dm pp p fl) r2 m1
 
-/-- `E1 op= E2`, `++` and `--` for a volatile object of the integer type `k`, by the
+/-- `E1 op= E2`, `++` and `--` for a volatile object of the integer or pointer type `t`, by the
 way in which the implementation finds the object: `twice` (`vtwice`), or through the
 object at `pp` (`volPlace`). -/
-def qvupdBy (twice : Bool) (pp stash : Option Pointer) (k : IntKind) (aop : DataModel.ArithOp) (kr : IntKind)
+def qvupdBy (twice : Bool) (pp stash : Option Pointer) (t : CType) (aop : DataModel.ArithOp) (kr : IntKind)
     (post : Bool) (r1 r2 : Mem → Except Err (SV × Mem × BFoot)) : Mem → Except Err (SV × Mem × BFoot) :=
   match twice, pp with
-  | true, _ => qvupd dm σ stash k aop kr post r1 r2
-  | false, some pp => qvupdL dm σ pp stash k aop kr post r1 r2
+  | true, _ => qvupd dm σ stash t aop kr post r1 r2
+  | false, some pp => qvupdL dm σ pp stash t aop kr post r1 r2
   | false, none => fun m => pure (.int 0, m, {})
 
 /-- As `fpAsg`, where `E1` is evaluated once by the implementation too, after
@@ -1003,7 +1019,7 @@ def qty : Ast.Expr → Option Cl
             some (.rv (.int k))
           else none
         | .float k' =>
-          if !vq && fasgOk σ l r (volIn l) (placeFor σ l r).isSome (stashPtr σ (fcomTy (.int k) (.float k'))).isSome aop
+          if fasgOk σ l r (volIn l) (placeFor σ l r).isSome (stashPtr σ (fcomTy (.int k) (.float k'))).isSome aop
               (.int k) (.float k') then
             some (.rv (.int k))
           else none
@@ -1013,11 +1029,13 @@ def qty : Ast.Expr → Option Cl
             (.float k) cr.vt then
           some (.rv (.float k))
         else none
-      | some aop, some (.lv (.pointer q t) ⟨false, false⟩), some cr =>
+      | some aop, some (.lv (.pointer q t) ⟨false, vq⟩), some cr =>
         if aop = .add ∨ aop = .sub then
           if objTy σ.tags t then
             match cr.vt with
-            | .int _ => some (.rv (.pointer q t))
+            | .int _ =>
+              if !vq || vasgOk l r (volIn l) (volConv (volIn r) (some cr)) (scratchPtr σ).isSome (volPlace σ r).isSome then
+                some (.rv (.pointer q t)) else none
             | _ => none
           else none
         else none
@@ -1030,7 +1048,8 @@ def qty : Ast.Expr → Option Cl
     | some (.lv (.float k) ⟨false, _⟩) =>
       if (stashPtr σ k).isSome && decide (lvWay σ l oneE (volIn l) (placePtr σ).isSome ≠ .none) then
         some (.rv (.float k)) else none
-    | some (.lv (.pointer q t) ⟨false, false⟩) => if objTy σ.tags t then some (.rv (.pointer q t)) else none
+    | some (.lv (.pointer q t) ⟨false, vq⟩) =>
+      if objTy σ.tags t && (!vq || volOk l (volIn l) (placePtr σ).isSome) then some (.rv (.pointer q t)) else none
     | _ =>
       -- `++E` and `--E` on a bit-field that is not `const`: `E += 1` and
       -- `E -= 1` (§6.5.3.1p2)
@@ -1047,7 +1066,8 @@ def qty : Ast.Expr → Option Cl
     | some (.lv (.float k) ⟨false, _⟩) =>
       if (stashPtr σ k).isSome && decide (lvWay σ l oneE (volIn l) (placePtr σ).isSome ≠ .none) then
         some (.rv (.float k)) else none
-    | some (.lv (.pointer q t) ⟨false, false⟩) => if objTy σ.tags t then some (.rv (.pointer q t)) else none
+    | some (.lv (.pointer q t) ⟨false, vq⟩) =>
+      if objTy σ.tags t && (!vq || volOk l (volIn l) (placePtr σ).isSome) then some (.rv (.pointer q t)) else none
     | _ =>
       -- `E++` and `E--` on a bit-field that is not `const` (§6.5.2.4p1)
       match (bfAsg dm σ (bfTo σ l oneE (bfL l)) (some (.rv (.int .int)))).or
@@ -1501,8 +1521,15 @@ def qrun (m : Mem) : Ast.Expr → Except Err (SV × Mem × BFoot)
           qstore dm σ (.int k) false (fun m => qrun m l)
             (ptrConvRun dm (σ.fpAt dm r) (.int k) (qty dm σ r) fun m => qrun m r >>= qconv dm σ (qty dm σ r))
             (fun m2 p v => vasgn dm σ k m2 p v) m
+        else if fltConv (.int k) (((qty dm σ r).map Cl.vt).getD (.int .int)) then
+          match stashPtr σ (fcomTy (.int k) (((qty dm σ r).map Cl.vt).getD (.int .int))) with
+          | some ps =>
+            fpAsgBy dm σ true (lvWay σ l r (volIn dm σ l) (placeFor σ l r).isSome) ps (placeFor σ l r) l r
+              (binOf ((compoundOf op).getD .add)) (.int k) (((qty dm σ r).map Cl.vt).getD (.int .int))
+              (fun m => qrun m l) (fun m => qrun m r >>= qconvN dm σ (qty dm σ r)) m
+          | none => pure (.int 0, m, {})
         else
-          qvupdBy dm σ (vtwice l (volIn dm σ l)) (volPlace σ r) (vstash r (volConv (volIn dm σ r) (qty dm σ r)) (scratchPtr σ)) k
+          qvupdBy dm σ (vtwice l (volIn dm σ l)) (volPlace σ r) (vstash r (volConv (volIn dm σ r) (qty dm σ r)) (scratchPtr σ)) (.int k)
             ((compoundOf op).getD .add) (kindOfCl (qty dm σ r)) false (fun m => qrun m l)
             (fun m => qrun m r >>= qconvN dm σ (qty dm σ r)) m
       | none =>
@@ -1517,6 +1544,11 @@ def qrun (m : Mem) : Ast.Expr → Except Err (SV × Mem × BFoot)
               | _ => v)
             let w ← lconv dm σ m' (some (.lv t {})) (.ptr p)
             pure (w, m')) m
+      else if vptr t q then
+        -- a volatile pointer, read and then written once
+        qvupdBy dm σ (vtwice l (volIn dm σ l)) (volPlace σ r) (vstash r (volConv (volIn dm σ r) (qty dm σ r)) (scratchPtr σ)) t
+          ((compoundOf op).getD .add) (kindOfCl (qty dm σ r)) false (fun m => qrun m l)
+          (fun m => qrun m r >>= qconvN dm σ (qty dm σ r)) m
       else if fltConv t (((qty dm σ r).map Cl.vt).getD (.int .int)) then
         match stashPtr σ (fcomTy t (((qty dm σ r).map Cl.vt).getD (.int .int))) with
         | some ps =>
@@ -1591,7 +1623,7 @@ def qrun (m : Mem) : Ast.Expr → Except Err (SV × Mem × BFoot)
     | some (.lv t q) =>
       match vkind (some (.lv t q)) with
       | some k =>
-        qvupdBy dm σ (vtwice l (volIn dm σ l)) (placePtr σ) none k (if dec then .sub else .add) .int false (fun m => qrun m l)
+        qvupdBy dm σ (vtwice l (volIn dm σ l)) (placePtr σ) none (.int k) (if dec then .sub else .add) .int false (fun m => qrun m l)
           (fun m => pure (.int 1, m, {})) m
       | none =>
       if fltTyp t then
@@ -1601,6 +1633,9 @@ def qrun (m : Mem) : Ast.Expr → Except Err (SV × Mem × BFoot)
           fpAsgBy dm σ q.volatile (lvWay σ l oneE (volIn dm σ l) (placePtr σ).isSome) ps (placePtr σ) l oneE
             (binOf (if dec then .sub else .add)) t (.int .int) (fun m => qrun m l) (fun m => pure (.int 1, m, {})) m
         | none => pure (.int 0, m, {})
+      else if vptr t q then
+        qvupdBy dm σ (vtwice l (volIn dm σ l)) (placePtr σ) none t (if dec then .sub else .add) .int false (fun m => qrun m l)
+          (fun m => pure (.int 1, m, {})) m
       else
       qstore dm σ t true (fun m => qrun m l) (fun m => pure (.int 1, m, {}))
         (fun m2 p y => qupd dm σ t (if dec then .sub else .add) .int false m2 p y) m
@@ -1629,7 +1664,7 @@ def qrun (m : Mem) : Ast.Expr → Except Err (SV × Mem × BFoot)
     | some (.lv t q) =>
       match vkind (some (.lv t q)) with
       | some k =>
-        qvupdBy dm σ (vtwice l (volIn dm σ l)) (placePtr σ) none k (if dec then .sub else .add) .int true (fun m => qrun m l)
+        qvupdBy dm σ (vtwice l (volIn dm σ l)) (placePtr σ) none (.int k) (if dec then .sub else .add) .int true (fun m => qrun m l)
           (fun m => pure (.int 1, m, {})) m
       | none =>
       match t with
@@ -1641,6 +1676,10 @@ def qrun (m : Mem) : Ast.Expr → Except Err (SV × Mem × BFoot)
             (binOf (if dec then .sub else .add)) k (fun m => qrun m l) m
         | none => pure (.int 0, m, {})
       | _ =>
+      if vptr t q then
+        qvupdBy dm σ (vtwice l (volIn dm σ l)) (placePtr σ) none t (if dec then .sub else .add) .int true (fun m => qrun m l)
+          (fun m => pure (.int 1, m, {})) m
+      else
       qstore dm σ t true (fun m => qrun m l) (fun m => pure (.int 1, m, {}))
         (fun m2 p y => qupd dm σ t (if dec then .sub else .add) .int true m2 p y) m
     | _ =>

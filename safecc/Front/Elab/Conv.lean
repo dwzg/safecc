@@ -1759,16 +1759,35 @@ def volatileOnce (op : DataModel.ArithOp) (post : Bool) (lk : IntKind) (l r : EV
   let res := if post then toKind lk (val (if op == .add then .sub else .add) write) else write.e
   return { e := afterPre pre res, t := l.t }
 
-/-- As `volatileOnce`, for an lvalue that may have effects: it is evaluated once,
-before `r`, and its address is kept in the object `pn` (`placeNm`), through
-which the object is read and stored. Nothing if the unit or the function does not
+/-- As `volatileOnce`, for a volatile object of a pointer type, to elements of type `elem`
+(§6.5.6p8): `op` adds or subtracts `r` elements. With `post` the value is the pointer stored,
+moved back. -/
+def volatileOnceP (op : DataModel.ArithOp) (post : Bool) (elem : CType) (l r : EV) (stash : Bool) :
+    E EV := do
+  let dm := (← get).dm
+  let rk ← kindOf r "the right operand"
+  let ull : CType := .int .ullong
+  let (pre, r) ← (if stash then do
+      let tmp ← scratchVar
+      let u : Expr := .load ull (.var tmp)
+      pure (some (.assign ull (.var tmp) (if rk == .ullong then r.e else .cast (.int rk) ull r.e)),
+        { e := if rk == .ullong then u else .cast ull (.int rk) u, t := .int rk })
+    else pure (none, r) : E (Option Expr × EV))
+  let pd := ptrdiffKind dm
+  let move (sub : Bool) (p : Expr) : Expr :=
+    .ptrAdd elem p (if sub then .unop .neg pd (toKind pd r) else r.e)
+  let write : Expr := .vstore l.t l.e (move (op == .sub) (.vload l.t l.e))
+  return { e := afterPre pre (if post then move (op == .add) write else write), t := l.t }
+
+/-- As `volatileOnce` or `volatileOnceP` (`once`), for an lvalue that may have effects: it is
+evaluated once, before the right operand, and its address is kept in the object `pn` (`placeNm`),
+through which the object is read and stored. Nothing if the unit or the function does not
 have that object. -/
-def volatilePlace (op : DataModel.ArithOp) (post : Bool) (lk : IntKind) (pn : String) (l r : EV) (stash : Bool) :
-    E (Option EV) := do
+def volatilePlace (once : EV → E EV) (pn : String) (l : EV) : E (Option EV) := do
   match ← lookupId pn with
   | some (.var place _ _) =>
     let pt : CType := .pointer {} l.t
-    let v ← volatileOnce op post lk { l with e := .deref (.load pt (.var place)) } r stash
+    let v ← once { l with e := .deref (.load pt (.var place)) }
     return some { v with e := .comma (.assign pt (.var place) (.addrOf l.e)) v.e }
   | _ => return none
 
@@ -1812,10 +1831,10 @@ def stashF (k : FloatKind) : E (Option ((Expr → Expr) × Expr)) := do
     | _ => return none
 
 /-- The integer type by which the implementation accesses a volatile object of the
-type `t`, if that is a floating type of which one such access is enough (`Fp.repr`,
-§6.7.3p7). -/
+arithmetic type `t`, if one such access is enough (`Fp.repr`, §6.7.3p7). -/
 def fltRepr (t : CType) : Option IntKind :=
   match t with
+  | .int k => some k
   | .float k => Fp.repr k
   | _ => none
 
@@ -2000,7 +2019,7 @@ def assignOpEV (op : DataModel.ArithOp) (post : Bool) (l r : EV) (way : Sem.LvWa
         -- by the form of the lvalue, as the semantics (`Sem.vtwice`)
         if way == .twice && free l.e then
           return ← volatileOnce op post lk l r !quiet
-        if let some v ← volatilePlace op post lk pn l r !quiet then return v
+        if let some v ← volatilePlace (fun l => volatileOnce op post lk l r !quiet) pn l then return v
         if effectFree l.e then
           return ← volatileOnce op post lk l r !quiet
       return ← volatileOpEV op post lk l r
@@ -2017,6 +2036,14 @@ def assignOpEV (op : DataModel.ArithOp) (post : Bool) (l r : EV) (way : Sem.LvWa
     let pd := ptrdiffKind dm
     let count (r : EV) : Expr := if op == .sub then .unop .neg pd (toKind pd r) else r.e
     if l.volatile then
+      if !(← get).guard then
+        -- as for a volatile integer
+        let quiet := (match r.src with
+          | some e => Sem.quietE e
+          | none => true) && effectFree r.e
+        if way == .twice && effectFree l.e then
+          return ← volatileOnceP op post elem l r !quiet
+        if let some v ← volatilePlace (fun l => volatileOnceP op post elem l r !quiet) pn l then return v
       let (stash, r) ← keepRhs r
       return ← volatileUpdate post l stash fun cur => pure (.ptrAdd elem cur.e (count r))
     let n := count r

@@ -787,15 +787,48 @@ def Declarator.volPtr : Declarator → Bool
   | .mk ptrs (.ident _) => ptrs.getLast?.any (·.contains "volatile")
   | _ => false
 
+mutual
+/-- Whether a declarator has a pointer that is volatile, `* volatile` (§6.7.6.1p1), so that its
+identifier has a type that is one or is derived from one. -/
+def Declarator.hasVol : Declarator → Bool
+  | .mk ptrs d => ptrs.any (·.contains "volatile") || d.hasVol
+
+/-- `Declarator.hasVol` for the rest of a declarator. -/
+def DirectDecl.hasVol : DirectDecl → Bool
+  | .none | .ident _ => false
+  | .paren d => d.hasVol
+  | .array d _ _ | .func d _ _ => d.hasVol
+end
+
+/-- The identifiers that a unit declares as an object of a volatile-qualified type or of a type
+derived from one, or as a typedef name of such a type (`specNames`, `Declarator.hasVol`). -/
+def volNames (tu : TransUnit) : List String :=
+  (allDeclrs tu).foldl (fun ts (ss, d) =>
+    match d.name? with
+    | some x => if specIn volS ts ss || d.hasVol then x :: ts else ts
+    | none => ts) []
+
+/-- Whether a structure or union specifier has a member, with an identifier for which `m` holds, that
+is a volatile pointer or derived from one (`Declarator.hasVol`). -/
+def volPtrS (m : String → Bool) : Spec → Bool
+  | .su _ _ ms => ms.any fun
+    | .field _ mds => mds.any fun | .mk d _ => d.name?.any m && d.hasVol
+    | .assert .. => false
+  | _ => false
+
+/-- Whether a unit has the qualifier `volatile` in a declaration. -/
+def hasVolatile (tu : TransUnit) : Bool :=
+  tu.any (someX (fun _ => false) fun s => volS s || volPtrS (fun _ => true) s) || (allDeclrs tu).any (·.2.hasVol)
+
 /-- The names of a unit. -/
 def KeepNames.of (tu : TransUnit) : KeepNames :=
   let fd := specNames floatS true tu
-  let vd := specNames volS true tu
+  let vd := volNames tu
   let mem (q : String → Spec → Bool) (f : String) : Bool := tu.any (someX (fun _ => false) (q f))
   { flt := specNames floatS false tu, fltD := fd
     fltM := mem (hasMember floatS false fd), bitM := mem (hasMember (fun _ => false) true [])
     vol := specNames volS false tu ++ (allDeclrs tu).filterMap fun (_, d) => if d.volPtr then d.name? else none
-    volD := vd, volM := mem (hasMember volS false vd) }
+    volD := vd, volM := mem fun f s => hasMember volS false vd f s || volPtrS (· == f) s }
 
 /-- Whether the type of `e` may be volatile-qualified, or derived from such a type. -/
 def KeepNames.isVol (ns : KeepNames) : Expr → Bool := typeHas volS (fun _ => false) ns.volM ns.volD
@@ -916,7 +949,7 @@ structure ValueUse where
 def ValueUse.of (tu : TransUnit) : ValueUse :=
   let no : Expr → Bool := fun _ => false
   let tu := noAlign tu
-  { bit := tu.any (someX no bitS), flt := tu.any (someX floatE floatS), vol := tu.any (someX no volS), wide := mayWide tu,
+  { bit := tu.any (someX no bitS), flt := tu.any (someX floatE floatS), vol := hasVolatile tu, wide := mayWide tu,
     names := .of tu }
 
 /-- An assignment, `++` or `--` whose operand may be a bit-field, by its identifier. -/
@@ -996,7 +1029,7 @@ def keepExt (u : ValueUse) (ns : KeepNames) : ExtDecl → ExtDecl
 /-- Whether a unit has something of a floating type, a bit-field or the qualifier
 `volatile`: no other assignment keeps an address or a value. -/
 def keepAny (tu : TransUnit) : Bool :=
-  tu.any (someX floatE floatS) || tu.any (someX (fun _ => false) fun s => bitS s || volS s)
+  tu.any (someX floatE floatS) || tu.any (someX (fun _ => false) bitS) || hasVolatile tu
 
 /-- The translation unit with the objects that keep values and addresses declared in its
 functions (`keepExt`), if one may need them (`keepAny`). -/

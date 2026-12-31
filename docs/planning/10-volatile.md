@@ -2,8 +2,7 @@
 
 Status (2026-12-27): steps 1 to 4 are proved, for volatile objects of
 integer type in ordinary memory; the recommendations below were followed.
-Step 6 is proved too: whole structures, bit-fields, and pointers, but for `op=`, `++`
-and `--` on a pointer; and step 7, the registers of devices ("Devices" below). Step 8 is proved for `float` and
+Step 6 is proved too: whole structures, bit-fields, and pointers; and step 7, the registers of devices ("Devices" below). Step 8 is proved for `float` and
 `double` since 2026-12-31. Step 5 is open. The compiler handles `volatile`, and the back end
 is proved for it. This note says what it takes to bring programs with
 `volatile` into the end-to-end theorems of `safecc.EndToEnd`, in which
@@ -27,6 +26,8 @@ where it says "today", it means before step 1.
   the initialization of an automatic one is a store too (`linitVP`). In `E->f` and
   `*E` the pointer `E` is read, so where the implementation would evaluate `E` more
   than once, `volBase` counts that access.
+  `op=`, `++` and `--` on a pointer are as on an integer (`vupdT`, `Elab.volatileOnceP`): one read and
+  one store. The value of `p++` is the pointer that is stored, moved back (`move_back`).
 - **`float` and `double`.** Read by `readFlt`, stored by `vasgnP` (and `linitVP`), in one access each;
   the event has the encoding (`vseen`), as the elaborator accesses the object by the unsigned integer
   type of its size (`Elab.Fp.repr`: `QR.vloadF`, `QR.vstoreF`). In a register of a device such an access is
@@ -39,10 +40,13 @@ where it says "today", it means before step 1.
   one load or store of the unit, with its value in the event. Outside: a bit-field that is
   accessed by its bytes, and `op=` with an operand of a floating type.
 - **`op=`, `++`, `--`** on integers (`vupd`, `qvupd`): the right operand, then the
-  lvalue, then one read and one store. The lvalue must have no side
-  effect, a volatile read included (`pureE`, `volIn`): names, members,
+  lvalue, then one read and one store. An lvalue without side effects, a volatile
+  read included (`pureE`, `volIn`), is evaluated where it is used: names, members,
   subscripts, `*`, `&` and casts between pointer types, so the forms of
-  vendor headers, `((T *)block)->CR |= x` and `(&hw)->SR &= ~x`.
+  vendor headers, `((T *)block)->CR |= x` and `(&hw)->SR &= ~x`. The address that another
+  one designates (`a[i++] += 1`, `a[v]++`) is kept in an object of the function
+  (`Elab.volatilePlace`). With a right operand of a floating type the operation is that
+  of the floating types, and the accesses are `vload` and `vasgn` (`fput`).
 - **Order.** The implementation's: operands from left to right, the right
   operand of an assignment first. It is one the standard allows (§6.5p3).
   `run_order` speaks of the integer fragment of `Effect.lean`, which has
@@ -53,14 +57,12 @@ where it says "today", it means before step 1.
   (`linitV`); that of the others is before the program starts.
 
 Outside, and rejected by `lunit` (tests in `safecc_tests/Sem.lean`,
-`volOut`): `op=`, `++` and `--` on volatile pointers, volatile
+`volOut`): volatile
 `long double`, anonymous volatile members and volatile parameters; the volatile members of the value of an assignment or of `?:`
 (those of a call's value are read from the object that keeps it, `Ast.derefKept`);
 volatile arrays and structures with an
-initializer in a block, and volatile compound literals; `op=`, `++` and
-`--` where the lvalue has a side effect or reads a volatile object
-(`a[i++] += 1`, `a[v]++`), and the postfix operators on a volatile
-`_Bool`, which the compiler does through temporary objects; `sizeof` of a
+initializer in a block, and volatile compound literals; the postfix operators
+on a volatile `_Bool`, which the compiler does through temporary objects; `sizeof` of a
 volatile object in an integer constant expression; the qualifier before
 the definition of a structure (`volatile struct {...} x;`). An object of
 such a type may be declared; it is an access to it that is not of the
