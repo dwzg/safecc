@@ -469,6 +469,7 @@ tests/Run/volatile_bitfield.c
 tests/Run/volatile_float.c
 tests/Run/volatile_init.c
 tests/Run/volatile_list.c
+tests/Run/volatile_long_double.c
 tests/Run/volatile_ops.c
 tests/Run/volatile_param.c
 tests/Run/volatile_pointer.c
