@@ -1134,7 +1134,7 @@ def elabExpr : Nat → Ast.Expr → E EV
       match assignArith op with
       | some aop =>
         assignOpEV aop false l { r with src := some er } (Sem.formWay (nfVar (← get)) el er)
-          (Sem.bfWay (nfVar (← get)) el er) (placeNm (placeWay (l.volatile && l.bits.isNone) (Sem.formWay (nfVar (← get)) el er)) er)
+          (Sem.bfWay (nfVar (← get)) el er) (placeNm (placeWay (l.volatile && (l.bits.isNone && isInt l.t)) (Sem.formWay (nfVar (← get)) el er)) er)
       | none => err s!"elaboration: unknown assignment operator {op}"
     | .comma a b =>
       let a ← rval (← elabExpr n a)

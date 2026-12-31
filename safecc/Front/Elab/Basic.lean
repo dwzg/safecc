@@ -521,7 +521,7 @@ def placeNm (w : Sem.LvWay) (r : Ast.Expr) : String :=
   | _ => placeName
 
 /-- The way for the name of the object (`placeNm`): the address of a volatile object
-(`vol`) that is not evaluated twice is kept before the right operand is evaluated,
+of integer type (`vol`) that is not evaluated twice is kept before the right operand is evaluated,
 whatever its form (`volatilePlace`). (That of a volatile bit-field is kept as that of any
 bit-field, `bitPlace`.) -/
 def placeWay (vol : Bool) (w : Sem.LvWay) : Sem.LvWay := if vol then .before else w

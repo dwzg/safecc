@@ -1811,8 +1811,30 @@ def stashF (k : FloatKind) : E (Option ((Expr → Expr) × Expr)) := do
     | some (.var c _ _) => return some (fun y => .assign (.float k) (.var c) y, .load (.float k) (.var c))
     | _ => return none
 
-/-- The update of the object of type `t` that the core lvalue `lv` designates,
-for `l op= r` where `l` or `r` has a floating type (§6.5.16.2p3): `fk` is the
+/-- The integer type by which the implementation accesses a volatile object of the
+type `t`, if that is a floating type of which one such access is enough (`Fp.repr`,
+§6.7.3p7). -/
+def fltRepr (t : CType) : Option IntKind :=
+  match t with
+  | .float k => Fp.repr k
+  | _ => none
+
+/-- The value of the object of type `t` that the core lvalue `lv` designates, a
+volatile one if `vol` and `t` is one of `fltRepr`. -/
+def accLoad (vol : Bool) (t : CType) (lv : Expr) : Expr :=
+  match vol, fltRepr t with
+  | true, some rk => .vload (.int rk) lv
+  | _, _ => .load t lv
+
+/-- The store of `x` in the object of type `t` that the core lvalue `lv` designates, as
+`accLoad`. -/
+def accStore (vol : Bool) (t : CType) (lv x : Expr) : Expr :=
+  match vol, fltRepr t with
+  | true, some rk => .vstore (.int rk) lv x
+  | _, _ => .assign t lv x
+
+/-- The update of the object of type `t`, a volatile one if `vol` (`accLoad`), that the
+core lvalue `lv` designates, for `l op= r` where `l` or `r` has a floating type (§6.5.16.2p3): `fk` is the
 common real type (§6.3.1.8p1), and `y` the value of `r` in it. The first
 expression, if any, keeps `y` in the elaborator's own object (`stashF`), and is
 evaluated first; the second reads the object, computes and stores, with no call
@@ -1820,14 +1842,14 @@ of a function of the source. With `post`, for `++` and `--`, the value is the
 old one (§6.5.2.4p2), which is kept instead when it is read; `y` is then a
 constant. `lv` is evaluated twice. Nothing if the unit has no object for the
 value. -/
-def fpUpdate (op : DataModel.ArithOp) (post : Bool) (fk : FloatKind) (t : CType) (lv y : Expr) :
+def fpUpdate (vol : Bool) (op : DataModel.ArithOp) (post : Bool) (fk : FloatKind) (t : CType) (lv y : Expr) :
     E (Option (Option Expr × Expr)) := do
   let some (st, rd) ← stashF fk | return none
-  let cur : Expr := .load t lv
+  let cur : Expr := accLoad vol t lv
   let v ← (if post then fpArith op { e := .comma (st cur) rd, t := t } { e := y, t := .float fk } none none
     else fpArith op { e := cur, t := t } { e := rd, t := .float fk } none none : E EV)
   let x ← convertTo t v "assignment"
-  return some (if post then (none, .comma (.assign t lv x) rd) else (some (st y), .assign t lv x))
+  return some (if post then (none, .comma (accStore vol t lv x) rd) else (some (st y), accStore vol t lv x))
 
 /-- `l op= r` where `l` or `r` has a floating type (§6.5.16.2p3), or `l++` or
 `l--` (`post`), with `l` evaluated once: its address is kept in the object
@@ -1840,7 +1862,7 @@ def fpPlaceOp (op : DataModel.ArithOp) (post before : Bool) (pn : String) (l r :
   | .float fk, some (.var place _ _) =>
     let y ← arithConvC (.float fk) r (r.src.bind (Sem.fcVal dm))
     let pt : CType := .pointer {} l.t
-    let some (st, body) ← fpUpdate op post fk l.t (.deref (.load pt (.var place))) y | return none
+    let some (st, body) ← fpUpdate l.volatile op post fk l.t (.deref (.load pt (.var place))) y | return none
     let put : Expr := .assign pt (.var place) (.addrOf l.e)
     return some { e := if before || post then .comma put (afterPre st body) else afterPre st (.comma put body),
                   t := l.t }
@@ -1860,7 +1882,8 @@ def nfVar (s : St) (x : String) : Option Bool :=
 after `r`, with no call of a function of the source in between, so that it
 designates one object; the elaborator does not do so for one with a volatile
 access (`effectFree`). Otherwise the address of `l` is kept in the elaborator's
-object for it (`fpPlaceOp`). Where neither will do, the address and the
+object for it (`fpPlaceOp`). Both ways read a volatile object once and store it once
+(`accLoad`). Where neither will do, the address and the
 values are kept in temporary ones. `bway` and `pn` are as for `bitPlace`. -/
 def fpAssignOp (op : DataModel.ArithOp) (post : Bool) (l r : EV) (way bway : Sem.LvWay) (pn : String) : E EV := do
   let new (r cur : EV) : E Expr := do convertTo l.t (← arithBinop op cur r) "assignment"
@@ -1879,15 +1902,16 @@ def fpAssignOp (op : DataModel.ArithOp) (post : Bool) (l r : EV) (way bway : Sem
         post (place := ← bitPlace l bway pn) (stash := some (st y)) (first := bway == .before)
     let (stash, r) ← keepRhs r
     return ← bitAssign l (new r) post (place := ← bitPlace l bway pn) (stash := stash) (first := bway == .before)
-  if l.volatile then
+  let guard := (← get).guard
+  if l.volatile && (guard || (fltRepr l.t).isNone) then
     let (stash, r) ← keepRhs r
     return ← volatileUpdate post l stash (new r)
-  if !(← get).guard then
+  if !guard then
     if way == .twice && effectFree l.e then
       let dm := (← get).dm
       let .float fk ← commonType l.t r.t | err "elaboration: fpAssignOp"
       let y ← arithConvC (.float fk) r (r.src.bind (Sem.fcVal dm))
-      if let some (st, body) ← fpUpdate op post fk l.t l.e y then
+      if let some (st, body) ← fpUpdate l.volatile op post fk l.t l.e y then
         return { e := afterPre st body, t := l.t }
     else if way != .none then
       if let some e ← fpPlaceOp op post (way == .before) pn l r then return e
@@ -1898,10 +1922,13 @@ def fpAssignOp (op : DataModel.ArithOp) (post : Bool) (l r : EV) (way bway : Sem
       let dm := (← get).dm
       let .float fk ← commonType l.t r.t | err "elaboration: fpAssignOp"
       let y ← arithConvC (.float fk) r (r.src.bind (Sem.fcVal dm))
-      if let some (st, body) ← fpUpdate op post fk l.t l.e y then
+      if let some (st, body) ← fpUpdate l.volatile op post fk l.t l.e y then
         return { e := afterPre st body, t := l.t }
     else if way != .none then
       if let some e ← fpPlaceOp op post (way == .before) pn l r then return e
+  if l.volatile then
+    let (stash, r) ← keepRhs r
+    return ← volatileUpdate post l stash (new r)
   -- an lvalue without side effects is evaluated twice, after `r`
   -- (for the safe profile, also one that only checks a pointer, `nullGuard`)
   let (pre, lv) ← (if effectFree l.e then pure (none, l.e)
@@ -1918,7 +1945,7 @@ def fpAssignOp (op : DataModel.ArithOp) (post : Bool) (l r : EV) (way bway : Sem
       let dm := (← get).dm
       let .float fk ← commonType l.t r.t | err "elaboration: fpAssignOp"
       let y ← arithConvC (.float fk) r (r.src.bind (Sem.fcVal dm))
-      match ← fpUpdate op false fk l.t lv y with
+      match ← fpUpdate false op false fk l.t lv y with
       | some (st, body) => pure (afterPre st body)
       | none =>
         let (stash, r) ← keepRhs r

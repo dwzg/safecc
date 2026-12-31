@@ -390,9 +390,21 @@ value and no access of the program depends on it. -/
 def vstash (r : Ast.Expr) (vr : Option Bool) (ps : Option Pointer) : Option Pointer :=
   if quietE r && vr == some false then none else ps
 
+/-- The store of `v` in the object of the floating type `t` at `p`, and the value of the
+assignment (§6.5.16p3): for a volatile object (`vq`) one access, and the value stored
+(`vasgnP`); otherwise the value of the object after it. -/
+def fput (vq : Bool) (t : CType) (m : Mem) (p : Pointer) (v : SV) : Except UB (SV × Mem) :=
+  if vq then vasgnP dm σ t m p v
+  else do
+    let m' ← pstore dm σ m t p (match t with
+      | .int k => v.conv dm k
+      | _ => v)
+    let w ← lconv dm σ m' (some (.lv t {})) (.ptr p)
+    pure (w, m')
+
 /-- The last step of `E1 op= E2` of operands of the arithmetic types `t` and
-`tr`, one of them a floating type (§6.5.16.2p3), on the object at `p`, which
-`E1` gave with the accesses `fl`, and the value `y` of `E2` in the common real
+`tr`, one of them a floating type (§6.5.16.2p3), on the object at `p`, a volatile one if
+`vq`, which `E1` gave with the accesses `fl`, and the value `y` of `E2` in the common real
 type (§6.3.1.8p1), which `E2` gave with the accesses `fr`: the old value is
 read from the object, and the result, converted to the type of `E1`
 (§6.5.16.1p2, §6.3.1.4p1, §6.3.1.5p1), stored in it.
@@ -401,20 +413,15 @@ read from the object, and the result, converted to the type of `E1`
   its accesses, `fl`, count once, and the `p++` of `*p++ += e` is no second
   access to `p`. Nor may the store touch a modification that is pending
   (`qstore`, §6.5.16p3). -/
-def fpStep (l r : Ast.Expr) (op : Ast.BinOp) (t tr : CType) (p : SV) (fl : BFoot) (y : SV) (fr : BFoot) :
+def fpStep (vq : Bool) (l r : Ast.Expr) (op : Ast.BinOp) (t tr : CType) (p : SV) (fl : BFoot) (y : SV) (fr : BFoot) :
     Mem → Except Err (SV × Mem × BFoot) :=
   let k := fcomTy t tr
   qstore dm σ t false (fun m => pure (p, m, fl))
     (ptrConvRun dm (σ.fpAt dm (.binary op l r)) t (some (.rv (.float k)))
       (fpBin dm (σ.fpAt dm (.binary op l r)).fst (σ.fpAt dm l).fst (σ.fpAt dm l).fst k (fbinOp op k)
         t (.float k)
-        (fun m => qconvN dm σ (some (.lv t {})) (p, m, {})) (fun m => pure (y, m, fr))))
-    (fun m2 p v => do
-      let m' ← pstore dm σ m2 t p (match t with
-        | .int k => v.conv dm k
-        | _ => v)
-      let w ← lconv dm σ m' (some (.lv t {})) (.ptr p)
-      pure (w, m'))
+        (fun m => qconvN dm σ (some (.lv t ⟨false, vq⟩)) (p, m, {})) (fun m => pure (y, m, fr))))
+    (fput dm σ vq t)
 
 /-- `E1 op= E2` of operands of the arithmetic types `t` and `tr`, one of
 them a floating type (§6.5.16.2p3), by `r1`, which gives the object that
@@ -428,13 +435,13 @@ them a floating type (§6.5.16.2p3), by `r1`, which gives the object that
   and the result is stored there (`fpStep`). So the object that is read is
   the one that is stored, whatever `E2` changes, and a function that `E2`
   calls does not run between the read and the store (§6.5.16.2p3). -/
-def fpAsg (ps : Pointer) (l r : Ast.Expr) (op : Ast.BinOp) (t tr : CType)
+def fpAsg (vq : Bool) (ps : Pointer) (l r : Ast.Expr) (op : Ast.BinOp) (t tr : CType)
     (r1 rr : Mem → Except Err (SV × Mem × BFoot)) : Mem → Except Err (SV × Mem × BFoot) := fun m => do
   let k := fcomTy t tr
   let (y, m1, fr) ← fpConv dm (σ.fpAt dm r).fst (.float k) tr rr m
   let m2 ← lift (stash dm k m1 ps y.toBits)
   let (p, m3, fl) ← r1 m2
-  fpStep dm σ l r op t tr p fl y fr m3
+  fpStep dm σ vq l r op t tr p fl y fr m3
 
 /-- The object of type `t` that `r1` gives, whose address the implementation
 keeps in its own object at `pp` (`Ast.valueDecls`), and through which it reads
@@ -477,7 +484,7 @@ def qvupdBy (twice : Bool) (pp stash : Option Pointer) (k : IntKind) (aop : Data
 `E2` (`LvWay.after`), and its address kept (`addrKept`). An `E1` of that form
 stores nothing but identifiers of the program, so it leaves the value of `E2` in
 the object at `ps` as it is, and the check that it is there never fails. -/
-def fpAsgP (ps pp : Pointer) (l r : Ast.Expr) (op : Ast.BinOp) (t tr : CType)
+def fpAsgP (vq : Bool) (ps pp : Pointer) (l r : Ast.Expr) (op : Ast.BinOp) (t tr : CType)
     (r1 rr : Mem → Except Err (SV × Mem × BFoot)) : Mem → Except Err (SV × Mem × BFoot) := fun m => do
   let k := fcomTy t tr
   let (y, m1, fr) ← fpConv dm (σ.fpAt dm r).fst (.float k) tr rr m
@@ -485,13 +492,13 @@ def fpAsgP (ps pp : Pointer) (l r : Ast.Expr) (op : Ast.BinOp) (t tr : CType)
   let (p, m3, fl) ← addrKept dm σ pp t r1 m2
   let z ← lift (unstash dm k m3 ps)
   if z ≠ (y.toBits : Int) then throw .clobbered
-  fpStep dm σ l r op t tr p fl y fr m3
+  fpStep dm σ vq l r op t tr p fl y fr m3
 
 /-- As `fpAsgP`, where `E1` is evaluated before `E2` (`LvWay.before`): so what
 `E1` calls runs before the value of `E2` is kept, and `E2` leaves the address in
 the object at `pp` as it is (`Elab.placeNm`), and the check that it is there never
 fails. -/
-def fpAsgL (ps pp : Pointer) (l r : Ast.Expr) (op : Ast.BinOp) (t tr : CType)
+def fpAsgL (vq : Bool) (ps pp : Pointer) (l r : Ast.Expr) (op : Ast.BinOp) (t tr : CType)
     (r1 rr : Mem → Except Err (SV × Mem × BFoot)) : Mem → Except Err (SV × Mem × BFoot) := fun m => do
   let k := fcomTy t tr
   let (p, m1, fl) ← addrKept dm σ pp t r1 m
@@ -499,17 +506,17 @@ def fpAsgL (ps pp : Pointer) (l r : Ast.Expr) (op : Ast.BinOp) (t tr : CType)
   let m3 ← lift (stash dm k m2 ps y.toBits)
   let q ← lift (readPtr dm m3 pp)
   if q ≠ p.toPtr then throw .clobbered
-  fpStep dm σ l r op t tr p fl y fr m3
+  fpStep dm σ vq l r op t tr p fl y fr m3
 
 /-- `E1 op= E2` with an operand of a floating type, by the way `w` in which the
-implementation finds the object (`lvWay`), which decides the order of the
+implementation finds the object (`lvWay`), a volatile one if `vq`, which decides the order of the
 evaluations of `E1` and `E2` where C leaves it open (§6.5.16p3). -/
-def fpAsgBy (w : LvWay) (ps : Pointer) (pp : Option Pointer) (l r : Ast.Expr) (op : Ast.BinOp) (t tr : CType)
+def fpAsgBy (vq : Bool) (w : LvWay) (ps : Pointer) (pp : Option Pointer) (l r : Ast.Expr) (op : Ast.BinOp) (t tr : CType)
     (r1 rr : Mem → Except Err (SV × Mem × BFoot)) : Mem → Except Err (SV × Mem × BFoot) :=
   match w, pp with
-  | .twice, _ => fpAsg dm σ ps l r op t tr r1 rr
-  | .after, some pp => fpAsgP dm σ ps pp l r op t tr r1 rr
-  | .before, some pp => fpAsgL dm σ ps pp l r op t tr r1 rr
+  | .twice, _ => fpAsg dm σ vq ps l r op t tr r1 rr
+  | .after, some pp => fpAsgP dm σ vq ps pp l r op t tr r1 rr
+  | .before, some pp => fpAsgL dm σ vq ps pp l r op t tr r1 rr
   | _, _ => fun m => pure (.int 0, m, {})
 
 /-- The constant 1 that `++E` adds to `E` (§6.5.3.1p2). -/
@@ -519,12 +526,12 @@ def oneE : Ast.Expr := .const (.int 1 .int)
 `E1`, `l`, gave, as for `E1 op= 1` (§6.5.2.4p2, `fpStep`): the old value is read,
 and the implementation keeps it in its own object at `ps` (`stashPtr`) before it
 computes. -/
-def fpPostNew (ps : Pointer) (l : Ast.Expr) (op : Ast.BinOp) (k : FloatKind) (p : SV) :
+def fpPostNew (vq : Bool) (ps : Pointer) (l : Ast.Expr) (op : Ast.BinOp) (k : FloatKind) (p : SV) :
     Mem → Except Err (SV × Mem × BFoot) :=
   ptrConvRun dm (σ.fpAt dm (.binary op l oneE)) (.float k) (some (.rv (.float k)))
     (fpBin dm (σ.fpAt dm (.binary op l oneE)).fst (σ.fpAt dm l).fst (σ.fpAt dm l).fst k (fbinOp op k) (.float k) (.float k)
       (fun m => do
-        let (y, m1, f) ← qconvN dm σ (some (.lv (.float k) {})) (p, m, {})
+        let (y, m1, f) ← qconvN dm σ (some (.lv (.float k) ⟨false, vq⟩)) (p, m, {})
         let m2 ← lift (stash dm k m1 ps y.toBits)
         pure (y, m2, f))
       (fpConv dm (σ.fpAt dm oneE).fst (.float k) (.int .int) fun m => pure (.int 1, m, {})))
@@ -535,31 +542,28 @@ of the floating type `k` at `p`, which `E1`, `l`, gave with the accesses `fl`
 The implementation reads the old value, which it kept in its own object at `ps`,
 after the store. The check that it is there never fails, as no program
 designates that object. -/
-def fpPostStep (ps : Pointer) (l : Ast.Expr) (op : Ast.BinOp) (k : FloatKind) (p : SV) (fl : BFoot) :
+def fpPostStep (vq : Bool) (ps : Pointer) (l : Ast.Expr) (op : Ast.BinOp) (k : FloatKind) (p : SV) (fl : BFoot) :
     Mem → Except Err (SV × Mem × BFoot) := fun m => do
-  let (y, _, _) ← qconvN dm σ (some (.lv (.float k) {})) (p, m, {})
-  let (_, m1, f) ← qstore dm σ (.float k) false (fun m => pure (p, m, fl)) (fpPostNew dm σ ps l op k p)
-    (fun m2 p v => do
-      let m' ← pstore dm σ m2 (.float k) p v
-      let w ← lconv dm σ m' (some (.lv (.float k) {})) (.ptr p)
-      pure (w, m')) m
+  let (y, _, _) ← qconvN dm σ (some (.lv (.float k) ⟨false, vq⟩)) (p, m, {})
+  let (_, m1, f) ← qstore dm σ (.float k) false (fun m => pure (p, m, fl)) (fpPostNew dm σ vq ps l op k p)
+    (fput dm σ vq (.float k)) m
   let z ← lift (unstash dm k m1 ps)
   if z ≠ (y.toBits : Int) then throw .clobbered
   pure (.flt k y.toBits, m1, f)
 
 /-- `E1++` or `E1--` on an object of the floating type `k` that `r1` gives
-(§6.5.2.4p2, `fpPostStep`), by the way `w` in which the implementation finds it
+(§6.5.2.4p2, `fpPostStep`), a volatile one if `vq`, by the way `w` in which the implementation finds it
 (`lvWay`). -/
-def fpPostBy (w : LvWay) (ps : Pointer) (pp : Option Pointer) (l : Ast.Expr) (op : Ast.BinOp) (k : FloatKind)
+def fpPostBy (vq : Bool) (w : LvWay) (ps : Pointer) (pp : Option Pointer) (l : Ast.Expr) (op : Ast.BinOp) (k : FloatKind)
     (r1 : Mem → Except Err (SV × Mem × BFoot)) : Mem → Except Err (SV × Mem × BFoot) := fun m =>
   match w, pp with
   | .twice, _ => do
     let (p, m1, fl) ← r1 m
-    fpPostStep dm σ ps l op k p fl m1
+    fpPostStep dm σ vq ps l op k p fl m1
   | .none, _ | _, none => pure (.int 0, m, {})
   | _, some pp => do
     let (p, m1, fl) ← addrKept dm σ pp (.float k) r1 m
-    fpPostStep dm σ ps l op k p fl m1
+    fpPostStep dm σ vq ps l op k p fl m1
 
 /-- The type of an assignment `E1 = E2` or `E1 op= E2`, of the operator `aop`, to
 the bit-field `b` (§6.5.16p3, §6.3.1.1p2), if there is one, whose right operand
@@ -1004,7 +1008,7 @@ def qty : Ast.Expr → Option Cl
             some (.rv (.int k))
           else none
         | _ => none
-      | some aop, some (.lv (.float k) ⟨false, false⟩), some cr =>
+      | some aop, some (.lv (.float k) ⟨false, _⟩), some cr =>
         if fasgOk σ l r (volIn l) (placeFor σ l r).isSome (stashPtr σ (fcomTy (.float k) cr.vt)).isSome aop
             (.float k) cr.vt then
           some (.rv (.float k))
@@ -1023,7 +1027,7 @@ def qty : Ast.Expr → Option Cl
     | some (.lv (.int k) ⟨false, vq⟩) =>
       if !vq || volOk l (volIn l) (placePtr σ).isSome then some (.rv (.int k)) else none
     -- `E += 1` and `E -= 1` (§6.5.3.1p2)
-    | some (.lv (.float k) ⟨false, false⟩) =>
+    | some (.lv (.float k) ⟨false, _⟩) =>
       if (stashPtr σ k).isSome && decide (lvWay σ l oneE (volIn l) (placePtr σ).isSome ≠ .none) then
         some (.rv (.float k)) else none
     | some (.lv (.pointer q t) ⟨false, false⟩) => if objTy σ.tags t then some (.rv (.pointer q t)) else none
@@ -1040,7 +1044,7 @@ def qty : Ast.Expr → Option Cl
       -- on a volatile object, not of type `_Bool`: the implementation
       -- computes the old value from the new one
       if !vq || volOk l (volIn l) (placePtr σ).isSome && k != .bool then some (.rv (.int k)) else none
-    | some (.lv (.float k) ⟨false, false⟩) =>
+    | some (.lv (.float k) ⟨false, _⟩) =>
       if (stashPtr σ k).isSome && decide (lvWay σ l oneE (volIn l) (placePtr σ).isSome ≠ .none) then
         some (.rv (.float k)) else none
     | some (.lv (.pointer q t) ⟨false, false⟩) => if objTy σ.tags t then some (.rv (.pointer q t)) else none
@@ -1516,7 +1520,7 @@ def qrun (m : Mem) : Ast.Expr → Except Err (SV × Mem × BFoot)
       else if fltConv t (((qty dm σ r).map Cl.vt).getD (.int .int)) then
         match stashPtr σ (fcomTy t (((qty dm σ r).map Cl.vt).getD (.int .int))) with
         | some ps =>
-          fpAsgBy dm σ (lvWay σ l r (volIn dm σ l) (placeFor σ l r).isSome) ps (placeFor σ l r) l r
+          fpAsgBy dm σ q.volatile (lvWay σ l r (volIn dm σ l) (placeFor σ l r).isSome) ps (placeFor σ l r) l r
             (binOf ((compoundOf op).getD .add)) t (((qty dm σ r).map Cl.vt).getD (.int .int))
             (fun m => qrun m l) (fun m => qrun m r >>= qconvN dm σ (qty dm σ r)) m
         | none => pure (.int 0, m, {})
@@ -1594,7 +1598,7 @@ def qrun (m : Mem) : Ast.Expr → Except Err (SV × Mem × BFoot)
         -- `E += 1` or `E -= 1` (§6.5.3.1p2)
         match stashPtr σ (fcomTy t (.int .int)) with
         | some ps =>
-          fpAsgBy dm σ (lvWay σ l oneE (volIn dm σ l) (placePtr σ).isSome) ps (placePtr σ) l oneE
+          fpAsgBy dm σ q.volatile (lvWay σ l oneE (volIn dm σ l) (placePtr σ).isSome) ps (placePtr σ) l oneE
             (binOf (if dec then .sub else .add)) t (.int .int) (fun m => qrun m l) (fun m => pure (.int 1, m, {})) m
         | none => pure (.int 0, m, {})
       else
@@ -1633,7 +1637,7 @@ def qrun (m : Mem) : Ast.Expr → Except Err (SV × Mem × BFoot)
         -- the old value, and `E += 1` or `E -= 1` (§6.5.2.4p2)
         match stashPtr σ k with
         | some ps =>
-          fpPostBy dm σ (lvWay σ l oneE (volIn dm σ l) (placePtr σ).isSome) ps (placePtr σ) l
+          fpPostBy dm σ q.volatile (lvWay σ l oneE (volIn dm σ l) (placePtr σ).isSome) ps (placePtr σ) l
             (binOf (if dec then .sub else .add)) k (fun m => qrun m l) m
         | none => pure (.int 0, m, {})
       | _ =>

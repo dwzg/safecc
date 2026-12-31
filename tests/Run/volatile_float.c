@@ -1,5 +1,6 @@
 /* Volatile objects of type float and double (C17 6.7.3p7): read, assigned, initialized,
-   as members and elements and through pointers; the value of an assignment is the value
+   as members and elements and through pointers; op=, ++ and --, also where the lvalue
+   has a side effect; the value of an assignment is the value
    stored, which is not read back (6.5.16p3). */
 typedef volatile float vf;
 struct sensor { int id; vf value; volatile double sum; };
@@ -27,6 +28,14 @@ int main(void) {
   r += level ? 1 : 0;
   r += !(total < 0);
   r += level > 3 && level < 4;                        /* 39 */
-  int n = level; r += n;                              /* 42 */
+  last = level = 3.75f;
+  level += 1; level--; --level; level *= 2;
+  double w = window[0]++ + window[1]--;               /* 0.5 + 1.5 */
+  int i = 0;
+  window[i++] -= 0.25; total = window[i] / 0.25;      /* 1.25, 2 */
+  struct sensor *s = bank; (s++)->value /= 3;         /* 0.5 */
+  r += level == (last - 1) * 2 && w == 2;             /* 40 */
+  r += window[0] == 1.25 && i == 1 && total == 2;     /* 41 */
+  r += bank[0].value == 0.5f && s == &bank[1];        /* 42 */
   return r;
 }

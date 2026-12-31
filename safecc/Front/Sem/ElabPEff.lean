@@ -1855,16 +1855,16 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
           simp only [Bool.and_eq_true, Bool.not_eq_true'] at hfa
           obtain ⟨rfl, hfa⟩ := hfa
           rw [← hvt] at hfa
-          exact elab_fltAsg hs hc (fun e n' _ => elab_peff hs hc e n') ha hop haop hpl hpr hfa he
+          exact elab_fltAsg hs hc (fun e n' _ => elab_peff hs hc e n') ha hop haop (vq := false) nofun hpl hpr hfa he
         · cases ht
       · -- an object of a floating type (§6.5.16.2p2, p3)
-        rename_i aop k cr haop hpl hpr
+        rename_i aop k _ cr haop hpl hpr
         split at ht
         rotate_left
         · cases ht
         rename_i hfa
         cases ht
-        exact elab_fltAsg hs hc (fun e n' _ => elab_peff hs hc e n') ha hop haop hpl hpr hfa he
+        exact elab_fltAsg hs hc (fun e n' _ => elab_peff hs hc e n') ha hop haop (fltRepr_vol (qty_wf l hpl).2) hpl hpr hfa he
       · rename_i aop q t' cr haop hpl hpr
         split at ht
         · rename_i has
@@ -1946,14 +1946,14 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
         simpa [qrun, qstore_qmap, hpl, fltTyp, qupd, arithE, DataModel.ArithOp.isShift, SV.toInt_int, pure, Except.pure]
           using hx
     · -- an object of a floating type: `E += 1` or `E -= 1` (§6.5.3.1p2)
-      rename_i k hpl
+      rename_i k _ hpl
       split at ht
       rotate_left
       · cases ht
       rename_i hpu
       cases ht
       simp only [Bool.and_eq_true, decide_eq_true_eq] at hpu
-      exact elab_fltPre hs hc (fun e n' _ => elab_peff hs hc e n') ha hpl hpu.1 hpu.2 he
+      exact elab_fltPre hs hc (fun e n' _ => elab_peff hs hc e n') ha (fltRepr_vol (qty_wf l hpl).2) hpl hpu.1 hpu.2 he
     · rename_i q t' hpl
       simp only [Option.ite_none_right_eq_some, Option.some.injEq] at ht
       obtain ⟨hot, rfl⟩ := ht
@@ -2078,14 +2078,14 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
           using hx
     · -- an object of a floating type: its old value, and `E += 1` or
       -- `E -= 1` (§6.5.2.4p2)
-      rename_i k hpl
+      rename_i k _ hpl
       split at ht
       rotate_left
       · cases ht
       rename_i hpu
       cases ht
       simp only [Bool.and_eq_true, decide_eq_true_eq] at hpu
-      exact elab_fltPost hs hc (fun e n' _ => elab_peff hs hc e n') ha hpl hpu.1 hpu.2 he
+      exact elab_fltPost hs hc (fun e n' _ => elab_peff hs hc e n') ha (fltRepr_vol (qty_wf l hpl).2) hpl hpu.1 hpu.2 he
     · rename_i q t' hpl
       simp only [Option.ite_none_right_eq_some, Option.some.injEq] at ht
       obtain ⟨hot, rfl⟩ := ht

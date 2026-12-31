@@ -793,11 +793,18 @@ theorem aggVal_eq (m : FMem) (o : Nat) (t : CType) (v : SV) :
     aggVal dm σ m o t v = Sem.aggVal dm σ m.mem o t v := by
   unfold aggVal Sem.aggVal; simp only [FMem.decodePtr_eq]; rfl
 
-theorem fpStep_eq (l r : Ast.Expr) (op : Ast.BinOp) (t tr : CType) (p : SV) (fl : BFoot) (y : SV) (fr : BFoot) :
-    Sim (fpStep dm σ fs l r op t tr p fl y fr) (Sem.fpStep dm σ l r op t tr p fl y fr) := by
+theorem fput_eq (vq : Bool) (t : CType) (m : FMem) (p : Pointer) (v : SV) :
+    (fput dm σ vq t m p v).map c2 = Sem.fput dm σ vq t m.mem p v := by
+  unfold fput Sem.fput
+  split
+  · exact vasgnP_eq ..
+  · exact storeAt_eq t m p v
+
+theorem fpStep_eq (vq : Bool) (l r : Ast.Expr) (op : Ast.BinOp) (t tr : CType) (p : SV) (fl : BFoot) (y : SV) (fr : BFoot) :
+    Sim (fpStep dm σ fs vq l r op t tr p fl y fr) (Sem.fpStep dm σ vq l r op t tr p fl y fr) := by
   unfold fpStep Sem.fpStep
   exact qstore_eq _ _ (fun _ => rfl)
-    (ptrConvRun_eq _ _ (fpBin_eq _ _ _ _ _ _ _ (fun _ => qconvN_eq ..) fun _ => rfl)) (storeAt_eq t)
+    (ptrConvRun_eq _ _ (fpBin_eq _ _ _ _ _ _ _ (fun _ => qconvN_eq ..) fun _ => rfl)) (fput_eq vq t)
 
 theorem stash_eq (k : FloatKind) (m : FMem) (p : Pointer) (b : Nat) :
     (stash dm k m p b).map FMem.mem = Sem.stash dm k m.mem p b := by
@@ -810,11 +817,11 @@ theorem unstash_eq (k : FloatKind) (m : FMem) (p : Pointer) : unstash dm k m p =
   unfold unstash Sem.unstash
   simp only [readFlt_eq, readInt_eq]
 
-theorem fpAsg_eq (ps : Pointer) (l r : Ast.Expr) (op : Ast.BinOp) (t tr : CType) {rF r' sF s}
+theorem fpAsg_eq (vq : Bool) (ps : Pointer) (l r : Ast.Expr) (op : Ast.BinOp) (t tr : CType) {rF r' sF s}
     (h : Sim rF r') (h' : Sim sF s) :
-    Sim (fpAsg dm σ fs ps l r op t tr rF sF) (Sem.fpAsg dm σ ps l r op t tr r' s) := fun m =>
+    Sim (fpAsg dm σ fs vq ps l r op t tr rF sF) (Sem.fpAsg dm σ vq ps l r op t tr r' s) := fun m =>
   bindM (fpConv_eq _ _ _ h' m) fun ⟨_, _, _⟩ => bindM (liftM (stash_eq ..)) fun m2 =>
-    bindM (h m2) fun ⟨_, m3, _⟩ => fpStep_eq _ _ _ _ _ _ _ _ _ m3
+    bindM (h m2) fun ⟨_, m3, _⟩ => fpStep_eq _ _ _ _ _ _ _ _ _ _ m3
 
 theorem addrKept_eq (pp : Pointer) (t : CType) {rF r'} (h : Sim rF r') :
     Sim (addrKept dm σ pp t rF) (Sem.addrKept dm σ pp t r') := fun m => by
@@ -841,33 +848,33 @@ theorem qvupdBy_eq (tw : Bool) (pp st : Option Pointer) (k : IntKind) (aop : Dat
     | exact qvupdL_eq _ _ _ _ _ _ h h'
     | exact fun _ => rfl
 
-theorem fpAsgP_eq (ps pp : Pointer) (l r : Ast.Expr) (op : Ast.BinOp) (t tr : CType) {rF r' sF s}
+theorem fpAsgP_eq (vq : Bool) (ps pp : Pointer) (l r : Ast.Expr) (op : Ast.BinOp) (t tr : CType) {rF r' sF s}
     (h : Sim rF r') (h' : Sim sF s) :
-    Sim (fpAsgP dm σ fs ps pp l r op t tr rF sF) (Sem.fpAsgP dm σ ps pp l r op t tr r' s) := fun m => by
+    Sim (fpAsgP dm σ fs vq ps pp l r op t tr rF sF) (Sem.fpAsgP dm σ vq ps pp l r op t tr r' s) := fun m => by
   refine bindM (fpConv_eq _ _ _ h' m) fun ⟨_, _, _⟩ => bindM (liftM (stash_eq ..)) fun m2 =>
     bindM (addrKept_eq pp t h m2) fun ⟨_, m3, _⟩ => bind0 (by simp only [unstash_eq]) fun z => ?_
   dsimp only
   split
   · rfl
-  · exact fpStep_eq _ _ _ _ _ _ _ _ _ m3
+  · exact fpStep_eq _ _ _ _ _ _ _ _ _ _ m3
 
-theorem fpAsgL_eq (ps pp : Pointer) (l r : Ast.Expr) (op : Ast.BinOp) (t tr : CType) {rF r' sF s}
+theorem fpAsgL_eq (vq : Bool) (ps pp : Pointer) (l r : Ast.Expr) (op : Ast.BinOp) (t tr : CType) {rF r' sF s}
     (h : Sim rF r') (h' : Sim sF s) :
-    Sim (fpAsgL dm σ fs ps pp l r op t tr rF sF) (Sem.fpAsgL dm σ ps pp l r op t tr r' s) := fun m => by
+    Sim (fpAsgL dm σ fs vq ps pp l r op t tr rF sF) (Sem.fpAsgL dm σ vq ps pp l r op t tr r' s) := fun m => by
   refine bindM (addrKept_eq pp t h m) fun ⟨_, m1, _⟩ => bindM (fpConv_eq _ _ _ h' m1) fun ⟨_, _, _⟩ =>
     bindM (liftM (stash_eq ..)) fun m3 => bind0 (by simp only [readPtr_eq]) fun q => ?_
   dsimp only
   split
   · rfl
-  · exact fpStep_eq _ _ _ _ _ _ _ _ _ m3
+  · exact fpStep_eq _ _ _ _ _ _ _ _ _ _ m3
 
-theorem fpAsgBy_eq (w : LvWay) (ps : Pointer) (pp : Option Pointer) (l r : Ast.Expr) (op : Ast.BinOp) (t tr : CType)
+theorem fpAsgBy_eq (vq : Bool) (w : LvWay) (ps : Pointer) (pp : Option Pointer) (l r : Ast.Expr) (op : Ast.BinOp) (t tr : CType)
     {rF r' sF s} (h : Sim rF r') (h' : Sim sF s) :
-    Sim (fpAsgBy dm σ fs w ps pp l r op t tr rF sF) (Sem.fpAsgBy dm σ w ps pp l r op t tr r' s) := by
+    Sim (fpAsgBy dm σ fs vq w ps pp l r op t tr rF sF) (Sem.fpAsgBy dm σ vq w ps pp l r op t tr r' s) := by
   cases w <;> cases pp <;> first
-    | exact fpAsg_eq _ _ _ _ _ _ h h'
-    | exact fpAsgP_eq _ _ _ _ _ _ _ h h'
-    | exact fpAsgL_eq _ _ _ _ _ _ _ h h'
+    | exact fpAsg_eq _ _ _ _ _ _ _ h h'
+    | exact fpAsgP_eq _ _ _ _ _ _ _ _ h h'
+    | exact fpAsgL_eq _ _ _ _ _ _ _ _ h h'
     | exact fun _ => rfl
 
 theorem bfRhs_eq (b : BitF) (e : Ast.Expr) (k : Option Cl) {rF r} (h : Sim rF r) :
@@ -915,36 +922,36 @@ theorem qbfUpdF_eq (w : LvWay) (b : BitF) (ps pf : Pointer) (pp : Option Pointer
       exact qbfPlacedL_eq _ _ (fun _ _ => stash_eq ..) h h' fun hx =>
         qbfStoreR_eq _ _ hx (qbfNewF_eq b pf l r op k _ _ (qbfGet_eq _ hx))
 
-theorem fpPostNew_eq (ps : Pointer) (l : Ast.Expr) (op : Ast.BinOp) (k : FloatKind) (p : SV) :
-    Sim (fpPostNew dm σ fs ps l op k p) (Sem.fpPostNew dm σ ps l op k p) := by
+theorem fpPostNew_eq (vq : Bool) (ps : Pointer) (l : Ast.Expr) (op : Ast.BinOp) (k : FloatKind) (p : SV) :
+    Sim (fpPostNew dm σ fs vq ps l op k p) (Sem.fpPostNew dm σ vq ps l op k p) := by
   unfold fpPostNew Sem.fpPostNew
   exact ptrConvRun_eq _ _ (fpBin_eq _ _ _ _ _ _ _
     (fun m => bindM (qconvN_eq ..) fun ⟨_, _, _⟩ => bindM (liftM (stash_eq ..)) fun _ => rfl)
     (fpConv_eq _ _ _ fun _ => rfl))
 
-theorem fpPostStep_eq (ps : Pointer) (l : Ast.Expr) (op : Ast.BinOp) (k : FloatKind) (p : SV) (fl : BFoot) :
-    Sim (fpPostStep dm σ fs ps l op k p fl) (Sem.fpPostStep dm σ ps l op k p fl) := fun m => by
-  have h0 : (qconvN dm σ (some (.lv (.float k) {})) (p, m, {})).map c3 =
-      Sem.qconvN dm σ (some (.lv (.float k) {})) (p, m.mem, {}) := qconvN_eq ..
+theorem fpPostStep_eq (vq : Bool) (ps : Pointer) (l : Ast.Expr) (op : Ast.BinOp) (k : FloatKind) (p : SV) (fl : BFoot) :
+    Sim (fpPostStep dm σ fs vq ps l op k p fl) (Sem.fpPostStep dm σ vq ps l op k p fl) := fun m => by
+  have h0 : (qconvN dm σ (some (.lv (.float k) ⟨false, vq⟩)) (p, m, {})).map c3 =
+      Sem.qconvN dm σ (some (.lv (.float k) ⟨false, vq⟩)) (p, m.mem, {}) := qconvN_eq ..
   unfold fpPostStep Sem.fpPostStep
   rw [← h0]
-  rcases qconvN dm σ (some (.lv (.float k) {})) (p, m, {}) with _ | ⟨y, m0, f0⟩
+  rcases qconvN dm σ (some (.lv (.float k) ⟨false, vq⟩)) (p, m, {}) with _ | ⟨y, m0, f0⟩
   · rfl
   rw [mapOk, okBind, okBind]
-  refine bindM (c1 := c3) (qstore_eq (.float k) false (fun _ => rfl) (fpPostNew_eq ps l op k p)
-    (fun _ _ _ => bindM (pstore_eq ..) fun _ => bind0 (lconv_eq ..) fun _ => rfl) m) fun ⟨_, m1, _⟩ => ?_
+  refine bindM (c1 := c3) (qstore_eq (.float k) false (fun _ => rfl) (fpPostNew_eq vq ps l op k p)
+    (fput_eq vq _) m) fun ⟨_, m1, _⟩ => ?_
   refine bind0 (by simp only [unstash_eq]) fun z => ?_
   dsimp only
   split <;> rfl
 
-theorem fpPostBy_eq (w : LvWay) (ps : Pointer) (pp : Option Pointer) (l : Ast.Expr) (op : Ast.BinOp) (k : FloatKind)
+theorem fpPostBy_eq (vq : Bool) (w : LvWay) (ps : Pointer) (pp : Option Pointer) (l : Ast.Expr) (op : Ast.BinOp) (k : FloatKind)
     {rF r'} (h : Sim rF r') :
-    Sim (fpPostBy dm σ fs w ps pp l op k rF) (Sem.fpPostBy dm σ w ps pp l op k r') := fun m => by
-  have h1 : ∀ pp, (addrKept dm σ pp (.float k) rF m >>= fun x => fpPostStep dm σ fs ps l op k x.1 x.2.2 x.2.1).map c3 =
-      (Sem.addrKept dm σ pp (.float k) r' m.mem >>= fun x => Sem.fpPostStep dm σ ps l op k x.1 x.2.2 x.2.1) :=
-    fun pp => bindM (addrKept_eq pp _ h m) fun ⟨_, m1, _⟩ => fpPostStep_eq _ _ _ _ _ _ m1
+    Sim (fpPostBy dm σ fs vq w ps pp l op k rF) (Sem.fpPostBy dm σ vq w ps pp l op k r') := fun m => by
+  have h1 : ∀ pp, (addrKept dm σ pp (.float k) rF m >>= fun x => fpPostStep dm σ fs vq ps l op k x.1 x.2.2 x.2.1).map c3 =
+      (Sem.addrKept dm σ pp (.float k) r' m.mem >>= fun x => Sem.fpPostStep dm σ vq ps l op k x.1 x.2.2 x.2.1) :=
+    fun pp => bindM (addrKept_eq pp _ h m) fun ⟨_, m1, _⟩ => fpPostStep_eq _ _ _ _ _ _ _ m1
   cases w with
-  | twice => exact bindM (h m) fun ⟨_, m1, _⟩ => fpPostStep_eq ps l op k _ _ m1
+  | twice => exact bindM (h m) fun ⟨_, m1, _⟩ => fpPostStep_eq vq ps l op k _ _ m1
   | none => cases pp <;> rfl
   | after => cases pp with
     | none => rfl
@@ -1418,7 +1425,7 @@ theorem qrun_eq (hc : CallsEq c σ.call) : ∀ (e : Ast.Expr) (m : FMem),
           split
           · cases stashPtr σ _ with
             | none => rfl
-            | some ps => exact fpAsgBy_eq _ _ _ _ _ _ _ _ (E! l) (val_eq _ _) m
+            | some ps => exact fpAsgBy_eq _ _ _ _ _ _ _ _ _ (E! l) (val_eq _ _) m
           · exact qstore_eq _ _ (E! l) (val_eq _ _) (fun _ _ _ => qupd_eq ..) m
   | .postfix dec l, m => by
     simp only [qrun, Sem.qrun]
@@ -1437,7 +1444,7 @@ theorem qrun_eq (hc : CallsEq c σ.call) : ∀ (e : Ast.Expr) (m : FMem),
             dsimp only
             cases stashPtr σ k with
             | none => rfl
-            | some ps => exact fpPostBy_eq _ _ _ _ _ _ (E! l) m
+            | some ps => exact fpPostBy_eq _ _ _ _ _ _ _ (E! l) m
           | _ => exact qstore_eq _ _ (E! l) (val_eq _ _) (fun _ _ _ => qupd_eq ..) m
   | .compound (.mk _ d) items b, m => by
     simp only [qrun, Sem.qrun]
@@ -1469,7 +1476,7 @@ theorem qrun_eq (hc : CallsEq c σ.call) : ∀ (e : Ast.Expr) (m : FMem),
           split
           · cases stashPtr σ _ with
             | none => rfl
-            | some ps => exact fpAsgBy_eq _ _ _ _ _ _ _ _ (E! l) (N! r) m
+            | some ps => exact fpAsgBy_eq _ _ _ _ _ _ _ _ _ (E! l) (N! r) m
           · exact qstore_eq _ _ (E! l) (N! r) (fun _ _ _ => qupd_eq ..) m
 termination_by e => (sizeOf e, 0)
 decreasing_by all_goals (simp_wf; first | omega | (apply Prod.Lex.left; omega) | (simp only [Prod.lex_def]; omega))

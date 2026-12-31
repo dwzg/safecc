@@ -5835,28 +5835,31 @@ body:
 kind: def
 universes: []
 axioms: Classical.choice, Quot.sound, propext
-type-digest: 0ee54353100f5de14e38c1c51f87b8f3c08dae360953dc4606ba7628a664dd44
-body-digest: 5911e5297d1f98b5fb01ce767390f9e26b947280f93d2cd58483beb341d23141
+type-digest: 89d288204ef2283689958ddf82d2dd68a1551ffb840dd644e43e5db6eb139202
+body-digest: b0e41b0ef61bbd37ccf5acb22be4988495e53c955c6b79ad3531d329a1ed5d9b
 body-aux: safecc.Front.Sem.fpAsg.match_1
 type:
     safecc.C.DataModel →
       safecc.Front.Sem.PEnv →
-        safecc.C.Pointer →
-          safecc.Front.Ast.Expr →
+        Bool →
+          safecc.C.Pointer →
             safecc.Front.Ast.Expr →
-              safecc.Front.Ast.BinOp →
-                safecc.C.CType →
+              safecc.Front.Ast.Expr →
+                safecc.Front.Ast.BinOp →
                   safecc.C.CType →
-                    (safecc.C.Mem →
-                        Except safecc.Front.Sem.Err (Prod safecc.Front.Sem.SV (Prod safecc.C.Mem safecc.Front.Sem.BFoot))) →
+                    safecc.C.CType →
                       (safecc.C.Mem →
                           Except safecc.Front.Sem.Err
                             (Prod safecc.Front.Sem.SV (Prod safecc.C.Mem safecc.Front.Sem.BFoot))) →
-                        safecc.C.Mem →
-                          Except safecc.Front.Sem.Err (Prod safecc.Front.Sem.SV (Prod safecc.C.Mem safecc.Front.Sem.BFoot))
+                        (safecc.C.Mem →
+                            Except safecc.Front.Sem.Err
+                              (Prod safecc.Front.Sem.SV (Prod safecc.C.Mem safecc.Front.Sem.BFoot))) →
+                          safecc.C.Mem →
+                            Except safecc.Front.Sem.Err
+                              (Prod safecc.Front.Sem.SV (Prod safecc.C.Mem safecc.Front.Sem.BFoot))
 body:
-    fun (dm : safecc.C.DataModel) (σ : safecc.Front.Sem.PEnv) (ps : safecc.C.Pointer) (l r : safecc.Front.Ast.Expr)
-        (op : safecc.Front.Ast.BinOp) (t tr : safecc.C.CType)
+    fun (dm : safecc.C.DataModel) (σ : safecc.Front.Sem.PEnv) (vq : Bool) (ps : safecc.C.Pointer)
+        (l r : safecc.Front.Ast.Expr) (op : safecc.Front.Ast.BinOp) (t tr : safecc.C.CType)
         (r1 rr :
           safecc.C.Mem → Except safecc.Front.Sem.Err (Prod safecc.Front.Sem.SV (Prod safecc.C.Mem safecc.Front.Sem.BFoot)))
         (m : safecc.C.Mem) =>
@@ -5873,7 +5876,7 @@ body:
               (fun (x : Prod safecc.Front.Sem.SV (Prod safecc.C.Mem safecc.Front.Sem.BFoot)) =>
                 Except safecc.Front.Sem.Err (Prod safecc.Front.Sem.SV (Prod safecc.C.Mem safecc.Front.Sem.BFoot)))
               __x fun (p : safecc.Front.Sem.SV) (m3 : safecc.C.Mem) (fl : safecc.Front.Sem.BFoot) =>
-              safecc.Front.Sem.fpStep dm σ l r op t tr p fl y fr m3
+              safecc.Front.Sem.fpStep dm σ vq l r op t tr p fl y fr m3
 
 ## safecc.Front.forTarget
 kind: def

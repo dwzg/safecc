@@ -5867,7 +5867,16 @@ def volFlts : List (String × Int × List (Bool × Nat × Nat × Int)) := [
     [wrE 0 4 0x40400000, rdE 0 4 0x40400000, wrE 1 8 0x4008000000000000, rdE 1 8 0x4008000000000000]),
   ("struct s { int x; volatile float f; }; int main(void) { struct s a[2]; volatile double w[2], *p = &w[1]; a[1].f = 0.5f;
     *p = a[1].f; return (int)(p[0] * 10); }", 5,
-    [wrE 0 4 0x3f000000, rdE 0 4 0x3f000000, wrE 1 8 0x3fe0000000000000, rdE 1 8 0x3fe0000000000000])]
+    [wrE 0 4 0x3f000000, rdE 0 4 0x3f000000, wrE 1 8 0x3fe0000000000000, rdE 1 8 0x3fe0000000000000]),
+  -- `op=`, `++` and `--` read the object once and store it once (§6.5.16.2p3, §6.5.2.4p2)
+  ("volatile float f = 1.5f; int main(void) { f += 1; f--; ++f; return (int)f++; }", 2,
+    [rdE 0 4 0x3fc00000, wrE 0 4 0x40200000, rdE 0 4 0x40200000, wrE 0 4 0x3fc00000, rdE 0 4 0x3fc00000,
+      wrE 0 4 0x40200000, rdE 0 4 0x40200000, wrE 0 4 0x40600000]),
+  -- through an lvalue with a side effect, which is evaluated once
+  ("static volatile double a[2] = {1, 2}; static int i; int main(void) { a[i++] *= 3; return (int)a[0] + i; }", 4,
+    [rdE 0 8 0x3ff0000000000000, wrE 0 8 0x4008000000000000, rdE 0 8 0x4008000000000000]),
+  ("static volatile float a[2] = {1, 2}; static volatile int i; int main(void) { a[i]++; return (int)a[0]; }", 2,
+    [rdE 0 4 0, rdE 1 4 0x3f800000, wrE 1 4 0x40000000, rdE 1 4 0x40000000])]
 #guard volFlts.all fun (src, r, tr) => (lunitOf src).isSome &&
   coreTrace .rv64 src == some (r, tr) && coreTrace .rv32 src == some (r, tr)
 -- the surface semantics itself, without floating operators, which this evaluation does not have
@@ -5881,16 +5890,14 @@ def volFltSrc (e : String) : String := "volatile float f, g; int main(void) { re
 #guard ["(f, 2) + (f, 3)", "(f = 2, 2) + (f, 3)", "(f = 2, 2) + (f = 1, 3)", "(f = (f = 1), 3)"].all fun e =>
   (lunitOf (volFltSrc e)).isSome && surfTrace volFltObjs (volFltSrc e) == none
 
--- outside the fragment: `op=`, `++` and `--` on volatile pointers and volatile floating
--- objects, volatile `long double` objects and parameters, and `op=` with a floating operand on a volatile bit-field
+-- outside the fragment: `op=`, `++` and `--` on volatile pointers,
+-- volatile `long double` objects and parameters, and `op=` with a floating operand on a volatile bit-field
 def volOut : List String := [
   "int x[2]; int *volatile p = x; int main(void) { p += 1; return *p; }",
   "int x[2]; int *volatile p = x; int main(void) { p++; return *p; }",
   "int x[2]; int *volatile p = x + 1; int main(void) { return *--p; }",
   "int f(int *volatile p) { return *p; } int x; int main(void) { return f(&x); }",
   "int x; int main(void) { int *volatile p[1] = {&x}; return *p[0]; }",
-  "volatile float a[2]; int main(void) { a[1] += 1; return 0; }",
-  "volatile double d; int main(void) { d++; return 0; }",
   "volatile long double d; int main(void) { return d; }",
   "struct s { volatile int b : 3; } a; int main(void) { a.b += 1.5; return 0; }",
   "int f(volatile int x) { return x; } int main(void) { return f(1); }",
@@ -6986,7 +6993,7 @@ def everydayOut : List (String × List String) := [
     "#include <stdarg.h>\nstatic int f(int n, ...) { va_list a; va_start(a, n); long double x = va_arg(a, long double); va_end(a); return (int)x; } int main(void) { return f(1, 2.0L) - 2; }"]),
   ("volatile floating objects, pointers and parameters, and wide string literals", [
     "struct s { volatile unsigned a : 3; }; int main(void) { struct s s = {0}; s.a += 1.5; return s.a - 1; }",
-    "volatile float g; int main(void) { g += 1.5f; return g != 1.5f; }",
+    "volatile long double g; int main(void) { g = 1.5L; return g != 1.5L; }",
     "static int f(volatile int n) { return n; } int main(void) { return f(0); }",
     "static int a[2] = {1, 2}; int *volatile p = a; int main(void) { p++; return *p - 2; }",
     "#include <stddef.h>\nint main(void) { const wchar_t *s = L\"ab\"; return s[1] != 98; }"]),

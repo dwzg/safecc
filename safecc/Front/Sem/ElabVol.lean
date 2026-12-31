@@ -296,45 +296,6 @@ theorem QR.vstoreP (hc : ctx.dm = dm) {q : Quals} {t : CType} {ce1 ce2 : Expr}
   ev_simp [act, volatileWrite, volatilePtrStore, asPtr, toVal, SV.toPtr, vsize, vseen, storeVal, Interp.sizeAlignOf, sizeAlign, hc,
     hm4, set, StateT.set, MonadStateOf.set, emit, emitEv, modify, modifyGet, MonadStateOf.modifyGet, StateT.modifyGet]
 
-/-- The core stores a floating object as the integer of its encoding. -/
-theorem storeVal_fltI (hs : PSane dm) (hc : ctx.dm = dm) {k : FloatKind} {rk : IntKind}
-    (hk : Elab.Fp.repr k = some rk) {m m' : Mem} {p : Pointer} {b : Nat} (hb : b < 2 ^ (8 * fltSize k))
-    (h : m.storeBytes p (Mem.encodeInt (fltSize k) b) (fltSize k) = .ok m') :
-    storeVal ctx (.int rk) p (.int rk b) m = .ok ((), m') ∧ dm.convert rk b = b := by
-  have h1 := storeVal_flt (ctx := ctx) hs hc (k := k) (by cases k <;> first | rfl | cases hk) hb h
-  obtain ⟨c1, c2⟩ := convert_enc hs hb
-  refine ⟨?_, by cases k <;> cases hk <;> first | exact c1 rfl | exact c2 rfl⟩
-  rw [← h1]
-  cases k <;> cases hk <;>
-    simp [Interp.storeVal, Interp.sizeAlignOf, sizeAlign, hc, DataModel.sizeOf, hs.i32, hs.i64, fltVal]
-
-/-- As `QR.vstore`, for a volatile object of floating type, which is accessed by the integer
-of its encoding. -/
-theorem QR.vstoreF (hs : PSane dm) (hc : ctx.dm = dm) {k : FloatKind} {rk : IntKind}
-    (hk : Elab.Fp.repr k = some rk) {ce1 ce2 : Expr}
-    {r1 r2 : Mem → Except Err (SV × Mem × BFoot)} (h1 : QL dm ctx env ce1 r1)
-    (h2 : QR dm ctx env ce2 (.float k) r2) :
-    QR dm ctx env (.vstore (.int rk) ce1 ce2) (.float k)
-      (qstore dm σ (.float k) false r1 r2 (vasgnP dm σ (.float k))) := by
-  refine QR.stepA (fun f m => by rw [evalRv]) h1 h2 fun a v w m2 m3 hm2 hfv hr => ?_
-  obtain ⟨m4, hm4, hr⟩ := mbind_ok.1 hr
-  simp only [pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hr
-  obtain ⟨rfl, rfl⟩ := hr
-  obtain ⟨b, rfl, hb⟩ := hfv.flt
-  simp only [pstore, SV.toBits] at hm4
-  obtain ⟨h3, h4⟩ := storeVal_fltI (ctx := ctx) hs hc hk hb hm4
-  have hsz : dm.sizeOf rk = fltSize k := by
-    cases k <;> cases hk <;> simp [DataModel.sizeOf, hs.i32, hs.i64, fltSize]
-  have hv : fltVal k b = .int rk b := by cases k <;> cases hk <;> rfl
-  have hch : rk.isChar = false := by cases k <;> cases hk <;> rfl
-  have hd : isDeviceAccess ctx a (fltSize k) = false := by
-    obtain ⟨id, off, al, hck, -⟩ := storeBytes_ok hm4
-    obtain ⟨-, -, hp, -⟩ := Mem.check_some hck
-    simp [isDeviceAccess, hp]
-  refine ⟨Small.emit (hm2.store hm4) _, ⟨rfl, hb⟩, ?_⟩
-  ev_simp [act, volatileWrite, volatileStore, asIntFor, hch, asPromInt, toVal, SV.toBits, hv, h4, convTag, hd, hsz, h3, hc,
-    Interp.sizeAlignOf, sizeAlign, vsize, vseen, emit, emitEv, modify, modifyGet, MonadStateOf.modifyGet, StateT.modifyGet]
-
 /-- A simple assignment to a volatile object converts the value first
 (`vasgn`), as the elaborator does. -/
 theorem vasgn_conv (hs : Sane dm) {k : IntKind} {r1 R : Mem → Except Err (SV × Mem × BFoot)} {m m' : Mem}
@@ -900,9 +861,9 @@ theorem elab_volAsg (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat} (ih : ElabBelow
   obtain ⟨st, ps, e1, e2, hps, hquiet⟩ := hstash
   have ha2 := ha1.keep k2
   have he : assignOpEV aop false l1 { r1 with src := some r } (formWay (nfVar s4) l r) (bfWay (nfVar s4) l r)
-      (placeNm (placeWay (l1.volatile && l1.bits.isNone) (formWay (nfVar s4) l r)) r) s4 = .ok (v, s') := he
-  rw [vol1, b1] at he
-  simp only [placeWay, Option.isNone_none, Bool.and_self, ↓reduceIte] at he
+      (placeNm (placeWay (l1.volatile && (l1.bits.isNone && isInt l1.t)) (formWay (nfVar s4) l r)) r) s4 = .ok (v, s') := he
+  rw [vol1, b1, t1] at he
+  simp only [placeWay, isInt, Option.isNone_none, Bool.and_self, ↓reduceIte] at he
   rcases volOk_cases hs hc ih ha hpl h1 hvo with ⟨htw, hpu, hvl, hfree⟩ | ⟨htw, hplc, hnf⟩
   · -- twice
     rw [formWay_eq hpu] at he
