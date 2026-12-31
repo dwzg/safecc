@@ -26,6 +26,8 @@
 # SURFACE_LIMIT is the time limit of a run in seconds (60): a program that
 # takes longer is listed as slow and not compared. SURFACE_JOBS is the number
 # of programs that run at once (1). SURFACE_OUT is a file for the table.
+# SURFACE_SLOW is how many runs may be slow (any number): more of them mean that
+# the evaluator got slower, and fail.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -91,4 +93,9 @@ awk -F'\t' '
     printf "surface %-19s %s: %3d programs, %3d agree, %d differ as listed, %d differ, %d slow, %d outside the fragment\n",
       a[1], a[2], n[k], c[k, "ok"], c[k, "known"], c[k, "FAIL"], c[k, "slow"], c[k, "outside"]}}' "$dir/table"
 if awk -F'\t' '$3 == "FAIL" {e = 1} END {exit !e}' "$dir/table"; then exit 1; fi
+slow="$(awk -F'\t' '$3 == "slow" {n++} END {print n + 0}' "$dir/table")"
+if [ -n "${SURFACE_SLOW:-}" ] && [ "$slow" -gt "$SURFACE_SLOW" ]; then
+  echo "surface FAIL $slow runs take longer than $LIMIT s, and $SURFACE_SLOW may: did the evaluator get slower?"
+  exit 1
+fi
 echo "surface ok   no difference but those of tests/Surface/DIFFERENCES.tsv (time limit $LIMIT s)"

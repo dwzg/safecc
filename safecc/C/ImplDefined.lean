@@ -125,6 +125,52 @@ def minValue (dm : DataModel) (k : IntKind) : Int :=
 def maxValue (dm : DataModel) (k : IntKind) : Int :=
   if dm.isSigned k then (2 : Int) ^ (dm.width k - 1) - 1 else (2 : Int) ^ dm.width k - 1
 
+/-- `2 ^ n`, without the power for the widths that occur. -/
+def twoPow : Nat → Int
+  | 1 => 2
+  | 7 => 128
+  | 8 => 256
+  | 15 => 32768
+  | 16 => 65536
+  | 31 => 2147483648
+  | 32 => 4294967296
+  | 63 => 9223372036854775808
+  | 64 => 18446744073709551616
+  | n => (2 : Int) ^ n
+
+theorem twoPow_eq (n : Nat) : twoPow n = (2 : Int) ^ n := by
+  unfold twoPow; split <;> rfl
+
+/-- `maxValue`, with one less than the power written out for the widths that occur. -/
+def topValue : Nat → Int
+  | 1 => 1
+  | 7 => 127
+  | 8 => 255
+  | 15 => 32767
+  | 16 => 65535
+  | 31 => 2147483647
+  | 32 => 4294967295
+  | 63 => 9223372036854775807
+  | 64 => 18446744073709551615
+  | n => (2 : Int) ^ n - 1
+
+theorem topValue_eq (n : Nat) : topValue n = (2 : Int) ^ n - 1 := by
+  unfold topValue; split <;> rfl
+
+def minValueFast (dm : DataModel) (k : IntKind) : Int :=
+  if dm.isSigned k then -(twoPow (dm.width k - 1)) else 0
+
+def maxValueFast (dm : DataModel) (k : IntKind) : Int :=
+  topValue (if dm.isSigned k then dm.width k - 1 else dm.width k)
+
+/-- The compiler and the evaluators ask for the range of a type at each operation: the compiled code
+computes no power for it. -/
+@[csimp] theorem minValue_eq_fast : @minValue = @minValueFast := by
+  funext dm k; simp only [minValue, minValueFast, twoPow_eq]
+
+@[csimp] theorem maxValue_eq_fast : @maxValue = @maxValueFast := by
+  funext dm k; simp only [maxValue, maxValueFast, topValue_eq]; split <;> rfl
+
 /-- Whether `v` is a value of kind `k`. -/
 def inRange (dm : DataModel) (k : IntKind) (v : Int) : Prop :=
   dm.minValue k ≤ v ∧ v ≤ dm.maxValue k

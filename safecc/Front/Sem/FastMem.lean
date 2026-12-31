@@ -446,29 +446,34 @@ theorem ptrRel_eq (m : FMem) (p q : Pointer) : m.ptrRel p q = m.mem.ptrRel p q :
   unfold ptrRel Mem.ptrRel; simp only [objectOf_eq]
   cases m.mem.objectOf p <;> cases m.mem.objectOf q <;> rfl
 
+/-- `Mem.regions`, from the fields of `m`: every step of a pointer asks for them, and `m.mem` makes the list of all allocations. -/
+def regions (m : FMem) : List (Nat × Nat) := m.devs.filter fun d => d.1 + d.2 + 4096 ≤ m.floor || m.limit ≤ d.1
+
+theorem regions_eq (m : FMem) : m.regions = m.mem.regions := rfl
+
 /-- `Mem.move`. -/
 def move (w : Nat) (m : FMem) (p : Pointer) (n : Int) (elemSize : Nat) : Except UB Pointer :=
-  if Mem.regionStep w m.mem.regions p.addr (n * elemSize) then .ok { p with addr := ((p.addr : Int) + n * elemSize).toNat }
+  if Mem.regionStep w m.regions p.addr (n * elemSize) then .ok { p with addr := ((p.addr : Int) + n * elemSize).toNat }
   else m.ptrAdd p n elemSize
 
 theorem move_eq (w : Nat) (m : FMem) (p : Pointer) (n : Int) (s : Nat) : m.move w p n s = m.mem.move w p n s := by
-  unfold move Mem.move; rw [ptrAdd_eq]
+  unfold move Mem.move; rw [ptrAdd_eq, regions_eq]
 
 /-- `Mem.dist`. -/
 def dist (m : FMem) (p q : Pointer) (elemSize : Nat) : Except UB Int :=
   let d : Int := (p.addr : Int) - q.addr
-  if Mem.oneRegion m.mem.regions p.addr q.addr && decide (elemSize ≠ 0 ∧ d % elemSize = 0) then .ok (d / elemSize)
+  if Mem.oneRegion m.regions p.addr q.addr && decide (elemSize ≠ 0 ∧ d % elemSize = 0) then .ok (d / elemSize)
   else m.ptrDiff p q elemSize
 
 theorem dist_eq (m : FMem) (p q : Pointer) (s : Nat) : m.dist p q s = m.mem.dist p q s := by
-  unfold dist Mem.dist; rw [ptrDiff_eq]
+  unfold dist Mem.dist; rw [ptrDiff_eq, regions_eq]
 
 /-- `Mem.order`. -/
 def order (m : FMem) (p q : Pointer) : Except UB (Nat × Nat) :=
-  if Mem.oneRegion m.mem.regions p.addr q.addr then .ok (p.addr, q.addr) else m.ptrRel p q
+  if Mem.oneRegion m.regions p.addr q.addr then .ok (p.addr, q.addr) else m.ptrRel p q
 
 theorem order_eq (m : FMem) (p q : Pointer) : m.order p q = m.mem.order p q := by
-  unfold order Mem.order; rw [ptrRel_eq]
+  unfold order Mem.order; rw [ptrRel_eq, regions_eq]
 
 def ptrEq (m : FMem) (p q : Pointer) : Except UB Bool := do
   let alive (r : Pointer) : Except UB Unit :=
