@@ -23,7 +23,7 @@ where it says "today", it means before step 1.
 - **Pointers.** `vty` says which lvalues are accessed as volatile objects: those of
   integer and of pointer type. A read of a pointer is `readPtr` and one event with
   its address (`vrdMem`), so the value keeps its provenance; a store is `vasgnP`, and
-  the initialization of an automatic one is a store too (`linitVP`). In `E->f` and
+  the initialization of an automatic one is a store too (`linitV`). In `E->f` and
   `*E` the pointer `E` is read, so where the implementation would evaluate `E` more
   than once, `volBase` counts that access.
   `op=`, `++` and `--` on a pointer are as on an integer (`vupdT`, `Elab.volatileOnceP`): one read and
@@ -54,15 +54,17 @@ where it says "today", it means before step 1.
 - **Where they are**: named objects at file scope, `static` or automatic,
   members (declared volatile, or of a volatile structure), elements, and
   through pointers; and parameters (`pqual`), which the call gives their values without an
-  access. The initialization of an automatic object is a store
-  (`linitV`); that of the others is before the program starts.
+  access. The initialization of an automatic object is a store of each scalar that its
+  initializer sets, or leaves to be zero (`linitV`, `lstoreI`), of a bit-field that is left out
+  one of each byte that holds it; that of the others is before the
+  program starts.
 
 Outside, and rejected by `lunit` (tests in `safecc_tests/Sem.lean`,
 `volOut`): volatile
 `long double`, anonymous volatile members; the volatile members of the value of an assignment or of `?:`
 (those of a call's value are read from the object that keeps it, `Ast.derefKept`);
-volatile arrays and structures with an
-initializer in a block, and volatile compound literals; the postfix operators
+a list in a block that initializes a bit-field or a `long double` of a volatile
+object, and volatile compound literals; the postfix operators
 on a volatile `_Bool`, which the compiler does through temporary objects; `sizeof` of a
 volatile object in an integer constant expression; the qualifier before
 the definition of a structure (`volatile struct {...} x;`). An object of
@@ -230,7 +232,7 @@ What it means for the locked statements:
 - `allocObjs`, `linitObjs` and `lprotect` are unchanged. The
   initialization of a volatile object is no access: it happens before the
   program starts (§5.1.2p1), or, for an automatic object, the elaborator
-  makes it a `vstore`. §6.7.9 does not call it an access, so this is
+  makes each scalar of it a `vstore`. §6.7.9 does not call it an access, so this is
   implementation-defined and has to be written down.
 
 ## The values a device gives

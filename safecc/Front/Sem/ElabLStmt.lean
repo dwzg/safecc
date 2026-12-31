@@ -1564,104 +1564,6 @@ theorem EffP.runP {ce : Expr} {F : Mem → Except Err Mem} (h : EffP dm ctx env 
   obtain ⟨x, hx⟩ := hN f hf
   rw [exec_expr']; simp [cstep, effOf, hx]
 
-/-- The core of the initialization of a volatile object of integer type
-that the core lvalue `lv` designates at `p` (§6.7.9p11, §6.7.3p7): one
-store, as `linitV` says. -/
-theorem elabStoreV_ok {K : Nat} (hs : PSane dm) (hc : ctx.dm = dm)
-    (ihE : ElabBelow dm σ ctx env K) {k : IntKind} {e : Ast.Expr} {lv : Expr} {p : Pointer}
-    {s1 s2 s3 s4 : Elab.St} {v0 v : EV} {val : Expr}
-    (ha : PAgrees dm σ s1 ctx env) (hok : linitOk dm σ (.int k) e = true)
-    (hl : QL dm ctx env lv fun m => .ok (.ptr p, m, {}))
-    {n : Nat} (hn : n < K) (h1 : elabExpr n e s1 = .ok (v0, s2)) (h2 : rval v0 s2 = .ok (v, s3))
-    (h3 : convertTo (.int k) { v with src := some e } "initialization" s3 = .ok (val, s4)) :
-    PKeeps s1 s4 ∧ EffP dm ctx env (.vstore (.int k) lv val) fun m => linitV dm σ m k p e := by
-  unfold linitOk at hok
-  rcases hq : qty dm σ e with _ | cl <;> simp only [hq] at hok
-  · cases hok
-  have ev := ihE e n hn ha hq h1
-  obtain ⟨k2, l2, f2, t2, ev2⟩ := ev.rval hs hc ha hq h2
-  have hmap : (some cl).map Cl.vt = some cl.vt := rfl
-  by_cases hfl : cnv (.int k) cl.vt = true
-  · obtain ⟨k5, q5⟩ := convertTo_cnv hs hc (ha.keep k2) hq hfl (by rfl) t2 ev2 h3
-    rw [hq] at q5
-    refine ⟨k2.trans k5, (exprP_of (QR.vstore (σ := σ) hs.sane hc ha.dev hl (q5.same Same.settled))).congr fun m => ?_⟩
-    simp only [linitV, hq]
-  replace hfl : cnv (.int k) cl.vt = false := by simpa using hfl
-  rw [convertTo_src (by rw [t2]; exact cnv_flt hfl)] at h3
-  rcases hvt : cl.vt <;> simp only [hvt] at hok hfl <;> (try cases hok) <;> (try cases hfl) <;> (try exact (cnv_no hok hfl).elim)
-  rw [hvt] at t2 ev2
-  simp only [convertTo, t2, pure, StateT.pure, Except.pure, Except.ok.injEq,
-    Prod.mk.injEq] at h3
-  obtain ⟨rfl, rfl⟩ := h3
-  refine ⟨k2, exprP_of ((QR.vstore (σ := σ) hs.sane hc ha.dev hl ((QR.toKindC hs.sane hc t2 ev2).sameMap Same.settled)).mono
-    (r' := qstore dm σ (.int k) false (fun m => .ok (.ptr p, m, {}))
-      (settled (ptrConvRun dm (σ.fpAt dm e) (.int k) (some cl) fun m => qval dm σ m e)) (vasgn dm σ k))
-    fun m _ x m' fp hx => ?_) |>.congr fun m => ?_⟩
-  · rw [ptrConvRun_int _ (by rw [Option.map_some, hvt])] at hx
-    exact vasgn_conv hs.sane hx
-  · simp only [linitV, hq]
-
-/-- `elabStoreV_ok` for a volatile object of pointer type, as `linitVP` says. -/
-theorem elabStoreVP_ok {K : Nat} (hs : PSane dm) (hc : ctx.dm = dm)
-    (ihE : ElabBelow dm σ ctx env K) {q : Quals} {u : CType} {e : Ast.Expr} {lv : Expr} {p : Pointer}
-    {s1 s2 s3 s4 : Elab.St} {v0 v : EV} {val : Expr}
-    (ha : PAgrees dm σ s1 ctx env) (hok : linitOk dm σ (.pointer q u) e = true)
-    (hot : objTy σ.tags (.pointer q u) = true)
-    (hl : QL dm ctx env lv fun m => .ok (.ptr p, m, {}))
-    {n : Nat} (hn : n < K) (h1 : elabExpr n e s1 = .ok (v0, s2)) (h2 : rval v0 s2 = .ok (v, s3))
-    (h3 : convertTo (.pointer q u) { v with src := some e } "initialization" s3 = .ok (val, s4)) :
-    PKeeps s1 s4 ∧ EffP dm ctx env (.vstore (.pointer q u) lv val) fun m => linitVP dm σ m (.pointer q u) p e := by
-  unfold linitOk at hok
-  rcases hq : qty dm σ e with _ | cl <;> simp only [hq] at hok
-  · cases hok
-  have ev := ihE e n hn ha hq h1
-  have nv := ev.rval_nv hs hc ha hq h2
-  obtain ⟨k2, l2, f2, t2, ev2⟩ := ev.rval hs hc ha hq h2
-  have hmap : (some cl).map Cl.vt = some cl.vt := rfl
-  rcases hvt : cl.vt with _ | ka | _ | ⟨r', b⟩ | _ | _ | _ <;> simp only [hvt] at hok <;> (try cases hok) <;>
-    rw [convertTo_src (by rw [t2, hvt]; rfl)] at h3
-  · -- a null pointer constant (§6.3.2.3p3)
-    rw [hvt] at t2 ev2 hmap
-    obtain ⟨rfl, ev3⟩ := QR.nullConvert hs hc (ha.keep k2) t2 l2 f2 (NVOk.int nv t2) ev2 h3
-    refine ⟨k2, exprP_of ((QR.vstoreP (σ := σ) hc hl (ev3.sameMap Same.settled)).mono
-      (r' := qstore dm σ (.pointer q u) false (fun m => .ok (.ptr p, m, {}))
-        (settled (ptrConvRun dm (σ.fpAt dm e) (.pointer q u) (some cl) fun m => qval dm σ m e))
-        (vasgnP dm σ (.pointer q u)))
-      fun m _ x m' fp hx => ⟨fp, ?_⟩) |>.congr fun m => ?_⟩
-    · rw [ptrConvRun_nullc _ hmap] at hx
-      have hv : ∀ m2 p2 v2, vasgnP dm σ (.pointer q u) m2 p2 (.ptr v2.toPtr) =
-          vasgnP dm σ (.pointer q u) m2 p2 v2 := fun _ _ _ => by simp only [vasgnP, vseen, pstore, SV.toPtr_ptr]
-      simpa [qstore_qmap, hv] using hx
-    · simp only [linitVP, hq]
-  · -- a pointer, converted as if by assignment (§6.5.16.1p1)
-    rw [hvt] at t2 ev2
-    obtain ⟨rfl, ev3⟩ := QR.ptrConvert hc hq (ha.keep k2) nv hvt t2 ev2 hok
-      (fun h => nv_voidNull hs.sane ha.ice h1 h2 nv (by simpa using h)) (objTy_ptee' hot) h3
-    refine ⟨k2, (exprP_of (QR.vstoreP (σ := σ) hc hl (ev3.same Same.settled))).congr fun m => ?_⟩
-    simp only [linitVP, hq]
-
-/-- `elabStoreV_ok` for a volatile object of floating type, as `linitVP` says. -/
-theorem elabStoreVF_ok {K : Nat} (hs : PSane dm) (hc : ctx.dm = dm)
-    (ihE : ElabBelow dm σ ctx env K) {k : FloatKind} {rk : IntKind} (hk : Elab.Fp.repr k = some rk) {e : Ast.Expr}
-    {lv : Expr} {p : Pointer} {s1 s2 s3 s4 : Elab.St} {v0 v : EV} {val : Expr}
-    (ha : PAgrees dm σ s1 ctx env) (hok : linitOk dm σ (.float k) e = true)
-    (hl : QL dm ctx env lv fun m => .ok (.ptr p, m, {}))
-    {n : Nat} (hn : n < K) (h1 : elabExpr n e s1 = .ok (v0, s2)) (h2 : rval v0 s2 = .ok (v, s3))
-    (h3 : convertTo (.float k) { v with src := some e } "initialization" s3 = .ok (val, s4)) :
-    PKeeps s1 s4 ∧ EffP dm ctx env (.vstore (.int rk) lv val) fun m => linitVP dm σ m (.float k) p e := by
-  unfold linitOk at hok
-  rcases hq : qty dm σ e with _ | cl <;> simp only [hq] at hok
-  · cases hok
-  have ev := ihE e n hn ha hq h1
-  obtain ⟨k2, l2, f2, t2, ev2⟩ := ev.rval hs hc ha hq h2
-  have hft : fltConv (.float k) cl.vt = true := by
-    rcases hvt : cl.vt <;> simp only [hvt] at hok <;> first | rfl | cases hok
-  obtain ⟨k5, q5⟩ := convertTo_fp hs hc (ha.keep k2) hq hft
-    (show objTy σ.tags (.float k) = true by cases k <;> first | rfl | cases hk) t2 ev2 h3
-  rw [hq] at q5
-  refine ⟨k2.trans k5, (exprP_of (QR.vstoreF (σ := σ) hs hc hk hl (q5.same Same.settled))).congr fun m => ?_⟩
-  simp only [linitVP, hq]
-
 /-- The core statement `cs`, which has no label, does to the object `x`
 of type `t` at `p` what reaching its declaration with the initializer
 `i` does, as `linitD` says. -/
@@ -1674,13 +1576,7 @@ the initialization of the object, or nothing for that of a compound
 literal (§6.2.4p6). -/
 theorem InitP.selD {cs : Stmt} {x : String} {t : CType} {p : Pointer} {i : Ast.Init}
     (hl : ∀ l, cs.hasLabel l = false)
-    (h : RunP dm ctx env cs fun m => if σ.volId x then
-      match t, i with
-      | .int k, .expr e => linitV dm σ m k p e
-      | .pointer q u, .expr e => linitVP dm σ m (.pointer q u) p e
-      | .float k, .expr e => linitVP dm σ m (.float k) p e
-      | _, _ => .ok m
-    else linitI dm σ m t p i) :
+    (h : RunP dm ctx env cs fun m => if σ.volId x then linitV dm σ m t p i else linitI dm σ m t p i) :
     InitP dm σ ctx env (litSel x cs .skip) x t p i := by
   unfold InitP litSel
   by_cases hx : isLitName x = true
@@ -3582,7 +3478,9 @@ theorem bitZero_run (hs : PSane dm) (hc : ctx.dm = dm) {s s' : Elab.St} (ha : PA
     (h : bitZero fuel t (.var core) s = .ok (r, s')) :
     RunP dm ctx env (seqs (.uninit core t :: r.map Stmt.expr)) fun m => lundefB dm σ m p t := by
   obtain ⟨-, Z, hZ, rfl⟩ := bitZero_new hs hc ha hn h
-  obtain ⟨L, f1, f2, f3⟩ := hZ.effP hs hc ha.fst hp
+  obtain ⟨L, f1, f2, f3⟩ := hZ.effP (vol := false) hs hc ha.fst ha.dev hp (by simp)
+  simp only [setStore_nv] at f1
+  simp only [lzerosI_false] at f3
   have hu : RunP dm ctx env (.uninit core t) fun m => lift (lundef dm σ.tags m p t) := by
     intro m hm m' hx
     have hx := lift_eq_ok.1 hx
@@ -3681,14 +3579,10 @@ theorem elabDecl_list (hs : PSane dm) (hc : ctx.dm = dm) {d : Ast.Decl} {x : Str
           (.list items b) := by
   obtain ⟨hio, hcv⟩ : linitIOk dm (σ.bind x (.obj t c default))
       (ldim dm (σ.ecsIn x) σ.tags σ.bits t (some (.list items b))) (.list items b) = true ∧
-      c.volatile = false := by
+      (c.volatile = true → linitVOk dm (σ.bind x (.obj t c default))
+        (ldim dm (σ.ecsIn x) σ.tags σ.bits t (some (.list items b))) (.list items b) = true) := by
     simp only [linitDOk, volId_bind, Bool.and_eq_true] at hio
-    refine ⟨hio.1, ?_⟩
-    have := hio.2
-    revert this
-    cases c.volatile
-    · intro _; rfl
-    · split <;> simp_all
+    exact ⟨hio.1, fun hv => by simpa [hv] using hio.2⟩
   -- the list: the leaves of the surface semantics
   have hio' := hio
   simp only [linitIOk, Bool.and_eq_true] at hio'
@@ -3826,9 +3720,11 @@ theorem elabDecl_list (hs : PSane dm) (hc : ctx.dm = dm) {d : Ast.Decl} {x : Str
   have hL := (hLv p env' ha).1
   have hio2 : linitIOk dm (σ.bind x (.obj t c p)) T' (.list items b) = true := by
     rw [linitIOk_bind, ← hT]; exact hio
+  have hcv2 : c.volatile = true → linitVOk dm (σ.bind x (.obj t c p)) T' (.list items b) = true := fun hv => by
+    rw [linitVOk_bind, ← hT]; exact hcv hv
   obtain ⟨rfl, -, hne', L, rfl, l2, l3⟩ :=
-    listStores hs hc (elabBelow hs hc fuel) ha hio2 (hsl' p) hL hp hcv hAS'
-  refine ⟨hs4 ▸ (hL.keeps hs hc (elabBelow hs hc fuel) ha).sel, InitP.sel (by simpa using hcv) (seqs_noLabel _ fun a ha lb => by
+    listStores hs hc (elabBelow hs hc fuel) ha hio2 (hsl' p) hL hp hcv2 hAS'
+  refine ⟨hs4 ▸ (hL.keeps hs hc (elabBelow hs hc fuel) ha).sel, InitP.selD (seqs_noLabel _ fun a ha lb => by
     obtain ⟨_, -, rfl⟩ := List.mem_map.1 ha; rfl) ?_⟩
   have hR := RunP.seqsF (L.map fun x => (Stmt.expr x.1, x.2)) (by
       intro h; exact hne' (by simpa using h)) fun y hy => by
@@ -3839,7 +3735,7 @@ theorem elabDecl_list (hs : PSane dm) (hc : ctx.dm = dm) {d : Ast.Decl} {x : Str
     simp only [List.map_map, Function.comp_def]
   rw [hmap] at hR
   refine hR.congr fun m => ?_
-  rw [← l3 m]
+  rw [volId_bind, ← l3 m]
   generalize L = L0
   induction L0 generalizing m with
   | nil => rfl
@@ -3896,47 +3792,19 @@ theorem elabDecl_initP (hs : PSane dm) (hc : ctx.dm = dm) {d : Ast.Decl} {x : St
       split at hio' <;> simp_all
     rw [hT] at hot hio ⊢
     obtain ⟨hio', hvi⟩ : linitOk dm (σ.bind x (.obj t c default)) t e = true ∧
-        (c.volatile = true → VolInit t) := by
-      simp only [linitDOk, linitIOk, volId_bind, Bool.and_eq_true] at hio
-      refine ⟨hio.1, fun hv => ?_⟩
-      have := hio.2
-      simp only [hv, Bool.not_true, Bool.false_or] at this
-      split at this
-      · exact .inl ⟨_, rfl⟩
-      · exact .inr (.inl ⟨_, _, rfl⟩)
-      · exact .inr (.inr (.inl rfl))
-      · exact .inr (.inr (.inr rfl))
-      · cases this
+        (c.volatile = true → volSet t = true) := by
+      simp only [linitDOk, linitIOk, linitVOk, volId_bind, Bool.and_eq_true] at hio
+      exact ⟨hio.1, fun hv => by simpa [hv] using hio.2⟩
     obtain ⟨core, hcu, hcg, nf, v0, s5, v, s6, val, s7, h5, h6, h7, rfl, s8, hs8, rfl⟩ :=
       elabDecl_init hs.sane ha hd (linitOk_cases hio') hvi hl h
     refine ⟨core, hcu, hcg, s8, _, rfl, rfl, fun p env' ha hp => ?_⟩
     have hio'' : linitOk dm (σ.bind x (.obj t c p)) t e = true := by
       rw [linitOk_bind]; exact hio'
-    by_cases hv : c.volatile = true
-    · obtain ⟨k, rfl⟩ | ⟨q, u, rfl⟩ | rfl | rfl := hvi hv
-      · obtain ⟨k', hE⟩ := elabStoreV_ok hs hc (elabBelow hs hc (nf + 1)) ha hio'' (QL.var hp)
-          (Nat.lt_succ_self nf) h5 h6 h7
-        refine ⟨hs8 ▸ k'.sel, InitP.selD (fun _ => rfl) ?_⟩
-        simp only [hv, initStore]
-        exact hE.runP.congr fun _ => by simp [hv]
-      · obtain ⟨k', hE⟩ := elabStoreVP_ok hs hc (elabBelow hs hc (nf + 1)) ha hio'' hot (QL.var hp)
-          (Nat.lt_succ_self nf) h5 h6 h7
-        refine ⟨hs8 ▸ k'.sel, InitP.selD (fun _ => rfl) ?_⟩
-        simp only [hv, initStore]
-        exact hE.runP.congr fun _ => by simp [hv]
-      all_goals
-        obtain ⟨k', hE⟩ := elabStoreVF_ok hs hc (elabBelow hs hc (nf + 1)) rfl ha hio'' (QL.var hp)
-          (Nat.lt_succ_self nf) h5 h6 h7
-        refine ⟨hs8 ▸ k'.sel, InitP.selD (fun _ => rfl) ?_⟩
-        simp only [hv, initStore]
-        exact hE.runP.congr fun _ => by simp [hv]
-    simp only [Bool.not_eq_true] at hv
-    obtain ⟨k, hE⟩ := elabStore_ok hs hc (elabBelow hs hc (nf + 1)) ha hio'' hot (QL.var hp)
+    obtain ⟨k, hE⟩ := elabStoreI_ok hs hc (elabBelow hs hc (nf + 1)) c.volatile hvi ha hio'' hot (QL.var hp)
       (Nat.lt_succ_self nf) h5 h6 h7
-    replace hE := hE Same.settled
-    refine ⟨hs8 ▸ k.sel, InitP.sel (by simpa using hv) (fun _ => rfl) ?_⟩
-    simp only [hv, initStore_nv]
-    exact hE.runP.congr fun _ => rfl
+    refine ⟨hs8 ▸ k.sel, InitP.selD (fun _ => rfl) ((hE Same.settled).runP.congr fun m => ?_)⟩
+    rw [volId_bind]
+    cases hv : c.volatile <;> simp [linitI, linit, linitV, lstoreI]
   | list items b => exact elabDecl_list hs hc ha hd hio hot hl h
 
 /-! ## Structure and union types declared in blocks -/

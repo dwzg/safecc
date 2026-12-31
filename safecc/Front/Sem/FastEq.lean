@@ -1749,19 +1749,54 @@ theorem linitS_eq (hc : CallsEq c σ.call) (m : FMem) (t : CType) (p : Pointer) 
       exact bindM (lzeros_eq _ _ _) fun m1 => bindM (lzeros_eq _ _ m1) fun m2 => lleavesS_eq hc p _ m2
     | none => rfl
 
-theorem linitV_eq (hc : CallsEq c σ.call) (m : FMem) (k : IntKind) (p : Pointer) (e : Ast.Expr) :
-    (linitV dm σ fs c m k p e).map FMem.mem = Sem.linitV dm σ m.mem k p e := by
-  unfold linitV Sem.linitV
-  rw [mapM', ← qstore_eq (.int k) false (rF := fun m => .ok (.ptr p, m, {})) (r := fun m => .ok (.ptr p, m, {}))
-    (fun _ => rfl) (settled_eq (ptrConvRun_eq (fs := fs.fpAt dm e) (rF := fun m => qval dm σ fs c m e) _ _ fun m => qval_eq hc m e))
-    (fun m p v => vasgn_eq k m p v), mapM']
+theorem lstoreI_eq (vol : Bool) (m : FMem) (t : CType) {rF r sF s} (h : Sim rF r) (h' : Sim sF s) :
+    (lstoreI dm σ vol m t rF sF).map FMem.mem = Sem.lstoreI dm σ vol m.mem t r s := by
+  cases vol with
+  | false => exact lstore_eq m t h h'
+  | true =>
+    cases t with
+    | int k =>
+      unfold lstoreI Sem.lstoreI
+      dsimp only
+      rw [mapM', ← qstore_eq (.int k) false h h' (fun m p v => vasgn_eq k m p v), mapM']
+    | pointer q u =>
+      unfold lstoreI Sem.lstoreI
+      dsimp only
+      rw [mapM', ← qstore_eq (.pointer q u) false h h' (fun m p v => vasgnP_eq _ m p v), mapM']
+    | float k =>
+      unfold lstoreI Sem.lstoreI
+      dsimp only
+      rw [mapM', ← qstore_eq (.float k) false h h' (fun m p v => vasgnP_eq _ m p v), mapM']
+    | _ => exact lstore_eq m _ h h'
 
-theorem linitVP_eq (hc : CallsEq c σ.call) (m : FMem) (t : CType) (p : Pointer) (e : Ast.Expr) :
-    (linitVP dm σ fs c m t p e).map FMem.mem = Sem.linitVP dm σ m.mem t p e := by
-  unfold linitVP Sem.linitVP
-  rw [mapM', ← qstore_eq t false (rF := fun m => .ok (.ptr p, m, {})) (r := fun m => .ok (.ptr p, m, {}))
-    (fun _ => rfl) (settled_eq (ptrConvRun_eq (fs := fs.fpAt dm e) (rF := fun m => qval dm σ fs c m e) _ _ fun m => qval_eq hc m e))
-    (fun m p v => vasgnP_eq t m p v), mapM']
+theorem lzerosI_eq (vol : Bool) (p : Pointer) : ∀ (zs : List (Nat × CType × List LStep)) (m : FMem),
+    (lzerosI dm σ fs vol p zs m).map FMem.mem = Sem.lzerosI dm σ vol p zs m.mem
+  | [], _ => rfl
+  | (_, t, path) :: zs, m =>
+    bindM (lstoreI_eq vol m t (lat_eq p path) (lzeroRun_eq _ _)) fun m' => lzerosI_eq vol p zs m'
+
+theorem lleavesV_eq (hc : CallsEq c σ.call) (p : Pointer) : ∀ (ls : List LLeaf) (m : FMem),
+    (lleavesV dm σ fs c p ls m).map FMem.mem = Sem.lleavesV dm σ p ls m.mem
+  | [], _ => rfl
+  | l :: ls, m => by
+    unfold lleavesV Sem.lleavesV
+    cases l.pk with
+    | some _ => exact lleavesV_eq hc p ls m
+    | none =>
+      exact bindM (lstoreI_eq true m l.ty (lat_eq p l.path) (lleafRun_eq _ _ (lval_eq hc l))) fun m1 =>
+        lleavesV_eq hc p ls m1
+
+theorem linitV_eq (hc : CallsEq c σ.call) (m : FMem) (t : CType) (p : Pointer) (i : Ast.Init) :
+    (linitV dm σ fs c m t p i).map FMem.mem = Sem.linitV dm σ m.mem t p i := by
+  cases i with
+  | expr e => exact lstoreI_eq true m t (fun _ => rfl) (settled_eq (ptrConvRun_eq _ _ fun m => qval_eq hc m e))
+  | list items b =>
+    unfold linitV Sem.linitV
+    dsimp only
+    cases lobj dm σ.ecs σ.tags σ.bits (lok dm σ) lfuel t 0 [] (.list items b) with
+    | some ls0 =>
+      exact bindM (lzeros_eq _ _ _) fun m1 => bindM (lzerosI_eq _ _ _ m1) fun m2 => lleavesV_eq hc p _ m2
+    | none => rfl
 
 theorem linitD_eq (hc : CallsEq c σ.call) (m : FMem) (x : String) (t : CType) (p : Pointer) (i : Ast.Init) :
     (linitD dm σ fs c m x t p i).map FMem.mem = Sem.linitD dm σ m.mem x t p i := by
@@ -1769,17 +1804,7 @@ theorem linitD_eq (hc : CallsEq c σ.call) (m : FMem) (x : String) (t : CType) (
   split
   · rfl
   split
-  · cases t with
-    | int k => cases i with
-      | expr e => exact linitV_eq hc m k p e
-      | list _ _ => rfl
-    | pointer q u => cases i with
-      | expr e => exact linitVP_eq hc m _ p e
-      | list _ _ => rfl
-    | float k => cases i with
-      | expr e => exact linitVP_eq hc m _ p e
-      | list _ _ => rfl
-    | _ => rfl
+  · exact linitV_eq hc m t p i
   · exact linitI_eq hc m t p i
 
 theorem lstores_eq : ∀ (ts : List CType) (ps : List Pointer) (vs : List SV) (m : FMem),

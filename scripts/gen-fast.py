@@ -40,15 +40,15 @@ EXPR = [
 # Those that evaluate whole expressions.
 STMT = [
     ("PEff.lean", "qval qvalN qdisc"), ("PStmt.lean", "pcval peff"), ("Stmt.lean", "condv stepv"),
-    ("LStmt.lean", "lundef lundefB linit lval lleaves linitI linitV linitVP linitD"), ("Fun.lean", "lstores lleafS lleavesS linitS linitObjs"),
+    ("LStmt.lean", "lundef lundefB linit lval lleaves linitI lstoreI lzerosI lleavesV linitV linitD"), ("Fun.lean", "lstores lleafS lleavesS linitS linitObjs"),
 ]
 # The functions that evaluate calls: they take the meaning of the calls on an
 # FMem, `callF`, after the data model and the identifiers in scope.
-CALLS = ("qrun qbase qrunArgs qrunTrail qrunTab qrunGen qval qvalN qdisc peff pcval linit lval lleaves linitI linitV linitVP linitD lleafS lleavesS linitS").split()
+CALLS = ("qrun qbase qrunArgs qrunTrail qrunTab qrunGen qval qvalN qdisc peff pcval linit lval lleaves linitI lleavesV linitV linitD lleafS lleavesS linitS").split()
 
 # The functions that see the storage of the operations on floating types: they
 # take the fast one, `fstF`, after the identifiers in scope (`stored`).
-STORES = ("ptrConvRun castRun condArm lundefB lzeros lleafRun lleavesF linitF fpStep fpAsg fpAsgP fpAsgL fpAsgBy fpPostNew "
+STORES = ("ptrConvRun castRun condArm lundefB lzeros lzerosI lleafRun lleavesF linitF fpStep fpAsg fpAsgP fpAsgL fpAsgBy fpPostNew "
           "fpPostStep fpPostBy bfRhs qbfNewF qbfUpdF " + " ".join(CALLS)).split()
 
 ATOM = r"(?:[\wσ.']+|\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\))"

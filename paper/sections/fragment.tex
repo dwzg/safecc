@@ -63,12 +63,13 @@ Volatile objects & Of integer or pointer type, \lean{float} or \lean{double}: at
   read and each store is an event of the source and of the core program
   (§5.1.2.3p2, §6.7.3p7), once, also in \lean{op=}, \lean{++} and
   \lean{--}; two unsequenced accesses to one object, as in \lean{v + v},
-  are undefined. A structure that is volatile or has a volatile member is
+  are undefined. The initializer of an automatic one stores each scalar once, the zeros
+  of those that a list leaves out too. A structure that is volatile or has a volatile member is
   read and stored as a whole by its bytes, which safecc defines to be no access to a
   volatile object (§6.7.3p7). An access to a volatile bit-field is one of
   its unit, the bytes of its declared type that contain it, or of a narrower one if another
   member lies there. Outside: volatile \lean{long double}
-  objects.\\
+  objects, and bit-fields that the initializer list of an automatic volatile object sets.\\
 Generic selections & \lean{_Generic}, whose controlling expression and other
   associations are not evaluated, as a value, an lvalue or the function of a
   call (§6.5.1.1); in static assertions, enumerators and sizes of arrays, if the

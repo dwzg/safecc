@@ -361,31 +361,39 @@ theorem unbrace_expr {i : Ast.Init} {e : Ast.Expr} (h : unbrace i = .expr e) :
   · subst h; exact .inr ⟨_, rfl⟩
   · exact .inl h
 
-/-- A type of the volatile objects of the fragment that an initializer sets. -/
-def VolInit (t : CType) : Prop :=
-  (∃ k, t = .int k) ∨ (∃ q u, t = .pointer q u) ∨ t = .float .float ∨ t = .float .double
-
-/-- The store that initializes the object `core` of type `t` with `val`
-(`autoStores`): an access, if it is volatile, of integer or pointer type, or the integer
-of the encoding of a floating one (§6.7.3p7). -/
-def initStore (t : CType) (vol : Bool) (core : Ident) (val : Expr) : Expr :=
+/-- The store that initializes the object of type `t` that `lv` designates with `val`
+(`autoStores`): an access, if it is volatile (`vol`), of integer or pointer type, or the integer
+of the encoding of a floating one (§6.7.3p7, `lstoreI`). -/
+def setStore (t : CType) (vol : Bool) (lv val : Expr) : Expr :=
   match t, vol with
-  | .int k, true => .vstore (.int k) (.var core) val
-  | .pointer q u, true => .vstore (.pointer q u) (.var core) val
-  | .float .float, true => .vstore (.int .uint) (.var core) val
-  | .float .double, true => .vstore (.int .ullong) (.var core) val
-  | t, _ => .assign t (.var core) val
+  | .int k, true => .vstore (.int k) lv val
+  | .pointer q u, true => .vstore (.pointer q u) lv val
+  | .float .float, true => .vstore (.int .uint) lv val
+  | .float .double, true => .vstore (.int .ullong) lv val
+  | t, _ => .assign t lv val
 
-@[simp] theorem initStore_nv {t : CType} {core : Ident} {val : Expr} :
-    initStore t false core val = .assign t (.var core) val := by unfold initStore; split <;> simp_all
+@[simp] theorem setStore_nv {t : CType} {lv val : Expr} : setStore t false lv val = .assign t lv val := by
+  unfold setStore; split <;> simp_all
+
+/-- The elaborator's store of an initializer, but of a bit-field and of a volatile `long double`. -/
+theorem assignEV_init {t : CType} {vol : Bool} {lv r : Expr} (hv : vol = true → volSet t = true) (s : Elab.St) :
+    assignEV { e := lv, t := t, lv := true, volatile := vol, bits := none } r .none placeName s =
+      .ok ({ e := setStore t vol lv r, t := t }, s) := by
+  cases vol with
+  | false => rw [assignEV_plain rfl rfl, setStore_nv]
+  | true =>
+    replace hv := hv rfl
+    cases t with
+    | float k => cases k <;> first | rfl | cases hv
+    | _ => rfl
 
 theorem autoInit_scalar {t : CType} {c' : Qual} {core : Ident} {e : Ast.Expr} {i : Ast.Init}
     {s s' : Elab.St} {r : List Stmt × CType} (ht : scalarTy t = true)
-    (hvi : c'.volatile = true → VolInit t) (hi : unbrace i = .expr e)
+    (hvi : c'.volatile = true → volSet t = true) (hi : unbrace i = .expr e)
     (h : autoInit { ty := t, const := c'.const, volatile := c'.volatile } (.var core) i s = .ok (r, s')) :
     ∃ n v0 s1 v s2 val, elabExpr n e s = .ok (v0, s1) ∧ rval v0 s1 = .ok (v, s2) ∧
       convertTo t { v with src := some e } "initialization" s2 = .ok (val, s') ∧
-      r = ([.expr (initStore t c'.volatile core val)], t) := by
+      r = ([.expr (setStore t c'.volatile (.var core) val)], t) := by
   unfold autoInit at h
   simp only [bind, StateT.bind, Except.bind] at h
   obtain ⟨⟨⟨leaves, used⟩, s3⟩, h1, h⟩ := bind_ok.1 h
@@ -411,18 +419,10 @@ theorem autoInit_scalar {t : CType} {c' : Qual} {core : Ident} {e : Ast.Expr} {i
   clear h1
   unfold autoStores at h
   revert h
-  cases hv : c'.volatile
-  rotate_left
-  · obtain ⟨k, rfl⟩ | ⟨q, u, rfl⟩ | rfl | rfl := hvi hv <;>
-    intro h <;>
-    simp [hv, Elab.Fp.repr, resolveUnions, completeArray, bind, StateT.bind, Except.bind, pure, StateT.pure,
-      Except.pure, assignEV, List.forIn_cons, List.forIn_nil] at h <;>
-    obtain ⟨rfl, rfl⟩ := h <;>
-    exact ⟨h4, rfl⟩
   cases t <;> simp only [scalarTy, Bool.false_eq_true] at ht <;> intro h <;>
     simp [resolveUnions, completeArray, bind, StateT.bind, Except.bind, pure, StateT.pure,
-      Except.pure, assignEV_plain, List.forIn_cons, List.forIn_nil] at h
-  all_goals obtain ⟨rfl, rfl⟩ := h; exact ⟨h4, by simp⟩
+      Except.pure, assignEV_init hvi, List.forIn_cons, List.forIn_nil] at h
+  all_goals obtain ⟨rfl, rfl⟩ := h; exact ⟨h4, rfl⟩
 /-! ## Initializer lists of arrays (§6.7.9p17–p21)
 
 The elaborator's leaves of a list of expressions for an array of scalars,
@@ -847,7 +847,7 @@ theorem autoInit_comp {k : CompositeKind} {tag : String} {c' : Qual} {core : Ide
     (h : autoInit { ty := .composite k tag, const := c'.const, volatile := c'.volatile } (.var core) (.expr e) s = .ok (r, s')) :
     ∃ n v0 s1 v s2 val, elabExpr n e s = .ok (v0, s1) ∧ rval v0 s1 = .ok (v, s2) ∧
       convertTo (.composite k tag) { v with src := some e } "initialization" s2 = .ok (val, s') ∧
-      r = ([.expr (initStore (.composite k tag) c'.volatile core val)], .composite k tag) := by
+      r = ([.expr (setStore (.composite k tag) c'.volatile (.var core) val)], .composite k tag) := by
   unfold autoInit at h
   simp only [bind, StateT.bind, Except.bind] at h
   obtain ⟨⟨⟨leaves, used⟩, s3⟩, h1, h⟩ := bind_ok.1 h
@@ -887,11 +887,11 @@ theorem ExprInit.not_func {t : CType} {i : Ast.Init} {e : Ast.Expr} (h : ExprIni
 expression: its value, converted as for assignment, stored in the object
 (§6.7.9p11, p13). -/
 theorem autoInit_expr {t : CType} {c' : Qual} {core : Ident} {e : Ast.Expr} {i : Ast.Init}
-    {s s' : Elab.St} {r : List Stmt × CType} (hvi : c'.volatile = true → VolInit t) (hi : ExprInit t i e)
+    {s s' : Elab.St} {r : List Stmt × CType} (hvi : c'.volatile = true → volSet t = true) (hi : ExprInit t i e)
     (h : autoInit { ty := t, const := c'.const, volatile := c'.volatile } (.var core) i s = .ok (r, s')) :
     ∃ n v0 s1 v s2 val, elabExpr n e s = .ok (v0, s1) ∧ rval v0 s1 = .ok (v, s2) ∧
       convertTo t { v with src := some e } "initialization" s2 = .ok (val, s') ∧
-      r = ([.expr (initStore t c'.volatile core val)], t) := by
+      r = ([.expr (setStore t c'.volatile (.var core) val)], t) := by
   rcases hi with ⟨ht, hi⟩ | ⟨⟨k, tag, rfl⟩, rfl⟩
   · exact autoInit_scalar ht hvi hi h
   · exact autoInit_comp h
@@ -1013,7 +1013,7 @@ union types too (§6.2.1p7, §6.7.9p11, p13). -/
 theorem elabDecl_baseI {d : Ast.Declarator} {x : String} {t : CType} {c : Qual}
     {s s' : Elab.St} {out : List Stmt} {t0 : CType} {c0 : Qual}
     (hd : DeclrAs s { ty := t0, const := c0.const, volatile := c0.volatile } d x t c) (hl : 2 ≤ s.ids.length)
-    {e : Ast.Expr} {i : Ast.Init} (hvi : c.volatile = true → VolInit t) (hi : ExprInit t i e)
+    {e : Ast.Expr} {i : Ast.Init} (hvi : c.volatile = true → volSet t = true) (hi : ExprInit t i e)
     (h : elabDeclarators false { ty := { ty := t0, const := c0.const, volatile := c0.volatile } } [⟨d, some i⟩] s =
       .ok (out, s')) :
     ∃ core, core ∉ s.used ∧ s.isGlobalName core = false ∧
@@ -1023,7 +1023,7 @@ theorem elabDecl_baseI {d : Ast.Declarator} {x : String} {t : CType} {c : Qual}
         ids := bindIds s.ids x (.var core ⟨t, c.const, c.volatile⟩ false) } = .ok (v0, s1) ∧
       rval v0 s1 = .ok (v, s2) ∧
       convertTo t { v with src := some e } "initialization" s2 = .ok (val, s3) ∧
-      out = [litSel x (.expr (initStore t c.volatile core val)) .skip] ∧ ∃ s4, s4 = litSel x s3 { s with
+      out = [litSel x (.expr (setStore t c.volatile (.var core) val)) .skip] ∧ ∃ s4, s4 = litSel x s3 { s with
           used := core :: s.used
           ids := bindIds s.ids x (.var core ⟨t, c.const, c.volatile⟩ false) } ∧
       s' = { s4 with
@@ -1559,9 +1559,17 @@ theorem volId_erase (x : String) : σ.erase.volId x = σ.volId x := by
   simp only [PEnv.erase_ids]
   rcases σ.ids x with _ | (_ | _ | _ | _) <;> rfl
 
+theorem linitVOk_erase {t : CType} {i : Ast.Init} : linitVOk dm σ.erase t i = linitVOk dm σ t i := by
+  cases i with
+  | expr e => rfl
+  | list items b =>
+    have e : lok dm σ.erase = lok dm σ := by funext t e; simp only [lok, linitOk_erase]
+    simp only [linitVOk, PEnv.erase_tags, PEnv.erase_ecs, PEnv.erase_bits]
+    rw [e]
+
 theorem linitDOk_erase {x : String} {t : CType} {i : Ast.Init} :
     linitDOk dm σ.erase x t i = linitDOk dm σ x t i := by
-  simp only [linitDOk, linitIOk_erase, volId_erase]
+  simp only [linitDOk, linitIOk_erase, linitVOk_erase, volId_erase]
 
 /-- A declaration of an object with static storage duration does not
 depend on where the objects in scope are, but for its own. -/
@@ -1788,6 +1796,10 @@ theorem linitOk_bind {x : String} {t t' : CType} {c : Qual} (p : Pointer) {e : A
 theorem linitIOk_bind {x : String} {t t' : CType} {c : Qual} (p : Pointer) {i : Ast.Init} :
     linitIOk dm (σ.bind x (.obj t c p)) t' i = linitIOk dm (σ.bind x (.obj t c default)) t' i := by
   rw [← linitIOk_erase, PEnv.erase_bind_obj, linitIOk_erase]
+
+theorem linitVOk_bind {x : String} {t t' : CType} {c : Qual} (p : Pointer) {i : Ast.Init} :
+    linitVOk dm (σ.bind x (.obj t c p)) t' i = linitVOk dm (σ.bind x (.obj t c default)) t' i := by
+  rw [← linitVOk_erase, PEnv.erase_bind_obj, linitVOk_erase]
 
 
 /-! ## Blocks with objects -/

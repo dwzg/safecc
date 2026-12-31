@@ -1670,7 +1670,7 @@ theorem elabDecl_init {dm : DataModel} {σ : PEnv} {ctx : Ctx Stmt} {env : C.Env
     {s s' : Elab.St} (hs : Sane dm) (ha : PAgrees dm σ s ctx env) {d : Ast.Decl} {x : String}
     {t : CType} {c : Qual} {e : Ast.Expr}
     {out : List Stmt} (hd : ldecl (lsizeT dm σ) σ.stags σ.tds d = some (x, t, c, some (.expr e)))
-    (ht : scalarTy t = true ∨ ∃ k tag, t = .composite k tag) (hvi : c.volatile = true → VolInit t)
+    (ht : scalarTy t = true ∨ ∃ k tag, t = .composite k tag) (hvi : c.volatile = true → volSet t = true)
     (hl : 2 ≤ s.ids.length) (h : DeclRun σ.stags σ.tds d s out s') :
     ∃ core, core ∉ s.used ∧ s.isGlobalName core = false ∧
       ∃ n v0 s1 v s2 val s3,
@@ -1678,7 +1678,7 @@ theorem elabDecl_init {dm : DataModel} {σ : PEnv} {ctx : Ctx Stmt} {env : C.Env
         used := core :: s.used
         ids := bindIds s.ids x (.var core ⟨t, c.const, c.volatile⟩ false) } = .ok (v0, s1) ∧
       rval v0 s1 = .ok (v, s2) ∧ convertTo t { v with src := some e } "initialization" s2 = .ok (val, s3) ∧
-      out = [litSel x (.expr (initStore t c.volatile core val)) .skip] ∧ ∃ s4, s4 = litSel x s3 { s with
+      out = [litSel x (.expr (setStore t c.volatile (.var core) val)) .skip] ∧ ∃ s4, s4 = litSel x s3 { s with
           used := core :: s.used
           ids := bindIds s.ids x (.var core ⟨t, c.const, c.volatile⟩ false) } ∧
       s' = { s4 with

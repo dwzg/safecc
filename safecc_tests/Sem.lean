@@ -5802,6 +5802,36 @@ def volPtrExprs : List (String × Int × List (Bool × Nat × Nat × Int)) := [
   let src := "int *volatile p; int x = 7; int main(void) { return " ++ e ++ "; }"
   (lunitOf src).isSome && surfTrace [("p", List.replicate 8 0), ("x", [7, 0, 0, 0])] src == none
 
+-- volatile arrays, structures and unions that are initialized while the program runs: one store of
+-- each scalar (§6.7.9, §6.7.3p7), the zeros of those that the list leaves out first (§6.7.9p21)
+def volInits : List (String × Int × List (Bool × Nat × Nat × Int)) := [
+  ("int main(void) { volatile int a[2] = {1, 2}; return a[0]; }", 1, [wrE 0 4 1, wrE 1 4 2, rdE 0 4 1]),
+  ("int main(void) { volatile short a[3] = {[1] = 7}; return a[2]; }",
+    0, [wrE 0 2 0, wrE 1 2 0, wrE 2 2 7, rdE 1 2 0]),
+  -- the members of a volatile structure, and what is not volatile beside it
+  ("struct s { int x; unsigned char y; }; int main(void) { volatile struct s a = {300, 300}; struct s b = {1, 2};
+    return a.y + b.y; }", 46, [wrE 0 4 300, wrE 1 1 44, rdE 1 1 44]),
+  -- a string literal (§6.7.9p14), an array of unknown size
+  ("int main(void) { volatile char s[] = \"ab\"; return s[1]; }", 98, [wrE 0 1 97, wrE 1 1 98, wrE 2 1 0, rdE 1 1 98]),
+  -- the expressions of a list may read volatile objects, each before its store (§6.7.9p23)
+  ("static volatile int v = 3; int main(void) { volatile int a[2] = {v, v}; return a[1]; }",
+    3, [rdE 0 4 3, wrE 1 4 3, rdE 0 4 3, wrE 2 4 3, rdE 2 4 3]),
+  -- a later initializer for the same scalar overrides an earlier one (§6.7.9p19), which is evaluated
+  -- and stored too, as footnote 151 allows
+  ("int main(void) { volatile int a[1] = {1, [0] = 2}; return a[0]; }", 2, [wrE 0 4 1, wrE 0 4 2, rdE 0 4 2]),
+  -- a union is initialized through one member (§6.7.9p17)
+  ("union u { short a; int b; }; int main(void) { volatile union u x = {.b = 5}; return x.b; }", 5, [wrE 0 4 5, rdE 0 4 5]),
+  -- floating types and 64 bits
+  ("int main(void) { volatile double d[2] = {1}; volatile long long q[1] = {-1}; return q[0] + 1; }",
+    0, [wrE 0 8 0, wrE 1 8 0x3ff0000000000000, wrE 2 8 (-1), rdE 2 8 (-1)]),
+  -- a structure as a whole gets its bytes, which is no access (§6.7.9p13)
+  ("struct s { int x; }; static struct s g = {4}; int main(void) { volatile struct s a = g; return a.x; }", 4, [rdE 0 4 4]),
+  -- a bit-field that the list leaves out: the bytes that hold it are stored, each by an access
+  ("struct s { int x; int b : 3; }; int main(void) { volatile struct s a = {1}; return a.x; }",
+    1, [wrE 0 1 0, wrE 1 1 0, wrE 2 1 0, wrE 3 1 0, wrE 4 4 1, rdE 4 4 1])]
+#guard volInits.all fun (src, r, tr) => (lunitOf src).isSome &&
+  coreTrace .rv64 src == some (r, tr) && coreTrace .rv32 src == some (r, halves tr)
+
 -- volatile bit-fields: one access is one of the unit of the declared type (§6.7.3p7,
 -- docs/planning/10-volatile.md), with its value as a number
 def volBits : List (String × Int × List (Bool × Nat × Nat × Int)) := [
@@ -5934,12 +5964,13 @@ def volFltSrc (e : String) : String := "volatile float f, g; int main(void) { re
 -- outside the fragment:
 -- volatile `long double` objects, and `op=` with a floating operand on a volatile bit-field
 def volOut : List String := [
-  "int x; int main(void) { int *volatile p[1] = {&x}; return *p[0]; }",
   "volatile long double d; int main(void) { return d; }",
   "struct s { volatile int b : 3; } a; int main(void) { a.b += 1.5; return 0; }",
-  -- a volatile aggregate that is initialized while the program runs
-  "int main(void) { volatile int a[2] = {1, 2}; return a[0]; }",
-  "struct s { int x; }; int main(void) { volatile struct s a = {1}; return a.x; }",
+  -- a bit-field, or a `long double`, of a volatile aggregate that is initialized while the program
+  -- runs, also one that is left out, and a volatile compound literal
+  "struct s { int x; int b : 3; }; int main(void) { volatile struct s a = {1, 2}; return a.x; }",
+  "int main(void) { volatile long double a[1] = {1}; return 0; }",
+  "struct s { int x; long double d; }; int main(void) { volatile struct s a = {1}; return a.x; }",
   "int main(void) { return *(volatile int[1]){3}; }",
   -- the value of `b++` for a `_Bool`
   "volatile _Bool b; int main(void) { b++; return 0; }"]

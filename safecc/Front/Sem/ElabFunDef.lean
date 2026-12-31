@@ -187,9 +187,19 @@ theorem linitSOk_call {t : CType} {i : Ast.Init} :
     simp only [linitSOk, e, qty_call σ cl sg fst pf]
     rfl
 
+theorem linitVOk_call {t : CType} {i : Ast.Init} :
+    linitVOk dm { σ with call := cl, sigs := sg, fst := fst, pf := pf } t i = linitVOk dm σ t i := by
+  cases i with
+  | expr e => rfl
+  | list items b =>
+    have e : lok dm { σ with call := cl, sigs := sg, fst := fst, pf := pf } = lok dm σ := by
+      funext t e; simp only [lok, linitOk_call σ cl sg fst pf]
+    simp only [linitVOk, e]
+    rfl
+
 theorem linitDOk_call {x : String} {t : CType} {i : Ast.Init} :
     linitDOk dm { σ with call := cl, sigs := sg, fst := fst, pf := pf } x t i = linitDOk dm σ x t i := by
-  simp only [linitDOk, linitIOk_call σ cl sg fst pf]
+  simp only [linitDOk, linitIOk_call σ cl sg fst pf, linitVOk_call σ cl sg fst pf]
   rfl
 end
 

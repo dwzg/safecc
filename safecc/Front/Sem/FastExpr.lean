@@ -1568,28 +1568,53 @@ def linitI (m : FMem) (t : CType) (p : Pointer) : Ast.Init → Except Err FMem
       lleaves dm σ fstF callF p ls m
     | none => .ok m
 
-/-- `Sem.linitV`, on an `FMem`. -/
-def linitV (m : FMem) (k : IntKind) (p : Pointer) (e : Ast.Expr) : Except Err FMem :=
-  (qstore dm σ (.int k) false (fun m => .ok (.ptr p, m, {}))
-    (settled (ptrConvRun dm (σ.fpAt dm e) (fstF.fpAt dm e) (.int k) (qty dm σ e) fun m => qval dm σ fstF callF m e))
-    (fun m p v => vasgn dm σ k m p v) m).map (·.2.1)
+/-- `Sem.lstoreI`, on an `FMem`. -/
+def lstoreI (vol : Bool) (m : FMem) (t : CType) (r1 r2 : FMem → Except Err (SV × FMem × BFoot)) :
+    Except Err FMem :=
+  match vol, t with
+  | true, .int k => (qstore dm σ (.int k) false r1 r2 (fun m p v => vasgn dm σ k m p v) m).map (·.2.1)
+  | true, .pointer q u =>
+    (qstore dm σ (.pointer q u) false r1 r2 (fun m p v => vasgnP dm σ (.pointer q u) m p v) m).map (·.2.1)
+  | true, .float k => (qstore dm σ (.float k) false r1 r2 (fun m p v => vasgnP dm σ (.float k) m p v) m).map (·.2.1)
+  | _, t => lstore dm σ m t r1 r2
 
-/-- `Sem.linitVP`, on an `FMem`. -/
-def linitVP (m : FMem) (t : CType) (p : Pointer) (e : Ast.Expr) : Except Err FMem :=
-  (qstore dm σ t false (fun m => .ok (.ptr p, m, {}))
-    (settled (ptrConvRun dm (σ.fpAt dm e) (fstF.fpAt dm e) t (qty dm σ e) fun m => qval dm σ fstF callF m e))
-    (fun m p v => vasgnP dm σ t m p v) m).map (·.2.1)
+/-- `Sem.lzerosI`, on an `FMem`. -/
+def lzerosI (vol : Bool) (p : Pointer) : List (Nat × CType × List LStep) → FMem → Except Err FMem
+  | [], m => .ok m
+  | (_, t, path) :: zs, m => do
+    let m ← lstoreI dm σ vol m t (lat dm σ p path) (lzeroRun dm fstF t)
+    lzerosI vol p zs m
+
+/-- `Sem.lleavesV`, on an `FMem`. -/
+def lleavesV (p : Pointer) : List LLeaf → FMem → Except Err FMem
+  | [], m => .ok m
+  | l :: ls, m =>
+    match l.pk with
+    | some _ => lleavesV p ls m
+    | none => do
+      let m ← lstoreI dm σ true m l.ty (lat dm σ p l.path) (lleafRun dm σ fstF (qty dm σ l.e) l (lval dm σ fstF callF l))
+      lleavesV p ls m
+
+/-- `Sem.linitV`, on an `FMem`. -/
+def linitV (m : FMem) (t : CType) (p : Pointer) : Ast.Init → Except Err FMem
+  | .expr e =>
+    lstoreI dm σ true m t (fun m => .ok (.ptr p, m, {}))
+      (settled (ptrConvRun dm (σ.fpAt dm e) (fstF.fpAt dm e) t (qty dm σ e) fun m => qval dm σ fstF callF m e))
+  | .list items b =>
+    match lobj dm σ.ecs σ.tags σ.bits (lok dm σ) lfuel t 0 [] (.list items b) with
+    | some ls0 => do
+      let ls := lover dm σ.tags ls0
+      let m ← lzeros dm σ fstF p (lruns dm σ.tags lfuel t 0 []) m
+      let m ← lzerosI dm σ fstF true p ((lscalars dm σ.tags (lpick ls) lfuel t 0 []).filter
+        fun z => !lcovers dm σ.tags ls z.1 z.2.1) m
+      lleavesV dm σ fstF callF p ls m
+    | none => .ok m
 
 /-- `Sem.linitD`, on an `FMem`. -/
 def linitD (m : FMem) (x : String) (t : CType) (p : Pointer) (i : Ast.Init) :
     Except Err FMem :=
   if Elab.isLitName x then .ok m
-  else if σ.volId x then
-    match t, i with
-    | .int k, .expr e => linitV dm σ fstF callF m k p e
-    | .pointer q u, .expr e => linitVP dm σ fstF callF m (.pointer q u) p e
-    | .float k, .expr e => linitVP dm σ fstF callF m (.float k) p e
-    | _, _ => .ok m
+  else if σ.volId x then linitV dm σ fstF callF m t p i
   else linitI dm σ fstF callF m t p i
 
 /-- `Sem.lstores`, on an `FMem`. -/

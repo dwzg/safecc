@@ -3884,25 +3884,63 @@ def PEnv.volId (σ : PEnv) (x : String) : Bool :=
   | some (.obj _ c _) => c.volatile
   | _ => false
 
-/-- The initialization of the volatile object of the integer type `k` at `p`
-with the expression `e` (§6.7.9p11), as `linit`. An automatic object is
-initialized while the program runs (§6.2.4p6), and the implementation
-performs the initialization of a volatile one as an access to it, which
-§6.7.3p7 leaves to it: a store of its value, as by assignment (`vasgn`). -/
-def linitV (σ : PEnv) (m : Mem) (k : IntKind) (p : Pointer) (e : Ast.Expr) : Except Err Mem :=
-  (qstore dm σ (.int k) false (fun m => .ok (.ptr p, m, {}))
-    (settled (ptrConvRun dm (σ.fpAt dm e) (.int k) (qty dm σ e) fun m => qval dm σ m e))
-    (fun m p v => vasgn dm σ k m p v) m).map (·.2.1)
+/-- The store that initializes a scalar, a structure or a union of type `t` (`lstore`,
+§6.7.9p11, p13), where `vol` says whether it is volatile. An automatic object is initialized
+while the program runs (§6.2.4p6), and the implementation performs the initialization of a
+volatile scalar as an access to it, which §6.7.3p7 leaves to it: a store of its value, as by
+assignment (`vasgn`, `vasgnP`). A structure or union that is initialized as a whole gets its
+bytes, which is no access to a volatile object here, as in an assignment. -/
+def lstoreI (σ : PEnv) (vol : Bool) (m : Mem) (t : CType) (r1 r2 : Mem → Except Err (SV × Mem × BFoot)) :
+    Except Err Mem :=
+  match vol, t with
+  | true, .int k => (qstore dm σ (.int k) false r1 r2 (fun m p v => vasgn dm σ k m p v) m).map (·.2.1)
+  | true, .pointer q u =>
+    (qstore dm σ (.pointer q u) false r1 r2 (fun m p v => vasgnP dm σ (.pointer q u) m p v) m).map (·.2.1)
+  | true, .float k => (qstore dm σ (.float k) false r1 r2 (fun m p v => vasgnP dm σ (.float k) m p v) m).map (·.2.1)
+  | _, t => lstore dm σ m t r1 r2
 
-/-- As `linitV`, for a volatile object of the pointer or floating type `t`. -/
-def linitVP (σ : PEnv) (m : Mem) (t : CType) (p : Pointer) (e : Ast.Expr) : Except Err Mem :=
-  (qstore dm σ t false (fun m => .ok (.ptr p, m, {}))
-    (settled (ptrConvRun dm (σ.fpAt dm e) t (qty dm σ e) fun m => qval dm σ m e))
-    (fun m p v => vasgnP dm σ t m p v) m).map (·.2.1)
+/-- As `lzeros`, for the scalars of an object that is volatile if `vol` (§6.7.9p21,
+§6.7.3p7, `lstoreI`). -/
+def lzerosI (σ : PEnv) (vol : Bool) (p : Pointer) : List (Nat × CType × List LStep) → Mem → Except Err Mem
+  | [], m => .ok m
+  | (_, t, path) :: zs, m => do
+    let m ← lstoreI dm σ vol m t (lat dm σ p path) (lzeroRun dm σ.fst t)
+    lzerosI σ vol p zs m
+
+/-- As `lleaves`, for the leaves of a volatile object, none of a bit-field (`linitVOk`):
+each stores its value in one access (§6.7.3p7, `lstoreI`). -/
+def lleavesV (σ : PEnv) (p : Pointer) : List LLeaf → Mem → Except Err Mem
+  | [], m => .ok m
+  | l :: ls, m =>
+    match l.pk with
+    | some _ => lleavesV σ p ls m
+    | none => do
+      let m ← lstoreI dm σ true m l.ty (lat dm σ p l.path) (lleafRun dm σ (qty dm σ l.e) l (lval dm σ l))
+      lleavesV σ p ls m
+
+/-- As `linitI`, for a volatile object (§6.7.9, §6.7.3p7): each scalar of it, or structure or
+union, that the initializer sets is set by one store (`lstoreI`), the zeros of those that a list
+leaves out too. The qualifier of an array is that of its elements (§6.7.3p9), and the members of a
+volatile structure are volatile (§6.5.2.3p3). The bytes that hold bit-fields are zeroed first, as
+in `linitI`, which is no access; the bit-fields, which the list leaves out (`linitVOk`), are then
+set to zero by one store of each of these bytes, which are among the scalars (`lscalars`). -/
+def linitV (σ : PEnv) (m : Mem) (t : CType) (p : Pointer) : Ast.Init → Except Err Mem
+  | .expr e =>
+    lstoreI dm σ true m t (fun m => .ok (.ptr p, m, {}))
+      (settled (ptrConvRun dm (σ.fpAt dm e) t (qty dm σ e) fun m => qval dm σ m e))
+  | .list items b =>
+    match lobj dm σ.ecs σ.tags σ.bits (lok dm σ) lfuel t 0 [] (.list items b) with
+    | some ls0 => do
+      let ls := lover dm σ.tags ls0
+      let m ← lzeros dm σ p (lruns dm σ.tags lfuel t 0 []) m
+      let m ← lzerosI dm σ true p ((lscalars dm σ.tags (lpick ls) lfuel t 0 []).filter
+        fun z => !lcovers dm σ.tags ls z.1 z.2.1) m
+      lleavesV dm σ p ls m
+    | none => .ok m
 
 /-- What reaching the declaration of the object `x` of type `t` at `p`
 with the initializer `i` does to it (§6.8p3, §6.2.4p6): it initializes
-it, as `linitI` says, or `linitV` or `linitVP` for a volatile object. The declaration of the object of a compound
+it, as `linitI` says, or `linitV` for a volatile object. The declaration of the object of a compound
 literal (`Ast.litDecl`) does nothing: that object is initialized each
 time the literal is reached, not the declaration (§6.2.4p6: "each time
 the declaration or compound literal is reached"), and keeps its value
@@ -3910,12 +3948,7 @@ until then. -/
 def linitD (σ : PEnv) (m : Mem) (x : String) (t : CType) (p : Pointer) (i : Ast.Init) :
     Except Err Mem :=
   if Elab.isLitName x then .ok m
-  else if σ.volId x then
-    match t, i with
-    | .int k, .expr e => linitV dm σ m k p e
-    | .pointer q u, .expr e => linitVP dm σ m (.pointer q u) p e
-    | .float k, .expr e => linitVP dm σ m (.float k) p e
-    | _, _ => .ok m
+  else if σ.volId x then linitV dm σ m t p i
   else linitI dm σ m t p i
 
 /-- Whether the initializer `i` may initialize an object of type `t`: an
@@ -3943,13 +3976,30 @@ def linitIOk (σ : PEnv) (t : CType) : Ast.Init → Bool
         | none => decide (l.off + szOf dm σ.tags l.ty ≤ szOf dm σ.tags t))) && lwholeOk t ls0
     | none => false
 
+/-- Whether the implementation sets a volatile object of type `t` by the one store
+`lstoreI` says: all but `long double`, which it sets by two. -/
+def volSet : CType → Bool
+  | .float .longDouble => false
+  | _ => true
+
+/-- Whether the initializer `i`, which may initialize an object of type `t` (`linitIOk`), may
+initialize a volatile one of the fragment (`linitV`): no scalar that it sets, or leaves to be
+zero (§6.7.9p21), is a `long double` (`volSet`), and it sets no bit-field. -/
+def linitVOk (σ : PEnv) (t : CType) : Ast.Init → Bool
+  | .expr _ => volSet t
+  | .list items b =>
+    match lobj dm σ.ecs σ.tags σ.bits (lok dm σ) lfuel t 0 [] (.list items b) with
+    | some ls0 =>
+      let ls := lover dm σ.tags ls0
+      (ls.all fun l => l.pk.isSome || (l.bf.isNone && volSet l.ty)) &&
+      ((lscalars dm σ.tags (lpick ls) lfuel t 0 []).filter
+        fun z => !lcovers dm σ.tags ls z.1 z.2.1).all fun z => volSet z.2.1
+    | none => false
+
 /-- Whether the initializer `i` may initialize the automatic object `x` of
-type `t` (`linitIOk`); a volatile object is of the fragment with an
-initializer only if it is of integer or pointer type, or `float` or `double` (`linitV`, `linitVP`). -/
+type `t` (`linitIOk`), and if it is volatile, by the stores of `linitV` (`linitVOk`). -/
 def linitDOk (σ : PEnv) (x : String) (t : CType) (i : Ast.Init) : Bool :=
-  linitIOk dm σ t i && (!σ.volId x || match t, i with
-    | .int _, .expr _ | .pointer .., .expr _ | .float .float, .expr _ | .float .double, .expr _ => true
-    | _, _ => false)
+  linitIOk dm σ t i && (!σ.volId x || linitVOk dm σ t i)
 
 /-- `linitIOk` for an object with static storage duration (§6.7.9p4): a leaf of a
 bit-field needs no object of the implementation (`lleafS`), and may be in an

@@ -2348,6 +2348,11 @@ def leafStore (dm : DataModel) (core : Ident) (l : Leaf) : Expr :=
   | some (bit, w), .int k => bfStoreExpr dm l.lv core l.val bit w k
   | _, _ => .assign l.ty l.lv l.val
 
+/-- `leafStore` for a leaf of an object that is volatile if `vol` (`setStore`); none of a
+volatile one is of a bit-field (`linitVOk`). -/
+def leafStoreV (dm : DataModel) (vol : Bool) (core : Ident) (l : Leaf) : Expr :=
+  if vol then setStore l.ty true l.lv l.val else leafStore dm core l
+
 /-- The elaborator on the store of a leaf of a bit-field (`Elab.bitAssign`)
 whose lvalue has no side effects: `bfStoreExpr`. -/
 theorem assignEV_bits {s : Elab.St} {lv val : Expr} {bit w : Nat} {k : IntKind} {core : Ident}
@@ -2387,19 +2392,22 @@ theorem autoStores_gen (hs : PSane dm) (hc : ctx.dm = dm) {lv0 : Expr} {N : Nat}
     (hvals3 : (leaves.filter fun l => l.pick.isNone).map (fun l => (l.off, l.ty, l.bits)) =
       (sls.filter fun l => l.pk.isNone).map fun l => (l.off, l.ty, l.bf))
     (hsa : ∀ l ∈ leaves, l.pick = none → (sizeAlign dm σ.tags l.ty).isSome = true)
-    (hwh : ∀ l ∈ leaves, l.pick = none → l.ty ≠ t) (hcv : c'.volatile = false)
+    (hwh : ∀ l ∈ leaves, l.pick = none → l.ty ≠ t)
+    (hvl : c'.volatile = true → ∀ l ∈ leaves, l.pick = none → l.bits = none ∧ volSet l.ty = true)
+    (hvz : c'.volatile = true → ∀ z ∈ (lscalars dm σ.tags pk lfuel t 0 []).filter
+      (fun z => !lcovers dm σ.tags sls z.1 z.2.1), volSet z.2.1 = true)
     (h : autoStores { ty := t, const := c'.const, volatile := c'.volatile } lv0 leaves used s = .ok (r, s')) :
     s' = s ∧ r.2 = t ∧ ∃ zb zs, SLeaves dm σ ctx env lv0 zb (lruns dm σ.tags lfuel t 0 []) ∧
       SLeaves dm σ ctx env lv0 zs ((lscalars dm σ.tags pk lfuel t 0 []).filter
       fun z => !lcovers dm σ.tags sls z.1 z.2.1) ∧
       r.1 = zb.map (fun z => Expr.assign z.2.1 z.2.2 (zeroE z.2.1)) ++
-        zs.map (fun z => Expr.assign z.2.1 z.2.2 (zeroE z.2.1)) ++
-        (leaves.filter fun l => l.pick.isNone).map (leafStore dm core) := by
+        zs.map (fun z => setStore z.2.1 c'.volatile z.2.2 (zeroE z.2.1)) ++
+        (leaves.filter fun l => l.pick.isNone).map (leafStoreV dm c'.volatile core) := by
   have hvals : (leaves.filter fun l => l.pick.isNone).map (fun l => (l.off, l.ty)) =
       (sls.filter fun l => l.pk.isNone).map fun l => (l.off, l.ty) := by
     have := congrArg (List.map fun p : Nat × CType × Option (Nat × Nat) => (p.1, p.2.1)) hvals3
     simpa [List.map_map, Function.comp_def] using this
-  simp only [autoStores, hcv] at h
+  simp only [autoStores] at h
   obtain ⟨⟨⟨leaves', picks⟩, s1⟩, h1, h⟩ := bind_ok.1 h
   obtain ⟨e1, rfl, hlk⟩ := resolveUnions_ok hcons h1
   have hp : ∀ a, (picks.lookup a).getD 0 = pk a.1 a.2 := by
@@ -2455,9 +2463,22 @@ theorem autoStores_gen (hs : PSane dm) (hc : ctx.dm = dm) {lv0 : Expr} {N : Nat}
     subst s2
     generalize hcov : List.foldl (fun b a => if a.bits.isNone = true then
       (a.off, szOf dm σ.tags a.ty) :: b else b) [] (leaves.filter fun l => l.pick.isNone) = cov at h
+    have hcv : ∀ (o : Nat) (u : CType), (cov.any fun c =>
+        decide (c.1 < o + szOf dm σ.tags u) && decide (o < c.1 + c.2)) =
+        lcovers dm σ.tags sls o u := by
+      intro o u
+      rw [← hcov, foldl_cons_if, List.append_nil, List.any_reverse, List.any_map]
+      have h4 := congrArg (fun L => (L.filter fun p : Nat × CType × Option (Nat × Nat) =>
+        p.2.2.isNone).map fun p => (p.1, szOf dm σ.tags p.2.1)) hvals3
+      simp only [List.filter_map, List.map_map, Function.comp_def] at h4
+      unfold lcovers
+      rw [← List.any_map (f := fun l : Leaf => (l.off, szOf dm σ.tags l.ty))
+        (p := fun c => decide (c.1 < o + szOf dm σ.tags u) && decide (o < c.1 + c.2)), h4,
+        List.any_map, List.any_filter, List.any_filter]
+      simp only [Function.comp_def, Bool.and_assoc]
     rw [bind_of (forIn_eq _ _ (g := fun x out =>
       if (!cov.any fun c => decide (c.1 < x.1 + szOf dm σ.tags x.2.1) && decide (x.1 < c.1 + c.2)) = true
-      then out ++ [.assign x.2.1 x.2.2 (zeroE x.2.1)] else out) ?hz)] at h
+      then out ++ [setStore x.2.1 c'.volatile x.2.2 (zeroE x.2.1)] else out) ?hz)] at h
     case hz =>
       intro x hx out
       have hxsc := hSL.scalar x hx
@@ -2472,50 +2493,52 @@ theorem autoStores_gen (hs : PSane dm) (hc : ctx.dm = dm) {lv0 : Expr} {N : Nat}
         rw [ha.dm, ha.tenv]; simp only [szOf]; cases sizeAlign dm σ.tags x.2.1 <;> rfl
       rw [hsz]
       split
-      · rw [bind_of hz, bind_of (bind_of (assignEV_plain
-          (l := { e := x.2.2, t := x.2.1, lv := true }) rfl rfl sB))]
+      · rename_i hnc
+        have hvx : c'.volatile = true → volSet x.2.1 = true := fun hv => by
+          have hm := List.mem_map_of_mem (f := fun z : Nat × CType × Expr => (z.1, z.2.1)) hx
+          rw [hSL.map_eq] at hm
+          obtain ⟨w, hw, e⟩ := List.mem_map.1 hm
+          simp only [Prod.mk.injEq] at e
+          rw [← e.2]
+          refine hvz hv w (List.mem_filter.2 ⟨hw, ?_⟩)
+          rw [hcv] at hnc
+          rw [e.1, e.2]; exact hnc
+        rw [bind_of hz, bind_of (bind_of (assignEV_init hvx sB))]
         rfl
       · rfl
-    rw [bind_of (forIn_eq _ _ (g := fun l out => out ++ [leafStore dm core l]) ?hl)] at h
+    rw [bind_of (forIn_eq _ _ (g := fun l out => out ++ [leafStoreV dm c'.volatile core l]) ?hl)] at h
     case hl =>
       intro l hl out
       cases hlb : l.bits with
       | none =>
         simp only [bind, StateT.bind, Except.bind]
-        rw [assignEV_plain (l := { e := l.lv, t := l.ty, lv := true, bits := none }) rfl rfl]
-        simp [leafStore, hlb, pure, StateT.pure, Except.pure]
+        obtain ⟨hl1, hl2⟩ := List.mem_filter.1 hl
+        rw [assignEV_init fun hv => (hvl hv l hl1 (by simpa using hl2)).2]
+        cases c'.volatile <;> simp [leafStoreV, leafStore, hlb, pure, StateT.pure, Except.pure]
       | some b =>
         obtain ⟨bit, w⟩ := b
         obtain ⟨-, ⟨k, hk, -⟩, hfree, qt, st, hscr⟩ :=
           hbit l (List.mem_filter.1 hl).1 bit w hlb
-        simp only [bind, StateT.bind, Except.bind, hk]
+        obtain ⟨hl1, hl2⟩ := List.mem_filter.1 hl
+        have hnv : c'.volatile = false := by
+          rcases hv : c'.volatile with _ | _
+          · rfl
+          · rw [(hvl hv l hl1 (by simpa using hl2)).1] at hlb; cases hlb
+        simp only [bind, StateT.bind, Except.bind, hk, hnv]
         rw [assignEV_bits ha.dm hfree hscr]
-        simp [leafStore, hlb, hk, pure, StateT.pure, Except.pure]
+        simp [leafStoreV, leafStore, hlb, hk, pure, StateT.pure, Except.pure]
     simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
     obtain ⟨rfl, rfl⟩ := h
     refine ⟨rfl, rfl, Zb, zs.filter fun x => !cov.any fun c =>
       decide (c.1 < x.1 + szOf dm σ.tags x.2.1) && decide (x.1 < c.1 + c.2), hZb, ?_, ?_⟩
-    · have hcv : ∀ (o : Nat) (u : CType), (cov.any fun c =>
-          decide (c.1 < o + szOf dm σ.tags u) && decide (o < c.1 + c.2)) =
-          lcovers dm σ.tags sls o u := by
-        intro o u
-        rw [← hcov, foldl_cons_if, List.append_nil, List.any_reverse, List.any_map]
-        have h4 := congrArg (fun L => (L.filter fun p : Nat × CType × Option (Nat × Nat) =>
-          p.2.2.isNone).map fun p => (p.1, szOf dm σ.tags p.2.1)) hvals3
-        simp only [List.filter_map, List.map_map, Function.comp_def] at h4
-        unfold lcovers
-        rw [← List.any_map (f := fun l : Leaf => (l.off, szOf dm σ.tags l.ty))
-          (p := fun c => decide (c.1 < o + szOf dm σ.tags u) && decide (o < c.1 + c.2)), h4,
-          List.any_map, List.any_filter, List.any_filter]
-        simp only [Function.comp_def, Bool.and_assoc]
-      have e : (fun z : Nat × CType × List LStep => !lcovers dm σ.tags sls z.1 z.2.1) =
+    · have e : (fun z : Nat × CType × List LStep => !lcovers dm σ.tags sls z.1 z.2.1) =
           fun w => !cov.any fun c =>
             decide (c.1 < w.1 + szOf dm σ.tags w.2.1) && decide (w.1 < c.1 + c.2) := by
         funext w; rw [hcv]
       rw [e, show lfuel = fuel from rfl]
       exact hSL.filter fun o u => !cov.any fun c =>
         decide (c.1 < o + szOf dm σ.tags u) && decide (o < c.1 + c.2)
-    · rw [foldl_append_map (leafStore dm core), foldl_filter_map]
+    · rw [foldl_append_map (leafStoreV dm c'.volatile core), foldl_filter_map]
       simp [zassign]
 
 theorem findSome_const {α β : Type} {f : α → Option β} {j : β} :

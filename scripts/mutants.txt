@@ -754,6 +754,13 @@ edit safecc/Front/Sem/Fun.lean
 -def pqual (qs : List (String × Qual)) (x : String) : Qual := (qs.lookup x).getD {}
 +def pqual (qs : List (String × Qual)) (x : String) : Qual := { (qs.lookup x).getD {} with volatile := false }
 
+mutant spec-volatile-init
+kind spec
+what the zeros that the initializer list of a volatile object leaves out are no accesses to it (§6.7.9p21, §6.7.3p7)
+edit safecc/Front/Sem/LStmt.lean
+-      let m ← lzerosI dm σ true p ((lscalars dm σ.tags (lpick ls) lfuel t 0 []).filter
++      let m ← lzerosI dm σ false p ((lscalars dm σ.tags (lpick ls) lfuel t 0 []).filter
+
 mutant spec-bits-ignored
 kind spec
 what two bit-fields that share a byte are one object for unsequenced accesses (§6.5p2)
