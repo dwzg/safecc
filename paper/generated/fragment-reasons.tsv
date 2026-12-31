@@ -849,6 +849,7 @@ tests/Run/volatile_bitfield.c	inside	inside	0
 tests/Run/volatile_float.c	inside	inside	0	
 tests/Run/volatile_list.c	inside	inside	0	
 tests/Run/volatile_ops.c	inside	inside	0	
+tests/Run/volatile_param.c	inside	inside	0	
 tests/Run/volatile_pointer.c	inside	inside	0	
 tests/Run/volatile_struct.c	inside	inside	0	
 tests/Run/volatile_update.c	inside	inside	0	
