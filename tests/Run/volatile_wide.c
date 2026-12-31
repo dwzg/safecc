@@ -8,7 +8,7 @@ int main(void) {
   g += 0x100000000LL; r += (int)(g >> 32);       /* 2 */
   u = g * 3; r += (int)(u % 100);                 /* 0x23456789*3.. */
   volatile long long *p = &g; (*p)++; r += (int)(*p & 15);
-  s.m = -1; r += (s.m < 0) + (int)(s.m-- == -1) + (int)(-s.m);
+  s.m = -1; r += s.m < 0; r += (int)(s.m-- == -1); r += (int)(-s.m);
   volatile double d = 1e10; d /= 4; r += (int)(d / 1e9);
   return r;
 }
