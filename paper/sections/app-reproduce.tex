@@ -7,7 +7,9 @@ The numbers of this draft are from commit \texttt{\commitNumbers} of
 
 \begin{itemize}
 \item \lean{lake build}: builds the library and the driver, and checks
-  every proof.
+  every proof. From a clean checkout this took \buildMinutes{} minutes
+  (\buildCpuMinutes{} minutes of CPU time) on an \buildMachine{}, without
+  the tests and the bridge.
 \item \lean{scripts/ci.sh}: the gate. It runs the build, the unit tests
   (\lean{lake test}), the trust linter and its planted faults, the
   statement lock and its planted faults, the differential tests of
@@ -19,7 +21,7 @@ The numbers of this draft are from commit \texttt{\commitNumbers} of
   \lean{paper/data/mutants.tsv}.
 \item \lean{scripts/check-independent.sh}: the proofs of the locked theorems
   checked again with \lean{nanoda}, which comes with the toolchain; not part of
-  the gate. It takes half an hour and about 6~GB of memory. The result quoted
+  the gate. It takes three quarters of an hour and about 6~GB of memory. The result quoted
   is recorded in \lean{paper/data/independent.tsv}.
 \item \lean{scripts/paper-numbers.sh}: every number of this paper,
   written to \lean{paper/generated/}, including the fragment check of

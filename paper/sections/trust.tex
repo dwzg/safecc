@@ -374,7 +374,7 @@ more general; \lean{nanoda} accepts all six. And the first success was none: \le
 which a mistake of ours had produced. The script now compares the number of
 declarations checked with the number of theorems. The check says that the
 proofs prove the statements, not that the statements say what they should. It
-takes half an hour and is not part of CI.
+takes three quarters of an hour and is not part of CI.
 
 \paragraph{Running the specification.}\label{sec:runspec} What the theorems say
 about C is as good as the surface semantics, and for most of the project nobody
@@ -390,7 +390,10 @@ undefined on purpose, with that.
 
 Of the \surfAll{} programs, \surfAgree{} agree on RV64, \surfOutside{} are outside
 the fragment and \surfSlow{} did not finish within a minute; \surfDiffer{}
-differ. In the first run, on 2026-12-23, four did. Beside these, \surfApart{} small programs were written to
+differ. In the first run, on 2026-12-23, four did. A program that runs too long is not
+compared, and that hid a mistake of ours: for five days the evaluator copied the whole
+memory at each step of a pointer, 46 runs that had finished did not any more, and the gate
+said nothing. It now fails if too many runs are slow. Beside these, \surfApart{} small programs were written to
 differ: each shows a place where the specification is not the standard. We had known most of the places where it gives
 undefined behaviour a meaning. We had not known that it found no meaning for
 \lean{sort.c} and \lean{malloc.c}, which it has now (\cref{sec:fragment}), nor for

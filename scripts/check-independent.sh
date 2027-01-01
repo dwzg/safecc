@@ -24,7 +24,7 @@
 # statement lock is for that) and that nanoda, its natural-number and
 # string extensions or the exporter are right.
 #
-# Not part of scripts/ci.sh: it takes about half an hour and some gigabytes
+# Not part of scripts/ci.sh: it takes about three quarters of an hour and some gigabytes
 # of disk. Run it before publishing results.
 #
 # Usage: scripts/check-independent.sh [DIR]   (DIR: where the export goes and

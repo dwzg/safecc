@@ -61,8 +61,10 @@ scripts/difftest-run.sh | grep -v "^native  ok"
 
 echo "== the surface semantics on the test programs"
 # A program that takes longer than five seconds is not compared here; a run by
-# hand has the limit of a minute (about an hour in all).
-SURFACE_LIMIT=5 SURFACE_JOBS="${JOBS:-2}" scripts/difftest-surface.sh | grep -v "^surface slow"
+# hand has the limit of a minute (about an hour in all). Some 80 to 100 runs of
+# 978 are slow; when the evaluator copied its memory at each step of a pointer,
+# 160 to 170 were.
+SURFACE_LIMIT=5 SURFACE_SLOW=125 SURFACE_JOBS="${JOBS:-2}" scripts/difftest-surface.sh | grep -v "^surface slow"
 
 echo "== the accesses of the machine code to volatile objects"
 python3 scripts/volatile-accesses.py

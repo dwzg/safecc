@@ -1,43 +1,43 @@
 # scripts/difftest-surface.sh with SURFACE_LIMIT=60, SURFACE_JOBS=2: the test
 # programs in the surface semantics. Recorded from its output (SURFACE_OUT), since
 # a run takes an hour. Rerun before publication. Read by scripts/paper-numbers.sh.
-#@ 182324e 2026-12-24
+#@ 4c5030b2 2027-01-01
 file	target	verdict	seconds	semantics	expected
 tests/Heldout/arena.c	rv32	ok	0	20	20
 tests/Heldout/arena.c	rv64	ok	0	20	20
-tests/Heldout/avl.c	rv32	ok	14	54	54
-tests/Heldout/avl.c	rv64	ok	15	54	54
-tests/Heldout/bank.c	rv32	ok	1	88	88
-tests/Heldout/bank.c	rv64	ok	2	88	88
-tests/Heldout/base64.c	rv32	ok	3	69	69
-tests/Heldout/base64.c	rv64	ok	3	69	69
-tests/Heldout/bf.c	rv32	ok	16	81	81
-tests/Heldout/bf.c	rv64	ok	17	81	81
-tests/Heldout/bignum.c	rv32	ok	1	62	62
+tests/Heldout/avl.c	rv32	ok	6	54	54
+tests/Heldout/avl.c	rv64	ok	6	54	54
+tests/Heldout/bank.c	rv32	ok	0	88	88
+tests/Heldout/bank.c	rv64	ok	0	88	88
+tests/Heldout/base64.c	rv32	ok	1	69	69
+tests/Heldout/base64.c	rv64	ok	2	69	69
+tests/Heldout/bf.c	rv32	ok	7	81	81
+tests/Heldout/bf.c	rv64	ok	7	81	81
+tests/Heldout/bignum.c	rv32	ok	0	62	62
 tests/Heldout/bignum.c	rv64	ok	0	62	62
-tests/Heldout/bitpack.c	rv32	ok	0	116	116
-tests/Heldout/bitpack.c	rv64	ok	1	116	116
+tests/Heldout/bitpack.c	rv32	ok	1	116	116
+tests/Heldout/bitpack.c	rv64	ok	0	116	116
 tests/Heldout/calc.c	rv32	ok	0	26	26
-tests/Heldout/calc.c	rv64	ok	0	26	26
-tests/Heldout/calendar.c	rv32	slow	60	-	-
-tests/Heldout/calendar.c	rv64	slow	60	-	-
+tests/Heldout/calc.c	rv64	ok	1	26	26
+tests/Heldout/calendar.c	rv32	ok	40	13	13
+tests/Heldout/calendar.c	rv64	ok	40	13	13
 tests/Heldout/crc.c	rv32	slow	60	-	-
 tests/Heldout/crc.c	rv64	slow	60	-	-
-tests/Heldout/fft.c	rv32	slow	60	-	-
-tests/Heldout/fft.c	rv64	slow	60	-	-
-tests/Heldout/fmt.c	rv32	ok	1	87	87
-tests/Heldout/fmt.c	rv64	ok	1	87	87
+tests/Heldout/fft.c	rv32	ok	16	124	124
+tests/Heldout/fft.c	rv64	ok	15	124	124
+tests/Heldout/fmt.c	rv32	ok	0	87	87
+tests/Heldout/fmt.c	rv64	ok	0	87	87
 tests/Heldout/framing.c	rv32	ok	0	55	55
 tests/Heldout/framing.c	rv64	ok	0	55	55
-tests/Heldout/grid_path.c	rv32	ok	1	73	73
+tests/Heldout/grid_path.c	rv32	ok	0	73	73
 tests/Heldout/grid_path.c	rv64	ok	0	73	73
 tests/Heldout/heap.c	rv32	ok	0	33	33
 tests/Heldout/heap.c	rv64	ok	0	33	33
 tests/Heldout/huffman.c	rv32	ok	1	26	26
 tests/Heldout/huffman.c	rv64	ok	1	26	26
-tests/Heldout/hull.c	rv32	ok	9	70	70
-tests/Heldout/hull.c	rv64	ok	9	70	70
-tests/Heldout/ini.c	rv32	ok	1	89	89
+tests/Heldout/hull.c	rv32	ok	4	70	70
+tests/Heldout/hull.c	rv64	ok	4	70	70
+tests/Heldout/ini.c	rv32	ok	0	89	89
 tests/Heldout/ini.c	rv64	ok	0	89	89
 tests/Heldout/ipudp.c	rv32	ok	0	16	16
 tests/Heldout/ipudp.c	rv64	ok	0	16	16
@@ -45,130 +45,216 @@ tests/Heldout/json.c	rv32	ok	0	39	39
 tests/Heldout/json.c	rv64	ok	0	39	39
 tests/Heldout/life.c	rv32	slow	60	-	-
 tests/Heldout/life.c	rv64	slow	60	-	-
-tests/Heldout/lisp.c	rv32	ok	24	113	113
-tests/Heldout/lisp.c	rv64	slow	60	-	-
-tests/Heldout/lru.c	rv32	ok	2	112	112
+tests/Heldout/lisp.c	rv32	ok	1	113	113
+tests/Heldout/lisp.c	rv64	ok	1	113	113
+tests/Heldout/lru.c	rv32	ok	1	112	112
 tests/Heldout/lru.c	rv64	ok	1	112	112
-tests/Heldout/lu.c	rv32	slow	60	-	-
-tests/Heldout/lu.c	rv64	slow	60	-	-
-tests/Heldout/lzss.c	rv32	ok	10	21	21
-tests/Heldout/lzss.c	rv64	ok	10	21	21
-tests/Heldout/malloc.c	rv32	ok	19	82	82
-tests/Heldout/malloc.c	rv64	ok	18	82	82
+tests/Heldout/lu.c	rv32	ok	0	41	41
+tests/Heldout/lu.c	rv64	ok	0	41	41
+tests/Heldout/lzss.c	rv32	ok	5	21	21
+tests/Heldout/lzss.c	rv64	ok	5	21	21
+tests/Heldout/malloc.c	rv32	ok	8	82	82
+tests/Heldout/malloc.c	rv64	ok	8	82	82
 tests/Heldout/orbit.c	rv32	slow	60	-	-
 tests/Heldout/orbit.c	rv64	slow	60	-	-
-tests/Heldout/pid.c	rv32	slow	60	-	-
-tests/Heldout/pid.c	rv64	slow	60	-	-
-tests/Heldout/raster.c	rv32	ok	4	124	124
-tests/Heldout/raster.c	rv64	ok	4	124	124
+tests/Heldout/pid.c	rv32	ok	1	48	48
+tests/Heldout/pid.c	rv64	ok	1	48	48
+tests/Heldout/raster.c	rv32	ok	2	124	124
+tests/Heldout/raster.c	rv64	ok	2	124	124
 tests/Heldout/regex.c	rv32	ok	0	59	59
 tests/Heldout/regex.c	rv64	ok	0	59	59
-tests/Heldout/regs.c	rv32	ok	2	101	101
+tests/Heldout/regs.c	rv32	ok	1	101	101
 tests/Heldout/regs.c	rv64	ok	1	101	101
-tests/Heldout/sched.c	rv32	ok	1	34	34
+tests/Heldout/sched.c	rv32	ok	0	34	34
 tests/Heldout/sched.c	rv64	ok	0	34	34
-tests/Heldout/sha256.c	rv32	slow	60	-	-
-tests/Heldout/sha256.c	rv64	slow	60	-	-
-tests/Heldout/sort.c	rv32	ok	38	60	60
-tests/Heldout/sort.c	rv64	ok	40	60	60
-tests/Heldout/stackvm.c	rv32	ok	9	56	56
-tests/Heldout/stackvm.c	rv64	ok	9	56	56
+tests/Heldout/sha256.c	rv32	ok	40	13	13
+tests/Heldout/sha256.c	rv64	ok	40	13	13
+tests/Heldout/sort.c	rv32	ok	4	60	60
+tests/Heldout/sort.c	rv64	ok	4	60	60
+tests/Heldout/stackvm.c	rv32	ok	4	56	56
+tests/Heldout/stackvm.c	rv64	ok	4	56	56
 tests/Heldout/strmap.c	rv32	ok	0	91	91
 tests/Heldout/strmap.c	rv64	ok	0	91	91
 tests/Heldout/uart_ring.c	rv32	ok	0	30	30
 tests/Heldout/uart_ring.c	rv64	ok	0	30	30
-tests/Heldout/utf8.c	rv32	ok	18	92	92
-tests/Heldout/utf8.c	rv64	ok	19	92	92
+tests/Heldout/utf8.c	rv32	ok	7	92	92
+tests/Heldout/utf8.c	rv64	ok	7	92	92
 tests/Heldout/vending.c	rv32	ok	0	52	52
 tests/Heldout/vending.c	rv64	ok	0	52	52
-tests/Heldout/wrap.c	rv32	ok	1	97	97
-tests/Heldout/wrap.c	rv64	ok	1	97	97
+tests/Heldout/wrap.c	rv32	ok	0	97	97
+tests/Heldout/wrap.c	rv64	ok	0	97	97
 tests/Heldout2/01_uart_driver.c	rv32	ok	0	123	123
-tests/Heldout2/01_uart_driver.c	rv64	ok	0	123	123
-tests/Heldout2/02_hdlc_link.c	rv32	ok	4	14	14
-tests/Heldout2/02_hdlc_link.c	rv64	ok	4	14	14
+tests/Heldout2/01_uart_driver.c	rv64	ok	1	123	123
+tests/Heldout2/02_hdlc_link.c	rv32	ok	1	14	14
+tests/Heldout2/02_hdlc_link.c	rv64	ok	1	14	14
 tests/Heldout2/03_ipv4_responder.c	rv32	ok	0	144	144
 tests/Heldout2/03_ipv4_responder.c	rv64	ok	0	144	144
-tests/Heldout2/04_lzss_codec.c	rv32	slow	60	-	-
-tests/Heldout2/04_lzss_codec.c	rv64	slow	60	-	-
-tests/Heldout2/05_myers_diff.c	rv32	ok	8	24	24
-tests/Heldout2/05_myers_diff.c	rv64	ok	8	24	24
-tests/Heldout2/06_chacha20_poly1305.c	rv32	ok	16	217	217
-tests/Heldout2/06_chacha20_poly1305.c	rv64	ok	16	217	217
-tests/Heldout2/07_sha256_hkdf.c	rv32	ok	11	42	42
-tests/Heldout2/07_sha256_hkdf.c	rv64	ok	11	42	42
-tests/Heldout2/08_json_reader.c	rv32	ok	30	143	143
-tests/Heldout2/08_json_reader.c	rv64	ok	30	143	143
-tests/Heldout2/09_ini_config.c	rv32	ok	2	22	22
-tests/Heldout2/09_ini_config.c	rv64	ok	2	22	22
+tests/Heldout2/04_lzss_codec.c	rv32	ok	24	225	225
+tests/Heldout2/04_lzss_codec.c	rv64	ok	24	225	225
+tests/Heldout2/05_myers_diff.c	rv32	ok	0	24	24
+tests/Heldout2/05_myers_diff.c	rv64	ok	0	24	24
+tests/Heldout2/06_chacha20_poly1305.c	rv32	ok	5	217	217
+tests/Heldout2/06_chacha20_poly1305.c	rv64	ok	5	217	217
+tests/Heldout2/07_sha256_hkdf.c	rv32	ok	3	42	42
+tests/Heldout2/07_sha256_hkdf.c	rv64	ok	3	42	42
+tests/Heldout2/08_json_reader.c	rv32	ok	0	143	143
+tests/Heldout2/08_json_reader.c	rv64	ok	1	143	143
+tests/Heldout2/09_ini_config.c	rv32	ok	0	22	22
+tests/Heldout2/09_ini_config.c	rv64	ok	0	22	22
 tests/Heldout2/10_nfa_regex.c	rv32	ok	1	17	17
 tests/Heldout2/10_nfa_regex.c	rv64	ok	1	17	17
 tests/Heldout2/11_tiny_lisp.c	rv32	slow	60	-	-
 tests/Heldout2/11_tiny_lisp.c	rv64	slow	60	-	-
 tests/Heldout2/12_expr_vm.c	rv32	slow	60	-	-
 tests/Heldout2/12_expr_vm.c	rv64	slow	60	-	-
-tests/Heldout2/13_avl_intrusive.c	rv32	slow	60	-	-
-tests/Heldout2/13_avl_intrusive.c	rv64	slow	60	-	-
-tests/Heldout2/14_tlsf_alloc.c	rv32	slow	60	-	-
-tests/Heldout2/14_tlsf_alloc.c	rv64	slow	60	-	-
-tests/Heldout2/15_astar_grid.c	rv32	ok	7	173	173
-tests/Heldout2/15_astar_grid.c	rv64	ok	7	173	173
-tests/Heldout2/16_hull_geometry.c	rv32	ok	28	248	248
-tests/Heldout2/16_hull_geometry.c	rv64	ok	28	248	248
+tests/Heldout2/13_avl_intrusive.c	rv32	ok	28	81	81
+tests/Heldout2/13_avl_intrusive.c	rv64	ok	29	81	81
+tests/Heldout2/14_tlsf_alloc.c	rv32	ok	46	111	111
+tests/Heldout2/14_tlsf_alloc.c	rv64	ok	47	111	111
+tests/Heldout2/15_astar_grid.c	rv32	ok	2	173	173
+tests/Heldout2/15_astar_grid.c	rv64	ok	2	173	173
+tests/Heldout2/16_hull_geometry.c	rv32	ok	10	248	248
+tests/Heldout2/16_hull_geometry.c	rv64	ok	10	248	248
 tests/Heldout2/17_fft_spectrum.c	rv32	slow	60	-	-
 tests/Heldout2/17_fft_spectrum.c	rv64	slow	60	-	-
-tests/Heldout2/18_least_squares.c	rv32	slow	60	-	-
-tests/Heldout2/18_least_squares.c	rv64	slow	60	-	-
-tests/Heldout2/19_pid_motor.c	rv32	ok	54	175	175
-tests/Heldout2/19_pid_motor.c	rv64	ok	53	175	175
+tests/Heldout2/18_least_squares.c	rv32	ok	3	241	241
+tests/Heldout2/18_least_squares.c	rv64	ok	3	241	241
+tests/Heldout2/19_pid_motor.c	rv32	ok	15	175	175
+tests/Heldout2/19_pid_motor.c	rv64	ok	15	175	175
 tests/Heldout2/20_othello_ai.c	rv32	slow	60	-	-
 tests/Heldout2/20_othello_ai.c	rv64	slow	60	-	-
-tests/Heldout2/21_rtos_sched.c	rv32	ok	2	191	191
+tests/Heldout2/21_rtos_sched.c	rv32	ok	1	191	191
 tests/Heldout2/21_rtos_sched.c	rv64	ok	1	191	191
-tests/Heldout2/22_tcp_fsm.c	rv32	ok	7	239	239
-tests/Heldout2/22_tcp_fsm.c	rv64	ok	7	239	239
-tests/Heldout2/23_calendar_dates.c	rv32	ok	15	210	210
-tests/Heldout2/23_calendar_dates.c	rv64	ok	15	210	210
-tests/Heldout2/24_loan_ledger.c	rv32	ok	2	241	241
+tests/Heldout2/22_tcp_fsm.c	rv32	ok	3	239	239
+tests/Heldout2/22_tcp_fsm.c	rv64	ok	3	239	239
+tests/Heldout2/23_calendar_dates.c	rv32	ok	5	210	210
+tests/Heldout2/23_calendar_dates.c	rv64	ok	4	210	210
+tests/Heldout2/24_loan_ledger.c	rv32	ok	0	241	241
 tests/Heldout2/24_loan_ledger.c	rv64	ok	1	241	241
 tests/Heldout2/25_reed_solomon.c	rv32	slow	60	-	-
 tests/Heldout2/25_reed_solomon.c	rv64	slow	60	-	-
 tests/Heldout2/26_btree_index.c	rv32	slow	60	-	-
 tests/Heldout2/26_btree_index.c	rv64	slow	60	-	-
-tests/Heldout2/27_mini_printf.c	rv32	ok	8	136	136
-tests/Heldout2/27_mini_printf.c	rv64	ok	8	136	136
-tests/Heldout2/28_archive_reader.c	rv32	ok	11	14	14
-tests/Heldout2/28_archive_reader.c	rv64	ok	11	14	14
-tests/Heldout2/29_strbuf_tests.c	rv32	ok	0	149	149
-tests/Heldout2/29_strbuf_tests.c	rv64	ok	1	149	149
-tests/Heldout2/30_ima_adpcm.c	rv32	ok	11	54	54
-tests/Heldout2/30_ima_adpcm.c	rv64	ok	12	54	54
-tests/Heldout2/31_lru_cache.c	rv32	slow	60	-	-
-tests/Heldout2/31_lru_cache.c	rv64	slow	60	-	-
-tests/Heldout2/32_bignum_rsa.c	rv32	slow	61	-	-
+tests/Heldout2/27_mini_printf.c	rv32	ok	1	136	136
+tests/Heldout2/27_mini_printf.c	rv64	ok	0	136	136
+tests/Heldout2/28_archive_reader.c	rv32	ok	2	14	14
+tests/Heldout2/28_archive_reader.c	rv64	ok	3	14	14
+tests/Heldout2/29_strbuf_tests.c	rv32	ok	1	149	149
+tests/Heldout2/29_strbuf_tests.c	rv64	ok	0	149	149
+tests/Heldout2/30_ima_adpcm.c	rv32	ok	2	54	54
+tests/Heldout2/30_ima_adpcm.c	rv64	ok	3	54	54
+tests/Heldout2/31_lru_cache.c	rv32	ok	35	73	73
+tests/Heldout2/31_lru_cache.c	rv64	ok	36	73	73
+tests/Heldout2/32_bignum_rsa.c	rv32	slow	60	-	-
 tests/Heldout2/32_bignum_rsa.c	rv64	slow	60	-	-
-tests/Heldout2/33_markdown_html.c	rv32	ok	1	78	78
+tests/Heldout2/33_markdown_html.c	rv32	ok	0	78	78
 tests/Heldout2/33_markdown_html.c	rv64	ok	0	78	78
-tests/Heldout2/34_cpu6502.c	rv32	ok	20	180	180
-tests/Heldout2/34_cpu6502.c	rv64	ok	20	180	180
-tests/Heldout2/35_raster_canvas.c	rv32	ok	13	28	28
-tests/Heldout2/35_raster_canvas.c	rv64	ok	13	28	28
-tests/Heldout2/36_kalman_tracker.c	rv32	slow	60	-	-
-tests/Heldout2/36_kalman_tracker.c	rv64	slow	60	-	-
-tests/Heldout2/37_utf_transcode.c	rv32	slow	60	-	-
-tests/Heldout2/37_utf_transcode.c	rv64	slow	60	-	-
-tests/Heldout2/38_elevator_sim.c	rv32	ok	22	94	94
-tests/Heldout2/38_elevator_sim.c	rv64	ok	22	94	94
-tests/Heldout2/39_table_query.c	rv32	ok	2	145	145
-tests/Heldout2/39_table_query.c	rv64	ok	2	145	145
-tests/Heldout2/40_i2c_sensor.c	rv32	outside	0	-	-
-tests/Heldout2/40_i2c_sensor.c	rv64	outside	1	-	-
+tests/Heldout2/34_cpu6502.c	rv32	ok	4	180	180
+tests/Heldout2/34_cpu6502.c	rv64	ok	4	180	180
+tests/Heldout2/35_raster_canvas.c	rv32	ok	7	28	28
+tests/Heldout2/35_raster_canvas.c	rv64	ok	7	28	28
+tests/Heldout2/36_kalman_tracker.c	rv32	ok	35	60	60
+tests/Heldout2/36_kalman_tracker.c	rv64	ok	35	60	60
+tests/Heldout2/37_utf_transcode.c	rv32	ok	46	249	249
+tests/Heldout2/37_utf_transcode.c	rv64	ok	47	249	249
+tests/Heldout2/38_elevator_sim.c	rv32	ok	13	94	94
+tests/Heldout2/38_elevator_sim.c	rv64	ok	14	94	94
+tests/Heldout2/39_table_query.c	rv32	ok	1	145	145
+tests/Heldout2/39_table_query.c	rv64	ok	1	145	145
+tests/Heldout2/40_i2c_sensor.c	rv32	ok	3	63	63
+tests/Heldout2/40_i2c_sensor.c	rv64	ok	3	63	63
+tests/Heldout3/01_student_textbook.c	rv32	ok	0	153	153
+tests/Heldout3/01_student_textbook.c	rv64	ok	0	153	153
+tests/Heldout3/02_contest.c	rv32	ok	29	133	133
+tests/Heldout3/02_contest.c	rv64	ok	29	133	133
+tests/Heldout3/03_firmware_ring.c	rv32	ok	0	133	133
+tests/Heldout3/03_firmware_ring.c	rv64	ok	0	133	133
+tests/Heldout3/04_unix_wc.c	rv32	ok	0	183	183
+tests/Heldout3/04_unix_wc.c	rv64	ok	0	183	183
+tests/Heldout3/05_game_tiles.c	rv32	ok	4	176	176
+tests/Heldout3/05_game_tiles.c	rv64	ok	4	176	176
+tests/Heldout3/06_numeric_lu.c	rv32	ok	1	99	99
+tests/Heldout3/06_numeric_lu.c	rv64	ok	1	99	99
+tests/Heldout3/07_driver_blk.c	rv32	ok	0	210	210
+tests/Heldout3/07_driver_blk.c	rv64	ok	0	210	210
+tests/Heldout3/08_lib_strbuf.c	rv32	ok	0	231	231
+tests/Heldout3/08_lib_strbuf.c	rv64	ok	0	231	231
+tests/Heldout3/09_teacher_bst.c	rv32	ok	0	194	194
+tests/Heldout3/09_teacher_bst.c	rv64	ok	0	194	194
+tests/Heldout3/10_security_tlv.c	rv32	ok	1	200	200
+tests/Heldout3/10_security_tlv.c	rv64	ok	1	200	200
+tests/Heldout3/11_emu_8bit.c	rv32	ok	0	139	139
+tests/Heldout3/11_emu_8bit.c	rv64	ok	0	139	139
+tests/Heldout3/12_db_btree.c	rv32	ok	1	188	188
+tests/Heldout3/12_db_btree.c	rv64	ok	1	188	188
+tests/Heldout3/13_compiler_pascal.c	rv32	ok	1	254	254
+tests/Heldout3/13_compiler_pascal.c	rv64	ok	1	254	254
+tests/Heldout3/14_port_oldcode.c	rv32	ok	0	147	147
+tests/Heldout3/14_port_oldcode.c	rv64	ok	0	147	147
+tests/Heldout3/15_test_engineer.c	rv32	ok	1	80	80
+tests/Heldout3/15_test_engineer.c	rv64	ok	1	80	80
+tests/Heldout3/16_audio_synth.c	rv32	ok	23	104	104
+tests/Heldout3/16_audio_synth.c	rv64	ok	23	104	104
+tests/Heldout3/17_net_ipv4.c	rv32	ok	0	183	183
+tests/Heldout3/17_net_ipv4.c	rv64	ok	0	183	183
+tests/Heldout3/18_macro_lover.c	rv32	ok	0	157	157
+tests/Heldout3/18_macro_lover.c	rv64	ok	0	157	157
+tests/Heldout3/19_macro_hater.c	rv32	ok	0	101	101
+tests/Heldout3/19_macro_hater.c	rv64	ok	0	101	101
+tests/Heldout3/20_crypto_hash.c	rv32	ok	3	38	38
+tests/Heldout3/20_crypto_hash.c	rv64	ok	3	38	38
+tests/Heldout3/21_embedded_pid.c	rv32	ok	1	251	251
+tests/Heldout3/21_embedded_pid.c	rv64	ok	1	251	251
+tests/Heldout3/22_alloc_author.c	rv32	slow	60	-	-
+tests/Heldout3/22_alloc_author.c	rv64	slow	60	-	-
+tests/Heldout3/23_shell_glob.c	rv32	ok	0	235	235
+tests/Heldout3/23_shell_glob.c	rv64	ok	0	235	235
+tests/Heldout3/24_bignum_hobby.c	rv32	ok	36	100	100
+tests/Heldout3/24_bignum_hobby.c	rv64	ok	36	100	100
+tests/Heldout3/25_graphics_raster.c	rv32	slow	60	-	-
+tests/Heldout3/25_graphics_raster.c	rv64	slow	60	-	-
+tests/Heldout3/26_bank_cobol.c	rv32	ok	0	124	124
+tests/Heldout3/26_bank_cobol.c	rv64	ok	0	124	124
+tests/Heldout3/27_chess_moves.c	rv32	slow	60	-	-
+tests/Heldout3/27_chess_moves.c	rv64	slow	60	-	-
+tests/Heldout3/28_regex_engine.c	rv32	ok	1	144	144
+tests/Heldout3/28_regex_engine.c	rv64	ok	0	144	144
+tests/Heldout3/29_proto_printf.c	rv32	ok	0	156	156
+tests/Heldout3/29_proto_printf.c	rv64	ok	1	156	156
+tests/Heldout3/30_rtos_sched.c	rv32	ok	0	24	24
+tests/Heldout3/30_rtos_sched.c	rv64	ok	0	24	24
+tests/Heldout3/31_bioinf_align.c	rv32	ok	1	74	74
+tests/Heldout3/31_bioinf_align.c	rv64	ok	1	74	74
+tests/Heldout3/32_compress_huff.c	rv32	ok	58	83	83
+tests/Heldout3/32_compress_huff.c	rv64	ok	59	83	83
+tests/Heldout3/33_sci_nbody.c	rv32	slow	60	-	-
+tests/Heldout3/33_sci_nbody.c	rv64	slow	60	-	-
+tests/Heldout3/34_modern_c17.c	rv32	ok	0	128	128
+tests/Heldout3/34_modern_c17.c	rv64	ok	0	128	128
+tests/Heldout3/35_sort_collector.c	rv32	ok	12	86	86
+tests/Heldout3/35_sort_collector.c	rv64	ok	12	86	86
+tests/Heldout3/36_sat_solver.c	rv32	ok	1	149	149
+tests/Heldout3/36_sat_solver.c	rv64	ok	1	149	149
+tests/Heldout3/37_json_lib.c	rv32	ok	1	132	132
+tests/Heldout3/37_json_lib.c	rv64	ok	0	132	132
+tests/Heldout3/38_puzzle_oneliner.c	rv32	ok	9	135	135
+tests/Heldout3/38_puzzle_oneliner.c	rv64	ok	9	135	135
+tests/Heldout3/39_misra_auto.c	rv32	ok	0	108	108
+tests/Heldout3/39_misra_auto.c	rv64	ok	0	108	108
+tests/Heldout3/40_lisp_tiny.c	rv32	ok	42	24	24
+tests/Heldout3/40_lisp_tiny.c	rv64	ok	43	24	24
 tests/Run/algorithms.c	rv32	ok	0	241	241
 tests/Run/algorithms.c	rv64	ok	0	241	241
-tests/Run/alignas.c	rv32	outside	0	-	-
-tests/Run/alignas.c	rv64	outside	0	-	-
-tests/Run/alignas_flex.c	rv32	outside	0	-	-
-tests/Run/alignas_flex.c	rv64	outside	0	-	-
+tests/Run/alignas.c	rv32	ok	0	66	66
+tests/Run/alignas.c	rv64	ok	0	66	66
+tests/Run/alignas_extern.c	rv32	ok	0	0	0
+tests/Run/alignas_extern.c	rv64	ok	0	0	0
+tests/Run/alignas_flex.c	rv32	ok	0	21	21
+tests/Run/alignas_flex.c	rv64	ok	0	21	21
+tests/Run/alignas_local.c	rv32	ok	0	42	42
+tests/Run/alignas_local.c	rv64	ok	0	42	42
+tests/Run/alignas_local_out.c	rv32	outside	0	-	-
+tests/Run/alignas_local_out.c	rv64	outside	0	-	-
 tests/Run/alignas_members.c	rv32	ok	0	176	176
 tests/Run/alignas_members.c	rv64	ok	0	176	176
 tests/Run/alignas_static.c	rv32	ok	0	94	94
@@ -177,106 +263,176 @@ tests/Run/anonymous.c	rv32	outside	0	-	-
 tests/Run/anonymous.c	rv64	outside	0	-	-
 tests/Run/arith.c	rv32	ok	0	156	156
 tests/Run/arith.c	rv64	ok	0	156	156
-tests/Run/array_param.c	rv32	outside	1	-	-
-tests/Run/array_param.c	rv64	outside	1	-	-
+tests/Run/array_param.c	rv32	outside	0	-	-
+tests/Run/array_param.c	rv64	outside	0	-	-
 tests/Run/assigned_on_path.c	rv32	ok	0	42	42
 tests/Run/assigned_on_path.c	rv64	ok	0	42	42
-tests/Run/bit_once.c	rv32	outside	0	-	-
-tests/Run/bit_once.c	rv64	outside	0	-	-
+tests/Run/bit_bases.c	rv32	ok	0	0	0
+tests/Run/bit_bases.c	rv64	ok	0	0	0
+tests/Run/bit_float.c	rv32	ok	1	0	0
+tests/Run/bit_float.c	rv64	ok	0	0	0
+tests/Run/bit_once.c	rv32	ok	0	42	42
+tests/Run/bit_once.c	rv64	ok	0	42	42
 tests/Run/bit_places.c	rv32	ok	0	190	190
 tests/Run/bit_places.c	rv64	ok	0	190	190
-tests/Run/bitfields.c	rv32	outside	0	-	-
-tests/Run/bitfields.c	rv64	outside	0	-	-
-tests/Run/bitfields_wide.c	rv32	outside	0	-	-
-tests/Run/bitfields_wide.c	rv64	outside	0	-	-
+tests/Run/bit_promote.c	rv32	ok	0	0	0
+tests/Run/bit_promote.c	rv64	ok	0	0	0
+tests/Run/bit_wide.c	rv32	ok	0	0	0
+tests/Run/bit_wide.c	rv64	ok	0	0	0
+tests/Run/bitfield_generic.c	rv32	outside	0	-	-
+tests/Run/bitfield_generic.c	rv64	outside	0	-	-
+tests/Run/bitfields.c	rv32	ok	0	80	80
+tests/Run/bitfields.c	rv64	ok	1	80	80
+tests/Run/bitfields_wide.c	rv32	ok	1	86	86
+tests/Run/bitfields_wide.c	rv64	ok	0	86	86
 tests/Run/block_constants.c	rv32	ok	0	120	120
 tests/Run/block_constants.c	rv64	ok	0	120	120
+tests/Run/block_extern.c	rv32	ok	0	42	42
+tests/Run/block_extern.c	rv64	ok	0	42	42
 tests/Run/boundaries.c	rv32	ok	0	37	37
 tests/Run/boundaries.c	rv64	ok	0	37	37
 tests/Run/byte_copy.c	rv32	ok	0	0	0
 tests/Run/byte_copy.c	rv64	ok	0	0	0
 tests/Run/call_member.c	rv32	outside	0	-	-
 tests/Run/call_member.c	rv64	outside	0	-	-
-tests/Run/compound_call.c	rv32	outside	0	-	-
-tests/Run/compound_call.c	rv64	outside	0	-	-
+tests/Run/call_pointer_member.c	rv32	ok	0	113	113
+tests/Run/call_pointer_member.c	rv64	ok	0	113	113
+tests/Run/call_value_order.c	rv32	ok	0	65	65
+tests/Run/call_value_order.c	rv64	ok	0	65	65
+tests/Run/cast_place.c	rv32	ok	0	0	0
+tests/Run/cast_place.c	rv64	ok	0	0	0
+tests/Run/compat_many_params.c	rv32	outside	0	-	-
+tests/Run/compat_many_params.c	rv64	outside	0	-	-
+tests/Run/compat_params.c	rv32	outside	0	-	-
+tests/Run/compat_params.c	rv64	outside	0	-	-
+tests/Run/compound_call.c	rv32	ok	1	63	63
+tests/Run/compound_call.c	rv64	ok	1	63	63
 tests/Run/compound_literal_items.c	rv32	ok	0	59	59
 tests/Run/compound_literal_items.c	rv64	ok	0	59	59
 tests/Run/compound_literal_jumps.c	rv32	ok	0	213	213
 tests/Run/compound_literal_jumps.c	rv64	ok	0	213	213
 tests/Run/compound_literal_lists.c	rv32	ok	0	0	0
-tests/Run/compound_literal_lists.c	rv64	ok	1	0	0
-tests/Run/compound_literals.c	rv32	outside	0	-	-
-tests/Run/compound_literals.c	rv64	outside	0	-	-
-tests/Run/compound_once.c	rv32	outside	0	-	-
+tests/Run/compound_literal_lists.c	rv64	ok	0	0	0
+tests/Run/compound_literals.c	rv32	ok	0	133	133
+tests/Run/compound_literals.c	rv64	ok	0	133	133
+tests/Run/compound_once.c	rv32	outside	1	-	-
 tests/Run/compound_once.c	rv64	outside	0	-	-
 tests/Run/control.c	rv32	ok	0	139	139
-tests/Run/control.c	rv64	ok	0	139	139
+tests/Run/control.c	rv64	ok	1	139	139
 tests/Run/conversions.c	rv32	ok	0	116	116
 tests/Run/conversions.c	rv64	ok	0	116	116
 tests/Run/core_names.c	rv32	ok	0	0	0
 tests/Run/core_names.c	rv64	ok	0	0	0
+tests/Run/decl_scopes.c	rv32	outside	0	-	-
+tests/Run/decl_scopes.c	rv64	outside	0	-	-
+tests/Run/declarator_forms.c	rv32	ok	0	108	108
+tests/Run/declarator_forms.c	rv64	ok	0	108	108
 tests/Run/declarators.c	rv32	outside	0	-	-
 tests/Run/declarators.c	rv64	outside	0	-	-
-tests/Run/empty_string_literals.c	rv32	outside	0	-	-
-tests/Run/empty_string_literals.c	rv64	outside	0	-	-
+tests/Run/dim_address.c	rv32	outside	0	-	-
+tests/Run/dim_address.c	rv64	outside	0	-	-
+tests/Run/dim_later.c	rv32	ok	0	73	73
+tests/Run/dim_later.c	rv64	ok	0	73	73
+tests/Run/discarded_no_value.c	rv32	ok	0	0	0
+tests/Run/discarded_no_value.c	rv64	ok	0	0	0
+tests/Run/division_words.c	rv32	ok	0	107	107
+tests/Run/division_words.c	rv64	ok	0	107	107
+tests/Run/else_nearest.c	rv32	ok	0	62	62
+tests/Run/else_nearest.c	rv64	ok	0	62	62
+tests/Run/empty_lists.c	rv32	ok	0	47	47
+tests/Run/empty_lists.c	rv64	ok	0	47	47
+tests/Run/empty_string_literals.c	rv32	ok	0	92	92
+tests/Run/empty_string_literals.c	rv64	ok	0	92	92
 tests/Run/exit_negative.c	rv32	ok	0	251	251
 tests/Run/exit_negative.c	rv64	ok	0	251	251
-tests/Run/flexible_array.c	rv32	outside	0	-	-
-tests/Run/flexible_array.c	rv64	outside	0	-	-
-tests/Run/float_basic.c	rv32	outside	0	-	-
-tests/Run/float_basic.c	rv64	outside	0	-	-
-tests/Run/float_constants.c	rv32	outside	0	-	-
-tests/Run/float_constants.c	rv64	outside	0	-	-
-tests/Run/float_ops.c	rv32	ok	1	40	40
-tests/Run/float_ops.c	rv64	ok	1	40	40
-tests/Run/float_steps.c	rv32	ok	1	77	77
-tests/Run/float_steps.c	rv64	ok	1	77	77
+tests/Run/extern_many_args.c	rv32	ok	0	42	42
+tests/Run/extern_many_args.c	rv64	ok	0	42	42
+tests/Run/extern_scopes.c	rv32	ok	0	0	0
+tests/Run/extern_scopes.c	rv64	ok	0	0	0
+tests/Run/flexible_array.c	rv32	ok	0	70	70
+tests/Run/flexible_array.c	rv64	ok	0	70	70
+tests/Run/float_basic.c	rv32	ok	0	146	146
+tests/Run/float_basic.c	rv64	ok	0	146	146
+tests/Run/float_constants.c	rv32	ok	0	16	16
+tests/Run/float_constants.c	rv64	ok	0	16	16
+tests/Run/float_constants_rounding.c	rv32	ok	0	18	18
+tests/Run/float_constants_rounding.c	rv64	ok	0	18	18
+tests/Run/float_limits.c	rv32	ok	0	0	0
+tests/Run/float_limits.c	rv64	ok	0	0	0
+tests/Run/float_ops.c	rv32	ok	0	40	40
+tests/Run/float_ops.c	rv64	ok	0	40	40
+tests/Run/float_steps.c	rv32	ok	0	0	0
+tests/Run/float_steps.c	rv64	ok	0	0	0
+tests/Run/float_steps_call.c	rv32	ok	1	0	0
+tests/Run/float_steps_call.c	rv64	ok	0	0	0
 tests/Run/fp_consts.c	rv32	ok	0	156	156
 tests/Run/fp_consts.c	rv64	ok	0	156	156
-tests/Run/func_name.c	rv32	outside	0	-	-
-tests/Run/func_name.c	rv64	outside	0	-	-
+tests/Run/func_name.c	rv32	ok	0	122	122
+tests/Run/func_name.c	rv64	ok	0	122	122
+tests/Run/function_address.c	rv32	ok	0	107	107
+tests/Run/function_address.c	rv64	ok	0	107	107
 tests/Run/function_compare.c	rv32	ok	0	81	81
 tests/Run/function_compare.c	rv64	ok	0	81	81
 tests/Run/fwd_tags.c	rv32	ok	0	192	192
-tests/Run/fwd_tags.c	rv64	ok	1	192	192
-tests/Run/generic.c	rv32	outside	0	-	-
+tests/Run/fwd_tags.c	rv64	ok	0	192	192
+tests/Run/generic.c	rv32	outside	1	-	-
 tests/Run/generic.c	rv64	outside	0	-	-
-tests/Run/globals.c	rv32	outside	0	-	-
-tests/Run/globals.c	rv64	outside	0	-	-
+tests/Run/generic_const.c	rv32	ok	0	0	0
+tests/Run/generic_const.c	rv64	ok	0	0	0
+tests/Run/generic_select.c	rv32	ok	0	0	0
+tests/Run/generic_select.c	rv64	ok	0	0	0
+tests/Run/globals.c	rv32	ok	0	148	148
+tests/Run/globals.c	rv64	ok	0	148	148
 tests/Run/headers.c	rv32	outside	0	-	-
 tests/Run/headers.c	rv64	outside	0	-	-
+tests/Run/idle_functions.c	rv32	ok	0	19	19
+tests/Run/idle_functions.c	rv64	ok	0	19	19
+tests/Run/idle_two_ways.c	rv32	outside	0	-	-
+tests/Run/idle_two_ways.c	rv64	outside	0	-	-
 tests/Run/init.c	rv32	ok	0	213	213
 tests/Run/init.c	rv64	ok	0	213	213
 tests/Run/init_nested.c	rv32	ok	0	246	246
 tests/Run/init_nested.c	rv64	ok	0	246	246
-tests/Run/long_double.c	rv32	outside	0	-	-
-tests/Run/long_double.c	rv64	outside	0	-	-
+tests/Run/kept_calls.c	rv32	ok	0	0	0
+tests/Run/kept_calls.c	rv64	ok	0	0	0
+tests/Run/kept_volatile.c	rv32	ok	0	0	0
+tests/Run/kept_volatile.c	rv64	ok	0	0	0
+tests/Run/later_struct.c	rv32	ok	0	16	16
+tests/Run/later_struct.c	rv64	ok	0	16	16
+tests/Run/later_struct_used.c	rv32	outside	0	-	-
+tests/Run/later_struct_used.c	rv64	outside	0	-	-
+tests/Run/long_double.c	rv32	outside	1	-	-
+tests/Run/long_double.c	rv64	outside	1	-	-
 tests/Run/main_args.c	rv32	ok	0	15	15
 tests/Run/main_args.c	rv64	ok	0	15	15
-tests/Run/many_args.c	rv32	outside	1	-	-
-tests/Run/many_args.c	rv64	outside	1	-	-
-tests/Run/misc.c	rv32	outside	0	-	-
-tests/Run/misc.c	rv64	outside	0	-	-
+tests/Run/many_args.c	rv32	outside	0	-	-
+tests/Run/many_args.c	rv64	outside	0	-	-
+tests/Run/misc.c	rv32	ok	0	53	53
+tests/Run/misc.c	rv64	ok	0	53	53
 tests/Run/mixed.c	rv32	ok	0	232	232
 tests/Run/mixed.c	rv64	ok	0	232	232
-tests/Run/multichar_thread.c	rv32	outside	0	-	-
-tests/Run/multichar_thread.c	rv64	outside	0	-	-
-tests/Run/offsetof.c	rv32	outside	0	-	-
-tests/Run/offsetof.c	rv64	outside	0	-	-
+tests/Run/multichar_thread.c	rv32	ok	0	25	25
+tests/Run/multichar_thread.c	rv64	ok	0	25	25
+tests/Run/offsetof.c	rv32	ok	0	45	45
+tests/Run/offsetof.c	rv64	ok	0	45	45
 tests/Run/old_style.c	rv32	outside	0	-	-
 tests/Run/old_style.c	rv64	outside	0	-	-
-tests/Run/ordinary/base64.c	rv32	ok	0	24	24
+tests/Run/old_style_bytes.c	rv32	outside	0	-	-
+tests/Run/old_style_bytes.c	rv64	outside	0	-	-
+tests/Run/old_style_sign.c	rv32	outside	0	-	-
+tests/Run/old_style_sign.c	rv64	outside	0	-	-
+tests/Run/ordinary/base64.c	rv32	ok	1	24	24
 tests/Run/ordinary/base64.c	rv64	ok	0	24	24
 tests/Run/ordinary/bits.c	rv32	ok	0	43	43
 tests/Run/ordinary/bits.c	rv64	ok	0	43	43
 tests/Run/ordinary/bst.c	rv32	ok	0	104	104
 tests/Run/ordinary/bst.c	rv64	ok	0	104	104
-tests/Run/ordinary/crc32.c	rv32	ok	1	203	203
-tests/Run/ordinary/crc32.c	rv64	ok	1	203	203
+tests/Run/ordinary/crc32.c	rv32	ok	0	203	203
+tests/Run/ordinary/crc32.c	rv64	ok	0	203	203
 tests/Run/ordinary/dates.c	rv32	ok	0	58	58
 tests/Run/ordinary/dates.c	rv64	ok	0	58	58
-tests/Run/ordinary/fibonacci.c	rv32	ok	1	97	97
-tests/Run/ordinary/fibonacci.c	rv64	ok	1	97	97
+tests/Run/ordinary/fibonacci.c	rv32	ok	0	97	97
+tests/Run/ordinary/fibonacci.c	rv64	ok	0	97	97
 tests/Run/ordinary/fixed_point.c	rv32	ok	0	58	58
 tests/Run/ordinary/fixed_point.c	rv64	ok	0	58	58
 tests/Run/ordinary/grid_bfs.c	rv32	ok	0	12	12
@@ -290,8 +446,8 @@ tests/Run/ordinary/lexer_fsm.c	rv64	ok	0	63	63
 tests/Run/ordinary/linked_list.c	rv32	ok	0	81	81
 tests/Run/ordinary/linked_list.c	rv64	ok	0	81	81
 tests/Run/ordinary/matrix.c	rv32	ok	0	17	17
-tests/Run/ordinary/matrix.c	rv64	ok	1	17	17
-tests/Run/ordinary/number_theory.c	rv32	ok	0	155	155
+tests/Run/ordinary/matrix.c	rv64	ok	0	17	17
+tests/Run/ordinary/number_theory.c	rv32	ok	1	155	155
 tests/Run/ordinary/number_theory.c	rv64	ok	0	155	155
 tests/Run/ordinary/primes.c	rv32	ok	0	95	95
 tests/Run/ordinary/primes.c	rv64	ok	0	95	95
@@ -301,45 +457,139 @@ tests/Run/ordinary/ring_buffer.c	rv32	ok	0	183	183
 tests/Run/ordinary/ring_buffer.c	rv64	ok	0	183	183
 tests/Run/ordinary/rle.c	rv32	ok	0	28	28
 tests/Run/ordinary/rle.c	rv64	ok	0	28	28
-tests/Run/ordinary/rpn_calc.c	rv32	ok	0	28	28
+tests/Run/ordinary/rpn_calc.c	rv32	ok	1	28	28
 tests/Run/ordinary/rpn_calc.c	rv64	ok	0	28	28
 tests/Run/ordinary/sorting.c	rv32	ok	0	29	29
-tests/Run/ordinary/sorting.c	rv64	ok	1	29	29
+tests/Run/ordinary/sorting.c	rv64	ok	0	29	29
 tests/Run/ordinary/strings_by_hand.c	rv32	ok	0	47	47
 tests/Run/ordinary/strings_by_hand.c	rv64	ok	0	47	47
 tests/Run/ordinary/words.c	rv32	ok	0	204	204
 tests/Run/ordinary/words.c	rv64	ok	0	204	204
-tests/Run/place_left.c	rv32	outside	0	-	-
-tests/Run/place_left.c	rv64	outside	0	-	-
+tests/Run/param_or_type.c	rv32	ok	0	64	64
+tests/Run/param_or_type.c	rv64	ok	0	64	64
+tests/Run/paren_name.c	rv32	ok	0	0	0
+tests/Run/paren_name.c	rv64	ok	0	0	0
+tests/Run/place_left.c	rv32	ok	0	64	64
+tests/Run/place_left.c	rv64	ok	0	64	64
+tests/Run/pointer_to_bool.c	rv32	ok	0	11	11
+tests/Run/pointer_to_bool.c	rv64	ok	0	11	11
 tests/Run/pointers.c	rv32	ok	0	190	190
 tests/Run/pointers.c	rv64	ok	0	190	190
 tests/Run/pragma_register.c	rv32	outside	0	-	-
 tests/Run/pragma_register.c	rv64	outside	0	-	-
+tests/Run/ptr_open.c	rv32	ok	0	63	63
+tests/Run/ptr_open.c	rv64	ok	0	63	63
+tests/Run/qualified_definition.c	rv32	ok	0	42	42
+tests/Run/qualified_definition.c	rv64	ok	0	42	42
+tests/Run/rewrite_h_complete.c	rv32	outside	0	-	-
+tests/Run/rewrite_h_complete.c	rv64	outside	0	-	-
+tests/Run/rewrite_h_enum_hidden.c	rv32	ok	0	6	6
+tests/Run/rewrite_h_enum_hidden.c	rv64	ok	0	6	6
+tests/Run/rewrite_h_inline.c	rv32	ok	0	5	5
+tests/Run/rewrite_h_inline.c	rv64	ok	0	5	5
+tests/Run/rewrite_h_local_typedef.c	rv32	ok	0	6	6
+tests/Run/rewrite_h_local_typedef.c	rv64	ok	0	6	6
+tests/Run/rewrite_h_param_name.c	rv32	ok	0	9	9
+tests/Run/rewrite_h_param_name.c	rv64	ok	0	9	9
+tests/Run/rewrite_h_same.c	rv32	outside	0	-	-
+tests/Run/rewrite_h_same.c	rv64	outside	0	-	-
+tests/Run/rewrite_h_static.c	rv32	ok	0	8	8
+tests/Run/rewrite_h_static.c	rv64	ok	0	8	8
+tests/Run/rewrite_l_ok.c	rv32	ok	0	15	15
+tests/Run/rewrite_l_ok.c	rv64	ok	0	15	15
+tests/Run/rewrite_l_tag.c	rv32	outside	0	-	-
+tests/Run/rewrite_l_tag.c	rv64	outside	0	-	-
+tests/Run/rewrite_o_old_style.c	rv32	ok	0	42	42
+tests/Run/rewrite_o_old_style.c	rv64	ok	0	42	42
+tests/Run/rewrite_p_all_structs.c	rv32	outside	0	-	-
+tests/Run/rewrite_p_all_structs.c	rv64	outside	0	-	-
+tests/Run/rewrite_p_label_member.c	rv32	ok	0	11	11
+tests/Run/rewrite_p_label_member.c	rv64	ok	0	11	11
+tests/Run/rewrite_p_proto_const.c	rv32	ok	0	11	11
+tests/Run/rewrite_p_proto_const.c	rv64	ok	0	11	11
+tests/Run/rewrite_p_proto_enum.c	rv32	outside	0	-	-
+tests/Run/rewrite_p_proto_enum.c	rv64	outside	0	-	-
+tests/Run/rewrite_p_proto_names.c	rv32	ok	0	5	5
+tests/Run/rewrite_p_proto_names.c	rv64	ok	0	5	5
+tests/Run/rewrite_p_shadow.c	rv32	outside	0	-	-
+tests/Run/rewrite_p_shadow.c	rv64	outside	0	-	-
+tests/Run/rewrite_p_struct_tail.c	rv32	ok	0	55	55
+tests/Run/rewrite_p_struct_tail.c	rv64	ok	0	55	55
+tests/Run/rewrite_pack_addr.c	rv32	ok	0	0	0
+tests/Run/rewrite_pack_addr.c	rv64	ok	0	0	0
+tests/Run/rewrite_pack_all.c	rv32	outside	0	-	-
+tests/Run/rewrite_pack_all.c	rv64	outside	0	-	-
+tests/Run/rewrite_s_auto.c	rv32	ok	0	6	6
+tests/Run/rewrite_s_auto.c	rv64	ok	0	6	6
+tests/Run/rewrite_s_extern_static.c	rv32	ok	0	6	6
+tests/Run/rewrite_s_extern_static.c	rv64	ok	0	6	6
+tests/Run/rewrite_s_qualified.c	rv32	ok	0	62	62
+tests/Run/rewrite_s_qualified.c	rv64	ok	0	62	62
+tests/Run/rewrite_s_reg_array_ptr.c	rv32	ok	0	9	9
+tests/Run/rewrite_s_reg_array_ptr.c	rv64	ok	0	9	9
+tests/Run/rewrite_s_typedef.c	rv32	ok	0	12	12
+tests/Run/rewrite_s_typedef.c	rv64	ok	0	12	12
+tests/Run/rewrite_t_composite.c	rv32	ok	0	2	2
+tests/Run/rewrite_t_composite.c	rv64	ok	0	2	2
+tests/Run/rewrite_t_nested.c	rv32	outside	0	-	-
+tests/Run/rewrite_t_nested.c	rv64	outside	0	-	-
+tests/Run/rewrite_t_quals.c	rv32	ok	0	12	12
+tests/Run/rewrite_t_quals.c	rv64	ok	0	12	12
+tests/Run/rewrite_t_tag_inner.c	rv32	ok	0	8	8
+tests/Run/rewrite_t_tag_inner.c	rv64	ok	0	8	8
+tests/Run/scope_parameters.c	rv32	outside	0	-	-
+tests/Run/scope_parameters.c	rv64	outside	0	-	-
+tests/Run/scope_statements.c	rv32	outside	0	-	-
+tests/Run/scope_statements.c	rv64	outside	0	-	-
+tests/Run/scope_typedef.c	rv32	outside	0	-	-
+tests/Run/scope_typedef.c	rv64	outside	0	-	-
 tests/Run/scopes.c	rv32	outside	0	-	-
 tests/Run/scopes.c	rv64	outside	0	-	-
+tests/Run/simplify_loops.c	rv32	ok	0	6	6
+tests/Run/simplify_loops.c	rv64	ok	0	6	6
+tests/Run/simplify_shapes.c	rv32	ok	0	5	5
+tests/Run/simplify_shapes.c	rv64	ok	0	5	5
+tests/Run/sizeof_member.c	rv32	ok	0	0	0
+tests/Run/sizeof_member.c	rv64	ok	0	0	0
+tests/Run/static_bits.c	rv32	ok	0	0	0
+tests/Run/static_bits.c	rv64	ok	0	0	0
+tests/Run/static_bits_wide.c	rv32	ok	0	0	0
+tests/Run/static_bits_wide.c	rv64	ok	0	0	0
+tests/Run/string_prefix.c	rv32	outside	0	-	-
+tests/Run/string_prefix.c	rv64	outside	0	-	-
 tests/Run/strings.c	rv32	ok	0	176	176
 tests/Run/strings.c	rv64	ok	0	176	176
-tests/Run/struct_copies.c	rv32	outside	3	-	-
-tests/Run/struct_copies.c	rv64	outside	3	-	-
+tests/Run/struct_copies.c	rv32	ok	1	0	0
+tests/Run/struct_copies.c	rv64	ok	1	0	0
 tests/Run/struct_no_value.c	rv32	ok	0	0	0
 tests/Run/struct_no_value.c	rv64	ok	0	0	0
 tests/Run/structs.c	rv32	ok	0	182	182
 tests/Run/structs.c	rv64	ok	0	182	182
-tests/Run/tentative.c	rv32	outside	0	-	-
-tests/Run/tentative.c	rv64	outside	0	-	-
-tests/Run/trap/add.c	rv32	ok	0	undefined behaviour: signedOverflow (C17 6.5p5)	undefined behaviour
+tests/Run/tentative.c	rv32	ok	0	12	12
+tests/Run/tentative.c	rv64	ok	0	12	12
+tests/Run/thread_local.c	rv32	ok	0	0	0
+tests/Run/thread_local.c	rv64	ok	0	0	0
+tests/Run/trap/add.c	rv32	ok	1	undefined behaviour: signedOverflow (C17 6.5p5)	undefined behaviour
 tests/Run/trap/add.c	rv64	ok	0	undefined behaviour: signedOverflow (C17 6.5p5)	undefined behaviour
 tests/Run/trap/div_min.c	rv32	ok	0	undefined behaviour: divOverflow (C17 6.5.5p6)	undefined behaviour
 tests/Run/trap/div_min.c	rv64	ok	0	undefined behaviour: divOverflow (C17 6.5.5p6)	undefined behaviour
 tests/Run/trap/div_zero.c	rv32	ok	0	undefined behaviour: divByZero (C17 6.5.5p5)	undefined behaviour
 tests/Run/trap/div_zero.c	rv64	ok	0	undefined behaviour: divByZero (C17 6.5.5p5)	undefined behaviour
+tests/Run/trap/float_double_char.c	rv32	ok	0	undefined behaviour: floatToInt (C17 6.3.1.4p1)	undefined behaviour
+tests/Run/trap/float_double_char.c	rv64	ok	0	undefined behaviour: floatToInt (C17 6.3.1.4p1)	undefined behaviour
+tests/Run/trap/float_ldouble_int.c	rv32	ok	0	undefined behaviour: floatToInt (C17 6.3.1.4p1)	undefined behaviour
+tests/Run/trap/float_ldouble_int.c	rv64	ok	0	undefined behaviour: floatToInt (C17 6.3.1.4p1)	undefined behaviour
+tests/Run/trap/float_ldouble_nan.c	rv32	ok	0	undefined behaviour: floatToInt (C17 6.3.1.4p1)	undefined behaviour
+tests/Run/trap/float_ldouble_nan.c	rv64	ok	0	undefined behaviour: floatToInt (C17 6.3.1.4p1)	undefined behaviour
+tests/Run/trap/float_ldouble_unsigned.c	rv32	ok	0	undefined behaviour: floatToInt (C17 6.3.1.4p1)	undefined behaviour
+tests/Run/trap/float_ldouble_unsigned.c	rv64	ok	0	undefined behaviour: floatToInt (C17 6.3.1.4p1)	undefined behaviour
 tests/Run/trap/incr.c	rv32	ok	0	undefined behaviour: signedOverflow (C17 6.5p5)	undefined behaviour
 tests/Run/trap/incr.c	rv64	ok	0	undefined behaviour: signedOverflow (C17 6.5p5)	undefined behaviour
 tests/Run/trap/llong_add.c	rv32	ok	0	undefined behaviour: signedOverflow (C17 6.5p5)	undefined behaviour
 tests/Run/trap/llong_add.c	rv64	ok	0	undefined behaviour: signedOverflow (C17 6.5p5)	undefined behaviour
 tests/Run/trap/llong_add_assign.c	rv32	ok	0	undefined behaviour: signedOverflow (C17 6.5p5)	undefined behaviour
 tests/Run/trap/llong_add_assign.c	rv64	ok	0	undefined behaviour: signedOverflow (C17 6.5p5)	undefined behaviour
-tests/Run/trap/llong_div_min.c	rv32	ok	1	undefined behaviour: divOverflow (C17 6.5.5p6)	undefined behaviour
+tests/Run/trap/llong_div_min.c	rv32	ok	0	undefined behaviour: divOverflow (C17 6.5.5p6)	undefined behaviour
 tests/Run/trap/llong_div_min.c	rv64	ok	0	undefined behaviour: divOverflow (C17 6.5.5p6)	undefined behaviour
 tests/Run/trap/llong_div_zero.c	rv32	ok	0	undefined behaviour: divByZero (C17 6.5.5p5)	undefined behaviour
 tests/Run/trap/llong_div_zero.c	rv64	ok	0	undefined behaviour: divByZero (C17 6.5.5p5)	undefined behaviour
@@ -377,10 +627,10 @@ tests/Run/trap/neg.c	rv32	ok	0	undefined behaviour: signedOverflow (C17 6.5p5)	u
 tests/Run/trap/neg.c	rv64	ok	0	undefined behaviour: signedOverflow (C17 6.5p5)	undefined behaviour
 tests/Run/trap/rem_min.c	rv32	ok	0	undefined behaviour: divOverflow (C17 6.5.5p6)	undefined behaviour
 tests/Run/trap/rem_min.c	rv64	ok	0	undefined behaviour: divOverflow (C17 6.5.5p6)	undefined behaviour
-tests/Run/trap/rem_zero.c	rv32	ok	0	undefined behaviour: divByZero (C17 6.5.5p5)	undefined behaviour
+tests/Run/trap/rem_zero.c	rv32	ok	1	undefined behaviour: divByZero (C17 6.5.5p5)	undefined behaviour
 tests/Run/trap/rem_zero.c	rv64	ok	0	undefined behaviour: divByZero (C17 6.5.5p5)	undefined behaviour
 tests/Run/trap/shl_assign_count_llong.c	rv32	ok	0	undefined behaviour: shiftCount (C17 6.5.7p3)	undefined behaviour
-tests/Run/trap/shl_assign_count_llong.c	rv64	ok	0	undefined behaviour: shiftCount (C17 6.5.7p3)	undefined behaviour
+tests/Run/trap/shl_assign_count_llong.c	rv64	ok	1	undefined behaviour: shiftCount (C17 6.5.7p3)	undefined behaviour
 tests/Run/trap/shl_count.c	rv32	ok	0	undefined behaviour: shiftCount (C17 6.5.7p3)	undefined behaviour
 tests/Run/trap/shl_count.c	rv64	ok	0	undefined behaviour: shiftCount (C17 6.5.7p3)	undefined behaviour
 tests/Run/trap/shl_count_llong.c	rv32	ok	0	undefined behaviour: shiftCount (C17 6.5.7p3)	undefined behaviour
@@ -401,12 +651,24 @@ tests/Run/trap/ullong_rem_zero.c	rv32	ok	0	undefined behaviour: divByZero (C17 6
 tests/Run/trap/ullong_rem_zero.c	rv64	ok	0	undefined behaviour: divByZero (C17 6.5.5p5)	undefined behaviour
 tests/Run/trap/ullong_shr_count.c	rv32	ok	0	undefined behaviour: shiftCount (C17 6.5.7p3)	undefined behaviour
 tests/Run/trap/ullong_shr_count.c	rv64	ok	0	undefined behaviour: shiftCount (C17 6.5.7p3)	undefined behaviour
-tests/Run/typedef_params.c	rv32	outside	0	-	-
-tests/Run/typedef_params.c	rv64	outside	0	-	-
+tests/Run/type_name_enum.c	rv32	ok	0	42	42
+tests/Run/type_name_enum.c	rv64	ok	0	42	42
+tests/Run/type_name_enum_inner.c	rv32	outside	0	-	-
+tests/Run/type_name_enum_inner.c	rv64	outside	0	-	-
+tests/Run/type_names.c	rv32	ok	0	71	71
+tests/Run/type_names.c	rv64	ok	0	71	71
+tests/Run/type_names_inner.c	rv32	outside	0	-	-
+tests/Run/type_names_inner.c	rv64	outside	0	-	-
+tests/Run/typedef_open.c	rv32	ok	0	37	37
+tests/Run/typedef_open.c	rv64	ok	0	37	37
+tests/Run/typedef_params.c	rv32	ok	0	237	237
+tests/Run/typedef_params.c	rv64	ok	0	237	237
 tests/Run/ub/align.c	rv32	ok	0	undefined behaviour: misaligned (C17 6.3.2.3p7)	undefined behaviour
 tests/Run/ub/align.c	rv64	ok	0	undefined behaviour: misaligned (C17 6.3.2.3p7)	undefined behaviour
-tests/Run/ub/beyond.c	rv32	ok	1	undefined behaviour: outOfBounds (C17 6.5.6p8)	undefined behaviour
-tests/Run/ub/beyond.c	rv64	ok	1	undefined behaviour: outOfBounds (C17 6.5.6p8)	undefined behaviour
+tests/Run/ub/align_int.c	rv32	ok	0	undefined behaviour: misaligned (C17 6.3.2.3p7)	undefined behaviour
+tests/Run/ub/align_int.c	rv64	ok	0	undefined behaviour: misaligned (C17 6.3.2.3p7)	undefined behaviour
+tests/Run/ub/beyond.c	rv32	ok	0	undefined behaviour: outOfBounds (C17 6.5.6p8)	undefined behaviour
+tests/Run/ub/beyond.c	rv64	ok	0	undefined behaviour: outOfBounds (C17 6.5.6p8)	undefined behaviour
 tests/Run/ub/blockend.c	rv32	ok	0	undefined behaviour: deadObject (C17 6.2.4p2)	undefined behaviour
 tests/Run/ub/blockend.c	rv64	ok	0	undefined behaviour: deadObject (C17 6.2.4p2)	undefined behaviour
 tests/Run/ub/bounds.c	rv32	ok	0	undefined behaviour: outOfBounds (C17 6.5.6p8)	undefined behaviour
@@ -416,15 +678,21 @@ tests/Run/ub/char_uninit.c	rv64	ok	0	undefined behaviour: uninitialized (C17 6.3
 tests/Run/ub/compound_literal_lifetime.c	rv32	ok	0	undefined behaviour: deadObject (C17 6.2.4p2)	undefined behaviour
 tests/Run/ub/compound_literal_lifetime.c	rv64	ok	0	undefined behaviour: deadObject (C17 6.2.4p2)	undefined behaviour
 tests/Run/ub/constobj.c	rv32	ok	0	undefined behaviour: writeReadOnly (C17 6.7.3p6)	undefined behaviour
-tests/Run/ub/constobj.c	rv64	ok	0	undefined behaviour: writeReadOnly (C17 6.7.3p6)	undefined behaviour
+tests/Run/ub/constobj.c	rv64	ok	1	undefined behaviour: writeReadOnly (C17 6.7.3p6)	undefined behaviour
 tests/Run/ub/dangling.c	rv32	ok	0	undefined behaviour: deadObject (C17 6.2.4p2)	undefined behaviour
 tests/Run/ub/dangling.c	rv64	ok	0	undefined behaviour: deadObject (C17 6.2.4p2)	undefined behaviour
+tests/Run/ub/dangling_compare.c	rv32	ok	0	undefined behaviour: deadObject (C17 6.2.4p2)	undefined behaviour
+tests/Run/ub/dangling_compare.c	rv64	ok	0	undefined behaviour: deadObject (C17 6.2.4p2)	undefined behaviour
 tests/Run/ub/divmin.c	rv32	ok	0	undefined behaviour: divOverflow (C17 6.5.5p6)	undefined behaviour
 tests/Run/ub/divmin.c	rv64	ok	0	undefined behaviour: divOverflow (C17 6.5.5p6)	undefined behaviour
 tests/Run/ub/divzero.c	rv32	ok	0	undefined behaviour: divByZero (C17 6.5.5p5)	undefined behaviour
 tests/Run/ub/divzero.c	rv64	ok	0	undefined behaviour: divByZero (C17 6.5.5p5)	undefined behaviour
-tests/Run/ub/funtype.c	rv32	outside	0	-	-
-tests/Run/ub/funtype.c	rv64	outside	0	-	-
+tests/Run/ub/function_address.c	rv32	ok	0	undefined behaviour: notAFunction (C17 6.5.2.2p9)	undefined behaviour
+tests/Run/ub/function_address.c	rv64	ok	0	undefined behaviour: notAFunction (C17 6.5.2.2p9)	undefined behaviour
+tests/Run/ub/funtype.c	rv32	ok	0	undefined behaviour: callMismatch (C17 6.5.2.2p9)	undefined behaviour
+tests/Run/ub/funtype.c	rv64	ok	0	undefined behaviour: callMismatch (C17 6.5.2.2p9)	undefined behaviour
+tests/Run/ub/funtype_dims.c	rv32	outside	0	-	-
+tests/Run/ub/funtype_dims.c	rv64	outside	0	-	-
 tests/Run/ub/funtype_many.c	rv32	outside	0	-	-
 tests/Run/ub/funtype_many.c	rv64	outside	0	-	-
 tests/Run/ub/funtype_variadic.c	rv32	outside	0	-	-
@@ -442,11 +710,33 @@ tests/Run/ub/null.c	rv64	ok	0	undefined behaviour: invalidDeref (C17 6.5.3.2p4)	
 tests/Run/ub/old_style_count.c	rv32	outside	0	-	-
 tests/Run/ub/old_style_count.c	rv64	outside	0	-	-
 tests/Run/ub/old_style_none.c	rv32	outside	0	-	-
-tests/Run/ub/old_style_none.c	rv64	outside	1	-	-
+tests/Run/ub/old_style_none.c	rv64	outside	0	-	-
+tests/Run/ub/old_style_null.c	rv32	outside	0	-	-
+tests/Run/ub/old_style_null.c	rv64	outside	0	-	-
+tests/Run/ub/old_style_qualifier.c	rv32	outside	0	-	-
+tests/Run/ub/old_style_qualifier.c	rv64	outside	0	-	-
+tests/Run/ub/old_style_rank.c	rv32	outside	0	-	-
+tests/Run/ub/old_style_rank.c	rv64	outside	0	-	-
+tests/Run/ub/old_style_sign.c	rv32	outside	0	-	-
+tests/Run/ub/old_style_sign.c	rv64	outside	0	-	-
+tests/Run/ub/old_style_sign2.c	rv32	outside	0	-	-
+tests/Run/ub/old_style_sign2.c	rv64	outside	0	-	-
 tests/Run/ub/old_style_type.c	rv32	outside	0	-	-
 tests/Run/ub/old_style_type.c	rv64	outside	0	-	-
+tests/Run/ub/old_style_void.c	rv32	outside	0	-	-
+tests/Run/ub/old_style_void.c	rv64	outside	0	-	-
 tests/Run/ub/overflow.c	rv32	ok	0	undefined behaviour: signedOverflow (C17 6.5p5)	undefined behaviour
 tests/Run/ub/overflow.c	rv64	ok	0	undefined behaviour: signedOverflow (C17 6.5p5)	undefined behaviour
+tests/Run/ub/pack_all.c	rv32	outside	0	-	-
+tests/Run/ub/pack_all.c	rv64	outside	0	-	-
+tests/Run/ub/pack_compare.c	rv32	ok	0	undefined behaviour: cmpDifferentObjects (C17 6.5.8p5)	undefined behaviour
+tests/Run/ub/pack_compare.c	rv64	ok	0	undefined behaviour: cmpDifferentObjects (C17 6.5.8p5)	undefined behaviour
+tests/Run/ub/pack_neighbour.c	rv32	ok	0	undefined behaviour: outOfBounds (C17 6.5.6p8)	undefined behaviour
+tests/Run/ub/pack_neighbour.c	rv64	ok	0	undefined behaviour: outOfBounds (C17 6.5.6p8)	undefined behaviour
+tests/Run/ub/pack_subtract.c	rv32	ok	0	undefined behaviour: subDifferentObjects (C17 6.5.6p9)	undefined behaviour
+tests/Run/ub/pack_subtract.c	rv64	ok	0	undefined behaviour: subDifferentObjects (C17 6.5.6p9)	undefined behaviour
+tests/Run/ub/ptr_open_call.c	rv32	ok	0	undefined behaviour: callMismatch (C17 6.5.2.2p9)	undefined behaviour
+tests/Run/ub/ptr_open_call.c	rv64	ok	0	undefined behaviour: callMismatch (C17 6.5.2.2p9)	undefined behaviour
 tests/Run/ub/ptrcmp.c	rv32	ok	0	undefined behaviour: cmpDifferentObjects (C17 6.5.8p5)	undefined behaviour
 tests/Run/ub/ptrcmp.c	rv64	ok	0	undefined behaviour: cmpDifferentObjects (C17 6.5.8p5)	undefined behaviour
 tests/Run/ub/ptrdiff.c	rv32	ok	0	undefined behaviour: subDifferentObjects (C17 6.5.6p9)	undefined behaviour
@@ -457,6 +747,8 @@ tests/Run/ub/shiftneg.c	rv32	ok	0	undefined behaviour: shiftOverflow (C17 6.5.7p
 tests/Run/ub/shiftneg.c	rv64	ok	0	undefined behaviour: shiftOverflow (C17 6.5.7p4)	undefined behaviour
 tests/Run/ub/two_pointers.c	rv32	ok	0	undefined behaviour: invalidDeref (C17 6.5.3.2p4)	undefined behaviour
 tests/Run/ub/two_pointers.c	rv64	ok	0	undefined behaviour: invalidDeref (C17 6.5.3.2p4)	undefined behaviour
+tests/Run/ub/type_names.c	rv32	ok	0	undefined behaviour: callMismatch (C17 6.5.2.2p9)	undefined behaviour
+tests/Run/ub/type_names.c	rv64	ok	0	undefined behaviour: callMismatch (C17 6.5.2.2p9)	undefined behaviour
 tests/Run/ub/uninit.c	rv32	ok	0	undefined behaviour: uninitialized (C17 6.3.2.1p2)	undefined behaviour
 tests/Run/ub/uninit.c	rv64	ok	0	undefined behaviour: uninitialized (C17 6.3.2.1p2)	undefined behaviour
 tests/Run/ub/va_arg_end.c	rv32	ok	0	undefined behaviour: outOfBounds (C17 6.5.6p8)	undefined behaviour
@@ -467,12 +759,16 @@ tests/Run/ub/va_arg_type.c	rv32	known	0	5	undefined behaviour
 tests/Run/ub/va_arg_type.c	rv64	ok	0	undefined behaviour: uninitialized (C17 6.3.2.1p2)	undefined behaviour
 tests/Run/unassigned_paths.c	rv32	ok	0	0	0
 tests/Run/unassigned_paths.c	rv64	ok	0	0	0
+tests/Run/untagged_declarators.c	rv32	ok	0	42	42
+tests/Run/untagged_declarators.c	rv64	ok	0	42	42
+tests/Run/va_skipped.c	rv32	ok	0	0	0
+tests/Run/va_skipped.c	rv64	ok	0	0	0
 tests/Run/value_member.c	rv32	outside	0	-	-
 tests/Run/value_member.c	rv64	outside	0	-	-
 tests/Run/value_member_order.c	rv32	outside	0	-	-
 tests/Run/value_member_order.c	rv64	outside	0	-	-
-tests/Run/varargs.c	rv32	outside	1	-	-
-tests/Run/varargs.c	rv64	outside	1	-	-
+tests/Run/varargs.c	rv32	outside	0	-	-
+tests/Run/varargs.c	rv64	outside	0	-	-
 tests/Run/varargs32.c	rv32	ok	0	76	76
 tests/Run/varargs32.c	rv64	ok	0	76	76
 tests/Run/variadic_lists.c	rv32	ok	0	74	74
@@ -481,34 +777,64 @@ tests/Run/variadic_small.c	rv32	ok	0	56	56
 tests/Run/variadic_small.c	rv64	ok	0	56	56
 tests/Run/void_expr.c	rv32	ok	0	187	187
 tests/Run/void_expr.c	rv64	ok	0	187	187
-tests/Run/volatile.c	rv32	outside	0	-	-
-tests/Run/volatile.c	rv64	outside	0	-	-
-tests/Run/volatile_bitfield.c	rv32	outside	1	-	-
-tests/Run/volatile_bitfield.c	rv64	outside	1	-	-
-tests/Run/volatile_ops.c	rv32	outside	0	-	-
+tests/Run/volatile.c	rv32	ok	0	49	49
+tests/Run/volatile.c	rv64	ok	0	49	49
+tests/Run/volatile_bitfield.c	rv32	ok	0	99	99
+tests/Run/volatile_bitfield.c	rv64	ok	0	99	99
+tests/Run/volatile_bitfield_neighbour.c	rv32	outside	1	-	-
+tests/Run/volatile_bitfield_neighbour.c	rv64	outside	0	-	-
+tests/Run/volatile_bitfield_order.c	rv32	ok	0	91	91
+tests/Run/volatile_bitfield_order.c	rv64	ok	0	91	91
+tests/Run/volatile_bitfield_unit.c	rv32	ok	0	83	83
+tests/Run/volatile_bitfield_unit.c	rv64	ok	0	83	83
+tests/Run/volatile_float.c	rv32	ok	0	42	42
+tests/Run/volatile_float.c	rv64	ok	0	42	42
+tests/Run/volatile_init.c	rv32	ok	0	42	42
+tests/Run/volatile_init.c	rv64	ok	0	42	42
+tests/Run/volatile_list.c	rv32	ok	0	83	83
+tests/Run/volatile_list.c	rv64	ok	0	83	83
+tests/Run/volatile_long_double.c	rv32	ok	0	42	42
+tests/Run/volatile_long_double.c	rv64	ok	1	42	42
+tests/Run/volatile_long_double_once.c	rv32	outside	1	-	-
+tests/Run/volatile_long_double_once.c	rv64	outside	0	-	-
+tests/Run/volatile_ops.c	rv32	ok	0	98	98
 tests/Run/volatile_ops.c	rv64	ok	0	98	98
-tests/Run/volatile_pointer.c	rv32	outside	0	-	-
-tests/Run/volatile_pointer.c	rv64	outside	0	-	-
-tests/Run/volatile_struct.c	rv32	outside	0	-	-
-tests/Run/volatile_struct.c	rv64	outside	0	-	-
-tests/Run/volatile_wide.c	rv32	outside	0	-	-
-tests/Run/volatile_wide.c	rv64	outside	0	-	-
+tests/Run/volatile_param.c	rv32	ok	0	42	42
+tests/Run/volatile_param.c	rv64	ok	0	42	42
+tests/Run/volatile_pointer.c	rv32	ok	0	61	61
+tests/Run/volatile_pointer.c	rv64	ok	0	61	61
+tests/Run/volatile_struct.c	rv32	ok	0	39	39
+tests/Run/volatile_struct.c	rv64	ok	0	39	39
+tests/Run/volatile_update.c	rv32	ok	0	42	42
+tests/Run/volatile_update.c	rv64	ok	0	42	42
+tests/Run/volatile_wide.c	rv32	ok	0	41	41
+tests/Run/volatile_wide.c	rv64	ok	0	41	41
 tests/Run/wide.c	rv32	ok	0	145	145
 tests/Run/wide.c	rv64	ok	0	145	145
+tests/Run/wide_element_assign.c	rv32	ok	0	130	130
+tests/Run/wide_element_assign.c	rv64	ok	0	130	130
 tests/Run/wide_forms.c	rv32	ok	0	96	96
 tests/Run/wide_forms.c	rv64	ok	0	96	96
+tests/Run/wide_numbers.c	rv32	ok	0	142	142
+tests/Run/wide_numbers.c	rv64	ok	0	142	142
 tests/Run/wide_once.c	rv32	ok	1	0	0
 tests/Run/wide_once.c	rv64	ok	0	0	0
 tests/Run/wide_ops.c	rv32	ok	0	26	26
 tests/Run/wide_ops.c	rv64	ok	1	26	26
+tests/Run/wide_shift_assign.c	rv32	ok	0	123	123
+tests/Run/wide_shift_assign.c	rv64	ok	0	123	123
+tests/Run/words_expr.c	rv32	ok	0	156	156
+tests/Run/words_expr.c	rv64	ok	0	156	156
+tests/Run/zero_runs.c	rv32	ok	1	50	50
+tests/Run/zero_runs.c	rv64	ok	0	50	50
 tests/Surface/apart/alias_float.c	rv32	known	0	0	undefined behaviour
 tests/Surface/apart/alias_float.c	rv64	known	0	0	undefined behaviour
 tests/Surface/apart/alias_short.c	rv32	known	0	0	undefined behaviour
 tests/Surface/apart/alias_short.c	rv64	known	0	0	undefined behaviour
-tests/Surface/apart/bitfields_one_byte.c	rv32	known	0	undefined behaviour: unsequenced (C17 6.5p2)	0
-tests/Surface/apart/bitfields_one_byte.c	rv64	known	0	undefined behaviour: unsequenced (C17 6.5p2)	0
-tests/Surface/apart/cond_no_value.c	rv32	known	0	undefined behaviour: missingReturn (C17 6.9.1p12)	0
-tests/Surface/apart/cond_no_value.c	rv64	known	0	undefined behaviour: missingReturn (C17 6.9.1p12)	0
+tests/Surface/apart/bitfields_jump.c	rv32	known	0	undefined behaviour: uninitialized (C17 6.3.2.1p2)	0
+tests/Surface/apart/bitfields_jump.c	rv64	known	0	undefined behaviour: uninitialized (C17 6.3.2.1p2)	0
+tests/Surface/apart/bitfields_unset.c	rv32	known	0	0	undefined behaviour
+tests/Surface/apart/bitfields_unset.c	rv64	known	0	0	undefined behaviour
 tests/Surface/apart/const_auto.c	rv32	known	0	0	undefined behaviour
 tests/Surface/apart/const_auto.c	rv64	known	0	0	undefined behaviour
 tests/Surface/apart/indeterminate.c	rv32	known	0	undefined behaviour: uninitialized (C17 6.3.2.1p2)	0
@@ -521,32 +847,58 @@ tests/Surface/apart/pointer_bytes_int.c	rv32	known	0	undefined behaviour: invali
 tests/Surface/apart/pointer_bytes_int.c	rv64	known	0	undefined behaviour: invalidDeref (C17 6.5.3.2p4)	0
 tests/Surface/apart/row_end.c	rv32	known	0	0	undefined behaviour
 tests/Surface/apart/row_end.c	rv64	known	0	0	undefined behaviour
+tests/Surface/bitfield_locals.c	rv32	ok	0	0	0
+tests/Surface/bitfield_locals.c	rv64	ok	0	0	0
+tests/Surface/bitfield_neighbours.c	rv32	ok	0	0	0
+tests/Surface/bitfield_neighbours.c	rv64	ok	0	0	0
 tests/Surface/bitfields.c	rv32	ok	0	0	0
 tests/Surface/bitfields.c	rv64	ok	0	0	0
+tests/Surface/block_asserts.c	rv32	ok	0	0	0
+tests/Surface/block_asserts.c	rv64	ok	0	0	0
 tests/Surface/byte_values.c	rv32	ok	0	0	0
 tests/Surface/byte_values.c	rv64	ok	0	0	0
 tests/Surface/compound_order.c	rv32	ok	0	0	0
 tests/Surface/compound_order.c	rv64	ok	0	0	0
+tests/Surface/cond_no_value.c	rv32	ok	0	0	0
+tests/Surface/cond_no_value.c	rv64	ok	0	0	0
+tests/Surface/const_floats.c	rv32	ok	0	0	0
+tests/Surface/const_floats.c	rv64	ok	0	0	0
 tests/Surface/conversions.c	rv32	ok	1	0	0
 tests/Surface/conversions.c	rv64	ok	0	0	0
+tests/Surface/float_updates.c	rv32	ok	0	0	0
+tests/Surface/float_updates.c	rv64	ok	1	0	0
 tests/Surface/init_assigns.c	rv32	ok	0	0	0
-tests/Surface/init_assigns.c	rv64	ok	1	0	0
+tests/Surface/init_assigns.c	rv64	ok	0	0	0
 tests/Surface/init_override.c	rv32	ok	0	0	0
 tests/Surface/init_override.c	rv64	ok	0	0	0
 tests/Surface/initializers.c	rv32	ok	0	0	0
 tests/Surface/initializers.c	rv64	ok	0	0	0
 tests/Surface/jumps.c	rv32	ok	0	0	0
 tests/Surface/jumps.c	rv64	ok	0	0	0
+tests/Surface/linkage_in_blocks.c	rv32	ok	0	0	0
+tests/Surface/linkage_in_blocks.c	rv64	ok	0	0	0
+tests/Surface/long_double.c	rv32	ok	0	0	0
+tests/Surface/long_double.c	rv64	ok	0	0	0
+tests/Surface/many_params.c	rv32	ok	0	0	0
+tests/Surface/many_params.c	rv64	ok	0	0	0
+tests/Surface/offsets.c	rv32	ok	0	0	0
+tests/Surface/offsets.c	rv64	ok	0	0	0
 tests/Surface/place.c	rv32	ok	1	0	0
-tests/Surface/place.c	rv64	ok	1	0	0
+tests/Surface/place.c	rv64	ok	0	0	0
 tests/Surface/pointer_bytes.c	rv32	ok	0	0	0
 tests/Surface/pointer_bytes.c	rv64	ok	0	0	0
 tests/Surface/pointers.c	rv32	ok	0	0	0
 tests/Surface/pointers.c	rv64	ok	0	0	0
+tests/Surface/prototypes.c	rv32	ok	0	0	0
+tests/Surface/prototypes.c	rv64	ok	0	0	0
+tests/Surface/registers.c	rv32	ok	0	0	0
+tests/Surface/registers.c	rv64	ok	0	0	0
 tests/Surface/scopes.c	rv32	ok	0	0	0
 tests/Surface/scopes.c	rv64	ok	0	0	0
 tests/Surface/sequencing.c	rv32	ok	0	0	0
 tests/Surface/sequencing.c	rv64	ok	0	0	0
+tests/Surface/static_literals.c	rv32	ok	0	0	0
+tests/Surface/static_literals.c	rv64	ok	0	0	0
 tests/Surface/structs.c	rv32	ok	0	0	0
 tests/Surface/structs.c	rv64	ok	0	0	0
 tests/Surface/switches.c	rv32	ok	0	0	0
@@ -554,15 +906,39 @@ tests/Surface/switches.c	rv64	ok	0	0	0
 tests/Surface/ub/args.c	rv32	ok	0	undefined behaviour: unsequenced (C17 6.5p2)	undefined behaviour
 tests/Surface/ub/args.c	rv64	ok	0	undefined behaviour: unsequenced (C17 6.5p2)	undefined behaviour
 tests/Surface/ub/bf_index_unseq.c	rv32	ok	0	undefined behaviour: unsequenced (C17 6.5p2)	undefined behaviour
-tests/Surface/ub/bf_index_unseq.c	rv64	ok	1	undefined behaviour: unsequenced (C17 6.5p2)	undefined behaviour
+tests/Surface/ub/bf_index_unseq.c	rv64	ok	0	undefined behaviour: unsequenced (C17 6.5p2)	undefined behaviour
+tests/Surface/ub/bf_union_byte.c	rv32	ok	0	undefined behaviour: unsequenced (C17 6.5p2)	undefined behaviour
+tests/Surface/ub/bf_union_byte.c	rv64	ok	0	undefined behaviour: unsequenced (C17 6.5p2)	undefined behaviour
+tests/Surface/ub/bf_union_part.c	rv32	ok	0	undefined behaviour: unsequenced (C17 6.5p2)	undefined behaviour
+tests/Surface/ub/bf_union_part.c	rv64	ok	0	undefined behaviour: unsequenced (C17 6.5p2)	undefined behaviour
 tests/Surface/ub/bf_unseq.c	rv32	ok	0	undefined behaviour: unsequenced (C17 6.5p2)	undefined behaviour
 tests/Surface/ub/bf_unseq.c	rv64	ok	0	undefined behaviour: unsequenced (C17 6.5p2)	undefined behaviour
+tests/Surface/ub/bf_volatile_twice.c	rv32	ok	0	undefined behaviour: unsequenced (C17 6.5p2)	undefined behaviour
+tests/Surface/ub/bf_volatile_twice.c	rv64	ok	0	undefined behaviour: unsequenced (C17 6.5p2)	undefined behaviour
+tests/Surface/ub/bf_volatile_update.c	rv32	ok	0	undefined behaviour: unsequenced (C17 6.5p2)	undefined behaviour
+tests/Surface/ub/bf_volatile_update.c	rv64	ok	0	undefined behaviour: unsequenced (C17 6.5p2)	undefined behaviour
+tests/Surface/ub/bf_whole.c	rv32	ok	0	undefined behaviour: unsequenced (C17 6.5p2)	undefined behaviour
+tests/Surface/ub/bf_whole.c	rv64	ok	0	undefined behaviour: unsequenced (C17 6.5p2)	undefined behaviour
+tests/Surface/ub/bit_base_index.c	rv32	ok	0	undefined behaviour: unsequenced (C17 6.5p2)	undefined behaviour
+tests/Surface/ub/bit_base_index.c	rv64	ok	0	undefined behaviour: unsequenced (C17 6.5p2)	undefined behaviour
+tests/Surface/ub/bit_base_read.c	rv32	ok	0	undefined behaviour: unsequenced (C17 6.5p2)	undefined behaviour
+tests/Surface/ub/bit_base_read.c	rv64	ok	0	undefined behaviour: unsequenced (C17 6.5p2)	undefined behaviour
+tests/Surface/ub/bit_base_right.c	rv32	ok	0	undefined behaviour: unsequenced (C17 6.5p2)	undefined behaviour
+tests/Surface/ub/bit_base_right.c	rv64	ok	0	undefined behaviour: unsequenced (C17 6.5p2)	undefined behaviour
+tests/Surface/ub/bit_float_range.c	rv32	ok	0	undefined behaviour: floatToInt (C17 6.3.1.4p1)	undefined behaviour
+tests/Surface/ub/bit_float_range.c	rv64	ok	0	undefined behaviour: floatToInt (C17 6.3.1.4p1)	undefined behaviour
+tests/Surface/ub/bit_float_unseq.c	rv32	ok	0	undefined behaviour: unsequenced (C17 6.5p2)	undefined behaviour
+tests/Surface/ub/bit_float_unseq.c	rv64	ok	0	undefined behaviour: unsequenced (C17 6.5p2)	undefined behaviour
+tests/Surface/ub/block_extern_type.c	rv32	ok	0	undefined behaviour: signedOverflow (C17 6.5p5)	undefined behaviour
+tests/Surface/ub/block_extern_type.c	rv64	ok	0	undefined behaviour: signedOverflow (C17 6.5p5)	undefined behaviour
 tests/Surface/ub/cond_seq.c	rv32	ok	0	undefined behaviour: unsequenced (C17 6.5p2)	undefined behaviour
 tests/Surface/ub/cond_seq.c	rv64	ok	0	undefined behaviour: unsequenced (C17 6.5p2)	undefined behaviour
 tests/Surface/ub/dangling_cmp.c	rv32	ok	0	undefined behaviour: deadObject (C17 6.2.4p2)	undefined behaviour
-tests/Surface/ub/dangling_cmp.c	rv64	ok	0	undefined behaviour: deadObject (C17 6.2.4p2)	undefined behaviour
+tests/Surface/ub/dangling_cmp.c	rv64	ok	1	undefined behaviour: deadObject (C17 6.2.4p2)	undefined behaviour
 tests/Surface/ub/float_int.c	rv32	ok	0	undefined behaviour: floatToInt (C17 6.3.1.4p1)	undefined behaviour
 tests/Surface/ub/float_int.c	rv64	ok	0	undefined behaviour: floatToInt (C17 6.3.1.4p1)	undefined behaviour
+tests/Surface/ub/float_postfix_unseq.c	rv32	ok	0	undefined behaviour: unsequenced (C17 6.5p2)	undefined behaviour
+tests/Surface/ub/float_postfix_unseq.c	rv64	ok	0	undefined behaviour: unsequenced (C17 6.5p2)	undefined behaviour
 tests/Surface/ub/i_ipp.c	rv32	ok	0	undefined behaviour: unsequenced (C17 6.5p2)	undefined behaviour
 tests/Surface/ub/i_ipp.c	rv64	ok	0	undefined behaviour: unsequenced (C17 6.5p2)	undefined behaviour
 tests/Surface/ub/idx.c	rv32	ok	0	undefined behaviour: unsequenced (C17 6.5p2)	undefined behaviour
@@ -573,6 +949,10 @@ tests/Surface/ub/member_unseq.c	rv32	ok	0	undefined behaviour: unsequenced (C17 
 tests/Surface/ub/member_unseq.c	rv64	ok	0	undefined behaviour: unsequenced (C17 6.5p2)	undefined behaviour
 tests/Surface/ub/nested_assign.c	rv32	ok	0	undefined behaviour: unsequenced (C17 6.5p2)	undefined behaviour
 tests/Surface/ub/nested_assign.c	rv64	ok	0	undefined behaviour: unsequenced (C17 6.5p2)	undefined behaviour
+tests/Surface/ub/param_ninth.c	rv32	ok	0	undefined behaviour: deadObject (C17 6.2.4p2)	undefined behaviour
+tests/Surface/ub/param_ninth.c	rv64	ok	0	undefined behaviour: deadObject (C17 6.2.4p2)	undefined behaviour
+tests/Surface/ub/param_unsequenced.c	rv32	ok	0	undefined behaviour: unsequenced (C17 6.5p2)	undefined behaviour
+tests/Surface/ub/param_unsequenced.c	rv64	ok	0	undefined behaviour: unsequenced (C17 6.5p2)	undefined behaviour
 tests/Surface/ub/past_past.c	rv32	ok	0	undefined behaviour: outOfBounds (C17 6.5.6p8)	undefined behaviour
 tests/Surface/ub/past_past.c	rv64	ok	0	undefined behaviour: outOfBounds (C17 6.5.6p8)	undefined behaviour
 tests/Surface/ub/plus_eq_inc.c	rv32	ok	0	undefined behaviour: unsequenced (C17 6.5p2)	undefined behaviour
@@ -583,9 +963,11 @@ tests/Surface/ub/ptr_unseq.c	rv32	ok	0	undefined behaviour: unsequenced (C17 6.5
 tests/Surface/ub/ptr_unseq.c	rv64	ok	0	undefined behaviour: unsequenced (C17 6.5p2)	undefined behaviour
 tests/Surface/ub/star_pp.c	rv32	ok	0	undefined behaviour: unsequenced (C17 6.5p2)	undefined behaviour
 tests/Surface/ub/star_pp.c	rv64	ok	0	undefined behaviour: unsequenced (C17 6.5p2)	undefined behaviour
+tests/Surface/ub/static_literal_const.c	rv32	ok	0	undefined behaviour: writeReadOnly (C17 6.7.3p6)	undefined behaviour
+tests/Surface/ub/static_literal_const.c	rv64	ok	0	undefined behaviour: writeReadOnly (C17 6.7.3p6)	undefined behaviour
 tests/Surface/ub/step_ptr_unseq.c	rv32	ok	0	undefined behaviour: unsequenced (C17 6.5p2)	undefined behaviour
 tests/Surface/ub/step_ptr_unseq.c	rv64	ok	0	undefined behaviour: unsequenced (C17 6.5p2)	undefined behaviour
-tests/Surface/ub/step_unseq.c	rv32	ok	1	undefined behaviour: unsequenced (C17 6.5p2)	undefined behaviour
+tests/Surface/ub/step_unseq.c	rv32	ok	0	undefined behaviour: unsequenced (C17 6.5p2)	undefined behaviour
 tests/Surface/ub/step_unseq.c	rv64	ok	0	undefined behaviour: unsequenced (C17 6.5p2)	undefined behaviour
 tests/Surface/ub/sub_objs.c	rv32	ok	0	undefined behaviour: subDifferentObjects (C17 6.5.6p9)	undefined behaviour
 tests/Surface/ub/sub_objs.c	rv64	ok	0	undefined behaviour: subDifferentObjects (C17 6.5.6p9)	undefined behaviour
@@ -595,5 +977,7 @@ tests/Surface/ub/two_inc.c	rv32	ok	0	undefined behaviour: unsequenced (C17 6.5p2
 tests/Surface/ub/two_inc.c	rv64	ok	0	undefined behaviour: unsequenced (C17 6.5p2)	undefined behaviour
 tests/Surface/ub/vol_twice.c	rv32	ok	0	undefined behaviour: unsequenced (C17 6.5p2)	undefined behaviour
 tests/Surface/ub/vol_twice.c	rv64	ok	0	undefined behaviour: unsequenced (C17 6.5p2)	undefined behaviour
+tests/Surface/value_bits.c	rv32	ok	0	0	0
+tests/Surface/value_bits.c	rv64	ok	0	0	0
 tests/Surface/volatiles.c	rv32	ok	0	0	0
 tests/Surface/volatiles.c	rv64	ok	0	0	0

@@ -1,5 +1,5 @@
 # The last accepted run of scripts/check-independent.sh, recorded by hand
-# from its output, because it takes about half an hour and is not part of CI.
+# from its output, because it takes about three quarters of an hour and is not part of CI.
 # Rerun before publication and update this file. Read by
 # scripts/paper-numbers.sh.
 # commit	date	locked theorems	theorems checked	checker
@@ -15,3 +15,4 @@ a41018c	2026-12-25	84	23017	0.4.17
 8874ff0	2026-12-25	90	24904	0.4.17
 23e1fe8	2026-12-26	97	25735	0.4.17
 798b11d	2026-12-27	111	29429	0.4.17
+aeca238e	2027-01-01	116	31385	0.4.17

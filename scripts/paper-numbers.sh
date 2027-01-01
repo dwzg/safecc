@@ -239,6 +239,13 @@ m("indepDate", idate)
 m("indepLocked", ilocked)
 m("indepThms", fmt(int(ithms)))
 m("indepVersion", iver)
+bcommit, bdate, bmach, bwall, bcpu = [l.rstrip("\n").split("\t") for l in
+    open("paper/data/build.tsv", encoding="utf-8") if not l.startswith("#")][-1]
+m("buildCommit", bcommit)
+m("buildDate", bdate)
+m("buildMachine", bmach)
+m("buildMinutes", str(round(int(bwall) / 60)))
+m("buildCpuMinutes", str(round(int(bcpu) / 60)))
 surf = [l.rstrip("\n").split("\t") for l in open("paper/data/surface.tsv", encoding="utf-8")
         if l.startswith("tests/")]
 surf = [r for r in surf if r[1] == "rv64"]

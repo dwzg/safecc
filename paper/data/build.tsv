@@ -1,0 +1,4 @@
+# The time of a build from a clean checkout, `lake build safecc_lib safecc` under
+# `/usr/bin/time`, recorded by hand. Read by scripts/paper-numbers.sh.
+# commit	date	machine	wall s	CPU s
+4c5030b2	2027-01-01	Apple M1, 8 cores, 16 GB	1129	3564
