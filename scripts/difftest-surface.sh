@@ -17,7 +17,8 @@
 #     it is wrong (see there). Those of tests/Surface/ub are undefined.
 #   - tests/Surface/apart: where the semantics is known not to say what the
 #     standard says.
-# Every difference is a finding. tests/Surface/DIFFERENCES.tsv lists the known
+# A program of tests/Run that was in the fragment (paper/generated/fragment-programs.txt)
+# has to be in it still. Every difference is a finding. tests/Surface/DIFFERENCES.tsv lists the known
 # ones, each with what the semantics does and why; any other one, and one that
 # is listed but gone, fails.
 #
@@ -53,7 +54,12 @@ timeout "$LIMIT" "$SAFECC" --run-surface "$f" --target "$t" 2>"$tmp" && status=0
 secs=$(($(date +%s) - start))
 msg="$(head -n 1 "$tmp" | sed 's/^safecc: [^ ]*: //')"
 if [ "$status" -eq 124 ] && [ "$secs" -ge "$LIMIT" ]; then say slow - -; exit; fi
-case "$msg" in "outside the fragment"*) say outside - -; exit ;; esac
+case "$msg" in "outside the fragment"*)
+  if grep -qxF "$f" paper/generated/fragment-programs.txt; then
+    say FAIL "$msg" "inside, as paper/generated/fragment-programs.txt says"
+  else say outside - -; fi
+  exit ;;
+esac
 got="${msg:-$status}"
 # a mistake of the semantics or of the implementation, whatever the program does
 case "$msg" in *"object of the implementation was overwritten"*) say FAIL "$got" "no such failure"; exit ;; esac

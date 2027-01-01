@@ -10,7 +10,7 @@
 # without a mutant too) and `random` (stopped at the time limit) among the suites that caught it. The
 # script now asks for a baseline and takes a time limit for no result. Rows recorded before may have
 # the same fault in this column; no row is known to have no true catch beside it.
-#@ e2ff413f	2026-12-31
+#@ c1d2e3b6	2027-01-01
 # mutant	kind	proofs	where	proof s	tests	first	test s	changed
 sub-swap	elaborator	caught	safecc/Front/Sem/ElabInt.lean:elab_int	22	unit,run,random,heldout,surface	unit: safecc_tests/FpHelpers.lean:40	660	-
 conv-drop	elaborator	caught	safecc/Front/Sem/ElabAssign.lean:convertTo_int	70	unit,run,random,heldout,surface	unit: safecc_tests/Link.lean:177	505	-
@@ -177,7 +177,7 @@ fold-dead	backend	caught	safecc/Compiler/FoldProof.lean:node_ok	10	unit,run,rand
 spec-pack-units	spec	survived	-	73	run	run: link FAIL many_args: safecc: 'many' is declared with the type int(int, int, int, int, int, int, int, struct many) in tests/Link/many_args/a.c and with the 	1822	-
 spec-compat-dims	spec	caught	safecc/C/Types.lean:compatible_map	3	unit,run	unit: safecc_tests/Link.lean:156	1345	-
 composite-params	elaborator	survived	-	906	run	run: source FAIL tests/Run/reject/compat_composite_later.c: safecc does not reject it (exit 0)	1839	-
-spec-call-compat	spec	caught	safecc/C/Types.lean:callable_map	3	unit,run,surface	unit: safecc_tests/Elab.lean:490	1311	-
+spec-call-compat	spec	caught	safecc/C/Types.lean:callable_map	3	unit,run,surface	unit: safecc_tests/Elab.lean:490	950	-
 spec-generic-qualified	spec	caught	safecc/Front/Sem/ElabGenTy.lean:genSel_eq	81	unit	unit: safecc_tests/Sem.lean:6151	1692	-
 spec-extern-visible	spec	caught	safecc/Front/Sem/LStmt.lean:lextItem_some	22	unit,run	unit: safecc_tests/Elab.lean:324	971	-
 spec-align-lost	spec	caught	safecc/Front/Sem/ElabTagBase.lean:TyAg.pad	246	unit,run,surface	unit: safecc_tests/Elab.lean:595	968	-
@@ -189,3 +189,4 @@ spec-volatile-definition	spec	caught	safecc/Front/Sem/LStmt.lean:lsuDef_some	19	
 spec-untagged-later	spec	survived	-	721	unit,run	unit: safecc_tests/Sem.lean:5850	1249	-
 volatile-long-double-twice	elaborator	caught	safecc/Front/Sem/ElabPure.lean:QR.ldAssign	115	unit,run,surface	unit: safecc_tests/Surface.lean:271	1251	-
 spec-volatile-long-double	spec	caught	safecc/Front/Sem/ElabPEffBase.lean:QR.ldLoad	59	unit	unit: safecc_tests/Surface.lean:271	1687	-
+spec-no-prototype	spec	caught	safecc/Front/Sem/ElabDeclr.lean:ldclD_elab	149	missed	-	1330	0/654

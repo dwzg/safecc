@@ -89,6 +89,7 @@ tests/Run/many_args.c	lunit	fun:more-than-8-params	7
 tests/Run/misc.c	inside	inside	0	
 tests/Run/mixed.c	inside	inside	0	
 tests/Run/multichar_thread.c	inside	inside	0	
+tests/Run/no_prototype_pointer.c	inside	inside	0	
 tests/Run/offsetof.c	inside	inside	0	
 tests/Run/old_style_bytes.c	lunit	expr:unary-.old	9	return: .oldlength [<type>*]
 tests/Run/old_style_sign.c	lunit	expr:unary-.old	13	initializer: .oldlow [<type>*]
@@ -178,7 +179,7 @@ tests/Run/reject/cast_struct.c	elab	elab	0	line 3: in function 'main': a cast fr
 tests/Run/reject/compat_composite_later.c	elab	elab	0	line 2: in function 'main': argument 1: the pointer types int[4] * and int[3] * are not compatible (C17 6.5.16.1p1) | lunit0: file:prototype-redeclared line 2
 tests/Run/reject/compat_composite.c	elab	elab	0	line 2: in function 'main': argument 1: the pointer types int[4] * and int[3] * are not compatible (C17 6.5.16.1p1) | lunit0: file:prototype-redeclared line 2
 tests/Run/reject/compat_param_dims.c	elab	elab	0	line 2: 'f' is declared with the types int(int[3] *) and int(int[4] *) (C17 6.7p4) | lunit0: file:prototype-redeclared line 2
-tests/Run/reject/compat_proto.c	elab	elab	0	line 2: 'f' is declared with the types int(int() *) and int(int(char) *) (C17 6.7p4) | lunit0: file:prototype line 2
+tests/Run/reject/compat_proto.c	elab	elab	0	line 2: 'f' is declared with the types int(int() *) and int(int(char) *) (C17 6.7p4) | lunit0: file:prototype-redeclared line 2
 tests/Run/reject/cond_types.c	elab	elab	0	line 3: in function 'main': the operands of ?: have the types struct s and int (C17 6.5.15p3) | lunit0: expr:conditional-types line 3
 tests/Run/reject/conflicting.c	elab	elab	0	line 3: 'x' is declared with the types int and long (C17 6.7p4) | lunit0: file:redeclaration line 3
 tests/Run/reject/continue_outside.c	elab	elab	0	line 2: in function 'main': a continue statement outside a loop (C17 6.8.6.2p1) | lunit0: unit:body-constraint line 0
@@ -287,7 +288,7 @@ tests/Run/reject/member_twice.c	elab	elab	0	line 2: the member 'x' is declared t
 tests/Run/reject/member.c	elab	elab	0	line 3: in function 'main': struct s has no member 'y' | lunit0: expr:member-unknown line 3
 tests/Run/reject/no_specifier.c	parse	parse	0	line 2: syntax error at 'x': no type specifier in a declaration or type name (C17 6.7.2p2)
 tests/Run/reject/noproto_narrow.c	elab	elab	0	line 2: 'f' is declared with the types int() and int(char) (C17 6.7p4) | lunit0: file:prototype line 2
-tests/Run/reject/noproto_pointer.c	elab	elab	0	line 2: initialization: the pointer types int(char) * and int() * are not compatible (C17 6.5.16.1p1) | lunit0: file:prototype line 2
+tests/Run/reject/noproto_pointer.c	elab	elab	0	line 2: initialization: the pointer types int(char) * and int() * are not compatible (C17 6.5.16.1p1) | lunit0: ctx:initializer line 2
 tests/Run/reject/noproto_variadic.c	elab	elab	0	line 2: 'f' is declared with the types int() and int(int, ...) (C17 6.7p4) | lunit0: file:prototype line 2
 tests/Run/reject/noreturn_object.c	elab	elab	0	line 2: in function 'main': 'y' is declared with a function specifier and is not a function (C17 6.7.4p2) | lunit0: decl:other line 2
 tests/Run/reject/old_after_proto.c	parse	parse	0	line 2: syntax error at 'int': expected ';'
@@ -600,7 +601,7 @@ tests/Run/safe/reject/size_static.c	inside	inside	0
 tests/Run/safe/reject/stored_call_counted.c	inside	inside	0	
 tests/Run/safe/reject/stored_call_keep.c	inside	inside	0	
 tests/Run/safe/reject/stored_call_pass.c	inside	inside	0	
-tests/Run/safe/reject/stored_call_type.c	lunit	init:undefined-constant	0	table
+tests/Run/safe/reject/stored_call_type.c	inside	inside	0	
 tests/Run/safe/reject/stored_const.c	inside	inside	0	
 tests/Run/safe/reject/stored_local_struct.c	inside	inside	0	
 tests/Run/safe/reject/stored_order.c	inside	inside	0	
@@ -734,6 +735,7 @@ tests/Run/simplify_shapes.c	inside	inside	0
 tests/Run/sizeof_member.c	inside	inside	0	
 tests/Run/static_bits_wide.c	inside	inside	0	
 tests/Run/static_bits.c	inside	inside	0	
+tests/Run/static_function_cast.c	inside	inside	0	
 tests/Run/string_prefix.c	lunit	expr:string-literal	5	condition: "…"
 tests/Run/strings.c	inside	inside	0	
 tests/Run/struct_copies.c	inside	inside	0	
@@ -808,6 +810,7 @@ tests/Run/ub/funtype.c	inside	inside	0
 tests/Run/ub/half_pointer.c	inside	inside	0	
 tests/Run/ub/literal.c	inside	inside	0	
 tests/Run/ub/loopuninit.c	inside	inside	0	
+tests/Run/ub/no_prototype_args.c	inside	inside	0	
 tests/Run/ub/noreturn.c	inside	inside	0	
 tests/Run/ub/null.c	inside	inside	0	
 tests/Run/ub/old_style_count.c	lunit	file:prototype	2	int f

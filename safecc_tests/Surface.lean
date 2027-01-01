@@ -282,4 +282,20 @@ def compiledOnly (src : String) : Bool := (accesses .rv64 src).isNone &&
 #guard ["*p++ = 1", "*p++ += 1", "return p[n]", "g++", "g--"].all fun e =>
   compiledOnly ("volatile long double g, *p = &g; volatile int n; int main(void) { " ++ e ++ "; return 0; }\n")
 
+/-! ## Pointers to functions without a prototype (§6.7.6.3p14) -/
+
+/-- The value of a program without accesses to volatile objects. -/
+def value (src : String) : Option Int := (accesses .rv64 src).map (·.1)
+
+-- called without arguments; the function may have a parameter that is its own promotion, if it is not called so
+#guard value "int f(void) { return 7; } int main(void) { int (*p)() = f; return p(); }\n" == some 7
+#guard value "int f(int x) { return x; } int main(void) { int (*p)() = f; return p != 0; }\n" == some 1
+#guard value "int f(int x) { return x; } int main(void) { int (*p)() = f; return p(); }\n" == none
+#guard value "typedef int T(); int f(void) { return 7; } T *t[2] = { 0, f }; int main(void) { return t[1](); }\n" == some 7
+-- a `char` is not its own promotion (§6.7.6.3p15)
+#guard value "int f(char x) { return x; } int main(void) { int (*p)() = f; return p != 0; }\n" == none
+-- a function address converted in a constant initializer (§6.3.2.3p8)
+#guard value "int f(int x) { return x; } void (*const v[])(void) = { (void (*)(void))f };\n\
+  int main(void) { return ((int (*)(int))v[0])(7); }\n" == some 7
+
 end SurfaceTests

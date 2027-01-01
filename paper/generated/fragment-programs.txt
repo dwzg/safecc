@@ -70,6 +70,7 @@ tests/Run/main_args.c
 tests/Run/misc.c
 tests/Run/mixed.c
 tests/Run/multichar_thread.c
+tests/Run/no_prototype_pointer.c
 tests/Run/offsetof.c
 tests/Run/ordinary/base64.c
 tests/Run/ordinary/bits.c
@@ -244,6 +245,7 @@ tests/Run/safe/reject/size_static.c
 tests/Run/safe/reject/stored_call_counted.c
 tests/Run/safe/reject/stored_call_keep.c
 tests/Run/safe/reject/stored_call_pass.c
+tests/Run/safe/reject/stored_call_type.c
 tests/Run/safe/reject/stored_const.c
 tests/Run/safe/reject/stored_local_struct.c
 tests/Run/safe/reject/stored_order.c
@@ -372,6 +374,7 @@ tests/Run/simplify_shapes.c
 tests/Run/sizeof_member.c
 tests/Run/static_bits_wide.c
 tests/Run/static_bits.c
+tests/Run/static_function_cast.c
 tests/Run/strings.c
 tests/Run/struct_copies.c
 tests/Run/struct_no_value.c
@@ -440,6 +443,7 @@ tests/Run/ub/funtype.c
 tests/Run/ub/half_pointer.c
 tests/Run/ub/literal.c
 tests/Run/ub/loopuninit.c
+tests/Run/ub/no_prototype_args.c
 tests/Run/ub/noreturn.c
 tests/Run/ub/null.c
 tests/Run/ub/overflow.c
