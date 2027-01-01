@@ -1613,3 +1613,19 @@ follow the elaborator reads it for itself (`noProto`)
 edit safecc/Front/Sem/LStmt.lean
 -  | tc, .func d [] false => if retTy tc.1 then ldclD sz st td (.function tc.1 [] true, {}) d else none
 +  | tc, .func d [] false => if retTy tc.1 then ldclD sz st td (.function tc.1 [] false, {}) d else none
+
+mutant spec-returned-no-prototype
+kind spec
+what the function type that the specifiers of `T (*f())()` or a parameter `T f()` give has a prototype (§6.7.6.3p14)
+follow the elaborator reads it for itself (`noProto`)
+edit safecc/Front/Sem/LStmt.lean
+-      .function r.2.1 [] true
++      .function r.2.1 [] false
+
+mutant spec-compare-any
+kind spec
+what == and != compare pointers to any two types (§6.5.9p2)
+follow the elaborator has the constraint too (`cmpEV`) and rejects the program, of which the theorems then say nothing
+edit safecc/Front/Sem/PEff.lean
+-              compatible ta tb = true) then
++              (compatible ta tb || true) = true) then

@@ -24,6 +24,7 @@ tests/Run/byte_copy.c
 tests/Run/call_pointer_member.c
 tests/Run/call_value_order.c
 tests/Run/cast_place.c
+tests/Run/compatible_compare.c
 tests/Run/compound_call.c
 tests/Run/compound_literal_items.c
 tests/Run/compound_literal_jumps.c
@@ -70,6 +71,7 @@ tests/Run/main_args.c
 tests/Run/misc.c
 tests/Run/mixed.c
 tests/Run/multichar_thread.c
+tests/Run/no_prototype_nested.c
 tests/Run/no_prototype_pointer.c
 tests/Run/no_prototype_value.c
 tests/Run/offsetof.c

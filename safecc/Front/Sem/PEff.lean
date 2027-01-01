@@ -807,9 +807,9 @@ fragment, but it is not dereferenced (§6.5.3.2p4) nor moved, by `+`,
 object type. A pointer to `void` and a pointer to an object type are
 converted to each other by assignment and by passing an argument
 (§6.5.16.1p1, `ptrAsg`), and compared by `==` and `!=` (§6.5.9p2). Two
-pointers to functions of the same type are compared by `==` and `!=` only
-(§6.5.9p2: compatible types; §6.5.8p2: the relational operators take
-pointers to object types), and a pointer to a function with a null pointer
+pointers to compatible types (`compatible`, §6.2.7) are compared by `==` and `!=`, to
+functions too (§6.5.9p2; §6.5.8p2: the relational operators take
+pointers to object types, here of the same type), and a pointer to a function with a null pointer
 constant, 0 or `(void *)0` (`voidNull`, §6.3.2.3p3), which is no other
 pointer to `void`. The second and third operands of a conditional operator with a first
 operand of scalar type (§6.5.15p2, `condTy`) are two integers, a value
@@ -959,7 +959,8 @@ def qty : Ast.Expr → Option Cl
       | .pointer _ ta, .pointer _ tb =>
         if ta ≠ tb then
           if (op = .eq ∨ op = .ne) ∧ ((ta = .void ∨ tb = .void) ∧ funTy ta = false ∧
-              funTy tb = false ∨ voidNull dm σ a = some true ∨ voidNull dm σ b = some true) then
+              funTy tb = false ∨ voidNull dm σ a = some true ∨ voidNull dm σ b = some true ∨
+              compatible ta tb = true) then
             some (.rv (.int .int))
           else none
         else if op = .sub then

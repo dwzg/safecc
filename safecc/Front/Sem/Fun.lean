@@ -237,8 +237,8 @@ def arrPtr : Ast.DirectDecl → Bool
   | _ => false
 
 /-- A parameter declaration of a function definition of the fragment: one that `lparam1` reads, or
-* a function, `T x(params)`, whose return and parameter types are those of a function declaration of the
-  fragment (`lprotoDecl`): the parameter is adjusted to a pointer to the function (§6.7.6.3p8); or
+* a function, `T x(params)` or `T x()`, whose type is that of a function declaration of the
+  fragment (`lfnTy`): the parameter is adjusted to a pointer to the function (§6.7.6.3p8); or
 * a pointer to an array or to a function, `T (*x)[n]` (`arrPtr`), as in a declaration of the fragment (`ldeclr`), whose sizes are
   integer constant expressions greater than zero, or missing (§6.7.6.2p4).
 Its identifier, its type, and its qualifiers. -/
@@ -249,8 +249,7 @@ def lparam (dm : DataModel) (ec : String → Option Int) (st : String → Option
   | none =>
     match p with
     | .mk specs (.mk ptrs (.func (.ident x) pps false)) =>
-      (lprotoDecl st td (lnoReg specs) (.mk ptrs (.func (.ident x) pps false))).map fun r =>
-        (r.1, .pointer {} (.function r.2.1 r.2.2 false), {})
+      (lfnTy st td (lnoReg specs) ptrs pps).map fun t => (x, .pointer {} t, {})
     | .mk specs (.mk ptrs dd) =>
       if arrPtr dd then
         match ldeclr (lsize dm ec) st td (lnoReg specs) (.mk ptrs dd) with
@@ -575,8 +574,7 @@ theorem ProtoAs.lbaseP {st : String → Option (CompositeKind × String)}
   · exact lprotoDecl_lbaseP h
   · exact ⟨_, _, h⟩
   · obtain ⟨_, _, _, _, _, _, -, hf, -⟩ := lprotoFn_some h
-    obtain ⟨r', h2, -⟩ := Option.map_eq_some_iff.1 hf
-    exact lprotoDecl_lbaseP h2
+    exact lfnTy_lbaseP hf
 
 theorem lprotoOf_some {st : String → Option (CompositeKind × String)}
     {td : String → Option (CType × Qual)} {dcl : Ast.Decl}

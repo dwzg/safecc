@@ -483,8 +483,7 @@ theorem lfunDecl_single {dm : DataModel} {ec : String → Option Int} {st : Stri
       · cases h
   · split at h
     · rename_i hf
-      obtain ⟨r', h2, -⟩ := Option.map_eq_some_iff.1 hf
-      obtain ⟨ps, tc, hb⟩ := lprotoDecl_lbaseP h2
+      obtain ⟨ps, tc, hb⟩ := lfnTy_lbaseP hf
       exact lbaseP_single hb
     · cases h
   · cases h

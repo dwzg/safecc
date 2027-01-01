@@ -33,6 +33,7 @@ tests/Run/call_value_order.c	inside	inside	0
 tests/Run/cast_place.c	inside	inside	0	
 tests/Run/compat_many_params.c	lunit	fun:more-than-8-params	2	
 tests/Run/compat_params.c	lunit	file:prototype-redeclared	6	sum
+tests/Run/compatible_compare.c	inside	inside	0	
 tests/Run/compound_call.c	inside	inside	0	
 tests/Run/compound_literal_items.c	inside	inside	0	
 tests/Run/compound_literal_jumps.c	inside	inside	0	
@@ -89,7 +90,7 @@ tests/Run/many_args.c	lunit	fun:more-than-8-params	7
 tests/Run/misc.c	inside	inside	0	
 tests/Run/mixed.c	inside	inside	0	
 tests/Run/multichar_thread.c	inside	inside	0	
-tests/Run/no_prototype_nested.c	lunit	fundef:return-or-param-type	5	int apply
+tests/Run/no_prototype_nested.c	inside	inside	0	
 tests/Run/no_prototype_pointer.c	inside	inside	0	
 tests/Run/no_prototype_value.c	inside	inside	0	
 tests/Run/offsetof.c	inside	inside	0	

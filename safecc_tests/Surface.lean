@@ -315,4 +315,29 @@ def value (src : String) : Option Int := (accesses .rv64 src).map (·.1)
 #guard value "int f(); int g(void) { return _Generic(f, int (*)(int): 2, default: 1); } int f(void) { return 0; }\n\
   int main(void) { return g(); }\n" == some 2
 
+/-- Whether the program has a meaning in the surface semantics, which the elaborator has no part in. -/
+def meaning (src : String) : Bool :=
+  match Id.run (safecc.Front.parseFile .rv64 (fun _ => (none : Option String)) "t.c" src) with
+  | .error _ => false
+  | .ok tu => (runSource .rv64 "t.c" tu {} 1000 20 100000).isOk
+
+-- a parameter that is declared as such a function is a pointer to one (§6.7.6.3p8), also in a declaration
+#guard value "int g(void) { return 7; } int f(int p()) { return p(); } int main(void) { return f(g); }\n" == some 7
+#guard value "int g(int x) { return x; } int f(int p()) { return _Generic(p, int (*)(int): 2, default: 1); }\n\
+  int main(void) { return f(g); }\n" == some 2
+#guard value "int g(int x) { return x; } int f(int p(void)) { return 1; } int main(void) { return f(g); }\n" == none
+#guard value "int f(int p()); int g(void) { return 7; } int main(void) { return f(g); } int f(int p()) { return p(); }\n" == some 7
+-- and what a function returns may point to one (§6.7.6.3p5), in its definition and in another declaration
+#guard value "int g(void) { return 7; } int (*f(int i))() { return i ? g : 0; } int main(void) { return f(1)(); }\n" == some 7
+#guard value "int g(int x) { return x; } int (*f(void))() { return g; }\n\
+  int main(void) { return _Generic(f(), int (*)(int): 2, default: 1); }\n" == some 2
+#guard value "int g(int x) { return x; } int (*f(void))(void) { return g; } int main(void) { return 0; }\n" == none
+#guard value "int (*f())(); int g() { return 7; } int main(void) { return f()(); } int (*f())() { return g; }\n" == some 7
+-- `==` and `!=` compare pointers to compatible types (§6.5.9p2), and no others
+#guard value "int f() { return 1; } int main(void) { int (*p)() = f, (*q)(void) = f; return (p == q) + 2 * (q != p); }\n" == some 1
+#guard value "int a[2]; int main(void) { int (*p)[2] = &a, (*q)[] = &a; return (p == q) + 2 * (p != q); }\n" == some 1
+#guard meaning "int main(void) { int a; int *q = 0; return &a == q; }\n"
+#guard !meaning "int f(int x) { return x; } int main(void) { int (*p)(int) = f, (*q)(void) = 0; return p == q; }\n"
+#guard !meaning "int main(void) { int a; unsigned *q = 0; return &a == q; }\n"
+
 end SurfaceTests

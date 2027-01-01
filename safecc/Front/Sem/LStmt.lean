@@ -584,11 +584,16 @@ def lprotoDecl (st : String → Option (CompositeKind × String)) (td : String �
 /-- The function type that the declaration specifiers `specs`, the pointer
 declarators `ptrs` and the parameter type list `pps` of a function
 declarator give (§6.7.6.3p5), as those of a function declaration of the
-fragment do (`lprotoDecl`, in which the identifier does not matter). -/
+fragment do (`lprotoDecl`, in which the identifier does not matter). With an empty list it is the type without a
+prototype, of the same return type (§6.7.6.3p14). -/
 def lfnTy (st : String → Option (CompositeKind × String)) (td : String → Option (CType × Qual))
-    (specs : List Ast.Spec) (ptrs : List (List String)) (pps : List Ast.Param) : Option CType :=
-  (lprotoDecl st td specs (.mk ptrs (.func (.ident "") pps false))).map fun r =>
-    .function r.2.1 r.2.2 false
+    (specs : List Ast.Spec) (ptrs : List (List String)) : List Ast.Param → Option CType
+  | [] =>
+    (lprotoDecl st td specs (.mk ptrs (.func (.ident "") [.mk [.prim "void"] (.mk [] .none)] false))).map fun r =>
+      .function r.2.1 [] true
+  | pps =>
+    (lprotoDecl st td specs (.mk ptrs (.func (.ident "") pps false))).map fun r =>
+      .function r.2.1 r.2.2 false
 
 /-- The declaration specifiers `specs`, which name a type, and a declarator
 (§6.7.6), either
@@ -596,8 +601,8 @@ def lfnTy (st : String → Option (CompositeKind × String)) (td : String → Op
   (`ptrDecl`, §6.7.6.1p1) and array declarators (`ldirect`, §6.7.6.2p3),
   whose sizes `sz` gives, of the type of the specifiers (`lbaseP`); or
 * such a declarator with at least one pointer declarator, in parentheses
-  (§6.7.6p6) and followed by the parameter type list of a function with a
-  prototype, `T (*x)(params)` or `T (*x[n])(params)`: of the function type
+  (§6.7.6p6) and followed by the parameter type list of a function, which
+  may be empty, `T (*x)(params)` or `T (*x[n])(params)`: of the function type
   `lfnTy` (§6.7.6.3p5), so a pointer to such a function, an array of them,
   or a pointer to such a pointer.
 Its identifier, its type, and the qualifiers of that type. -/
@@ -1829,6 +1834,15 @@ theorem lprotoDecl_lbaseP {st : String → Option (CompositeKind × String)}
     · exact ⟨_, _, hb⟩
   · cases h
 
+theorem lfnTy_lbaseP {st : String → Option (CompositeKind × String)}
+    {td : String → Option (CType × Qual)} {specs : List Ast.Spec} {ptrs : List (List String)}
+    {pps : List Ast.Param} {t : CType} (h : lfnTy st td specs ptrs pps = some t) :
+    ∃ ps tc, lbaseP st td specs ps = some tc := by
+  unfold lfnTy at h
+  split at h <;>
+  · obtain ⟨r', h1, -⟩ := Option.map_eq_some_iff.1 h
+    exact lprotoDecl_lbaseP h1
+
 theorem ldeclr1_lbaseP {sz : Ast.Expr → Option Int} {st : String → Option (CompositeKind × String)}
     {td : String → Option (CType × Qual)} {specs : List Ast.Spec} {d : Ast.Declarator}
     {r : String × CType × Qual} (h : ldeclr1 sz st td specs d = some r) :
@@ -1837,8 +1851,7 @@ theorem ldeclr1_lbaseP {sz : Ast.Expr → Option Int} {st : String → Option (C
   split at h
   · split at h
     · rename_i hf
-      obtain ⟨r', h1, -⟩ := Option.map_eq_some_iff.1 hf
-      exact lprotoDecl_lbaseP h1
+      exact lfnTy_lbaseP hf
     · cases h
   · split at h
     · rename_i hb; exact ⟨_, _, hb⟩
@@ -1871,8 +1884,7 @@ theorem ltdeclr_lbaseP {sz : Ast.Expr → Option Int} {st : String → Option (C
       exact ⟨_, _, voidSpecs_lbaseP hv⟩
     · exact ⟨_, _, h1⟩
   · obtain ⟨t, h1, -⟩ := Option.map_eq_some_iff.1 h
-    obtain ⟨r', h2, -⟩ := Option.map_eq_some_iff.1 h1
-    exact lprotoDecl_lbaseP h2
+    exact lfnTy_lbaseP h1
   · exact ldeclr_lbaseP h
 
 theorem ldecl_lbaseP {sz : Ast.Expr → Option Int}
@@ -1986,8 +1998,13 @@ theorem lfnTy_noTd {st : String → Option (CompositeKind × String)}
     {td : String → Option (CType × Qual)} {specs : List Ast.Spec} {ptrs : List (List String)}
     {pps : List Ast.Param} {t : CType} (h : lfnTy st (fun _ => none) specs ptrs pps = some t) :
     lfnTy st td specs ptrs pps = some t := by
-  obtain ⟨r, hr, rfl⟩ := Option.map_eq_some_iff.1 h
-  simp only [lfnTy, lprotoDecl_noTd hr, Option.map_some]
+  cases pps with
+  | nil =>
+    obtain ⟨r, hr, rfl⟩ := Option.map_eq_some_iff.1 h
+    simp only [lfnTy, lprotoDecl_noTd hr, Option.map_some]
+  | cons p pps =>
+    obtain ⟨r, hr, rfl⟩ := Option.map_eq_some_iff.1 h
+    simp only [lfnTy, lprotoDecl_noTd hr, Option.map_some]
 
 /-- The enumerators of an enumeration declare enumeration constants and
 nothing else (§6.7.2.2p3): the identifiers after them are those before,

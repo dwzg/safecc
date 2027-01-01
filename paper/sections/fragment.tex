@@ -56,9 +56,10 @@ Pointers to functions & A function's name and \lean{&} of it as values,
   typedef names of function types and of pointers to them; calls through
   any expression of such a type, undefined where the pointer is null or
   the function does not have the type of the call (§6.5.2.2p9); types without a prototype, \lean{T (*)()},
-  with calls without arguments (§6.5.2.2p6), and the functions defined as \lean{T f() \{...\}}, which have such a type
+  with calls without arguments (§6.5.2.2p6), also as the type of a parameter declared as \lean{T f()} and in what a
+  function returns, and the functions defined as \lean{T f() \{...\}}, which have such a type
   unless another declaration gives a prototype (§6.2.7p3). Outside:
-  calls with arguments through such a type, parameters declared as \lean{T f()} and functions that return a pointer of such a type, types with \lean{...}, \lean{&*f}, \lean{*f} in
+  calls with arguments through such a type, types with \lean{...}, \lean{&*f}, \lean{*f} in
   a constant initializer.\\
 Volatile objects & Of integer, pointer or floating type: at file scope,
   \lean{static}, automatic, members, elements, and through pointers; and the registers of devices, of
@@ -125,7 +126,8 @@ Front-end corners & Alignment specifiers of automatic objects in the declaration
   literals at file scope where the conditions of
   \cref{sec:elaborator} do not hold; there also block-scope \lean{extern}, but for that of an object which a
   declaration at file scope before the function declares with the same complete type; pointers to flexible array members;
-  comparisons, differences and \lean{?:} of pointers to types that are compatible and not the same, and
+  differences, \lean{?:} and comparisons but \lean{==} and \lean{!=} of pointers to types that are compatible and not
+  the same, and
   functions declared again with such types;
   generic selections that give a structure value, those whose type names have
   function or array declarators, and those in other constant expressions than
