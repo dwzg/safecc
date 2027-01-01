@@ -312,7 +312,8 @@ elaborator or the compiler where these have a definition of their own.
 Under \mutantsSpecSurvived{} of them every proof still builds: the wrong
 common type of \lean{long} and \lean{unsigned int}, the use of a dangling
 pointer in \lean{==}, \lean{==} of pointers to types that are not compatible (§6.5.9p2), which the
-elaborator refuses by a check of its own, octal escapes of two digits, the wrong type of a large
+elaborator refuses by a check of its own, a \lean{float} argument that is not promoted to \lean{double} where no
+parameter says its type (§6.5.2.2p6), octal escapes of two digits, the wrong type of a large
 decimal constant, a floating constant cut off instead of rounded,
 \lean{i + i++} without undefined behaviour, three rewrites of declarations
 that change the meaning (\cref{sec:elaborator}), two more after which a valid program
