@@ -898,8 +898,8 @@ to (`objTy`; §6.5.2.2p1: the expression that denotes the called function
 has the type pointer to function, a function designator converted so by
 §6.3.2.1p4, an lvalue of that type converted to its value by
 §6.3.2.1p2), whose arguments may be passed to the parameters of the
-types `ps` when `q ps`: a value of its return type, for a function with a
-prototype that returns a scalar or a structure or union (`valTy`)
+types `ps` when `q ps`, none for a pointer to a function without a prototype, whose call then is
+defined if the function has no parameters (§6.5.2.2p6): a value of its return type, for a function that returns a scalar or a structure or union (`valTy`)
 (§6.5.2.2p1, p2, p5), whose parameters are of object types of the fragment
 where it is called (a structure they point to may have been completed
 since the function was declared, §6.7.2.3p4). -/
@@ -909,8 +909,8 @@ def callCl (f : Ast.Expr) (c : Option Cl) (q : List CType → Bool) : Option Cl 
     if valTy r && objTy σ.tags r && ps.all (objTy σ.tags) && q ps then some (.rv r) else none
   | none =>
     match c.map Cl.vt with
-    | some (.pointer pq (.function r ps false)) =>
-      if objTy σ.tags (.pointer pq (.function r ps false)) && valTy r && objTy σ.tags r && q ps
+    | some (.pointer pq (.function r ps v)) =>
+      if objTy σ.tags (.pointer pq (.function r ps v)) && valTy r && objTy σ.tags r && q ps
       then some (.rv r) else none
     | _ => none
 
@@ -926,8 +926,8 @@ def vret (f : Ast.Expr) (c : Option Cl) : Option (List CType) :=
   | some _ => none
   | none =>
     match c.map Cl.vt with
-    | some (.pointer pq (.function .void ps false)) =>
-      if objTy σ.tags (.pointer pq (.function .void ps false)) then some ps else none
+    | some (.pointer pq (.function .void ps v)) =>
+      if objTy σ.tags (.pointer pq (.function .void ps v)) then some ps else none
     | _ => none
 
 /-- Whether a call of the function an identifier `f` denotes, or an
@@ -1743,7 +1743,7 @@ def callRun (f : Ast.Expr) (c : Option Cl) (F : Mem → Except Err (SV × Mem ×
   | some (g, _, ps) => if d then qcallD (R ps) (σ.call g) m else qcall (R ps) (σ.call g) m
   | none =>
     match c.map Cl.vt with
-    | some (.pointer _ (.function r ps false)) =>
+    | some (.pointer _ (.function r ps _)) =>
       if d then qcallD (qargsCons F (R ps)) (callVia σ r ps) m
       else qcall (qargsCons F (R ps)) (callVia σ r ps) m
     | _ => pure (.int 0, m, {})

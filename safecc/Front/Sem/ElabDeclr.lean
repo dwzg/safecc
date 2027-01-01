@@ -219,14 +219,14 @@ theorem tdTy_shape {E : TypeEnv} {t : CType} {c : Qual} (h : tdTy E t c = true) 
   rcases h with ((h | ⟨h, hc⟩) | h) | h
   · exact (objTy_shape h).imp_right .inl
   · obtain rfl : c = {} := by simpa using hc
-    obtain ⟨r, ps, rfl, -⟩ := fnTy_fun h
-    exact .inr (.inr ⟨⟨r, ps, rfl⟩, rfl⟩)
+    obtain ⟨r, ps, v, rfl, -⟩ := fnTy_fun h
+    exact .inr (.inr ⟨⟨r, ps, v, rfl⟩, rfl⟩)
   · unfold incTd at h
     split at h
     · exact .inl rfl
     · exact .inl rfl
     · exact .inl rfl
-    · exact .inr (.inr ⟨⟨_, _, rfl⟩, by simpa using h⟩)
+    · exact .inr (.inr ⟨⟨_, _, _, rfl⟩, by simpa using h⟩)
     · cases h
   · unfold flexTy at h
     split at h
@@ -244,10 +244,10 @@ theorem lbase_ty {st : String → Option (CompositeKind × String)}
     ⟨y, c, c', hp, hs, ht, h, rfl⟩ | ⟨tag, -, -, rfl⟩
   · exact .inl (primTy_type hk).2.2
   · exact .inl rfl
-  · rcases htd _ _ _ h with h' | h' | ⟨⟨r, ps, rfl⟩, rfl⟩
+  · rcases htd _ _ _ h with h' | h' | ⟨⟨r, ps, v, rfl⟩, rfl⟩
     · exact .inl h'
     · exact .inr (.inl h')
-    · refine .inr (.inr ⟨⟨r, ps, rfl⟩, ?_⟩)
+    · refine .inr (.inr ⟨⟨r, ps, v, rfl⟩, ?_⟩)
       by_cases hc : c = {}
       · subst hc; rfl
       · simp [lbase, hp, hs, ht, h, funTy, hc] at hb0
@@ -298,7 +298,7 @@ theorem lbaseP_shape {st : String → Option (CompositeKind × String)}
 theorem ladjust_baseTy {tc : CType × Qual} {t : CType} (h : ladjust tc = some t)
     (hs : DeclShape tc.1 tc.2) : baseTy t = true := by
   obtain ⟨t0, c⟩ := tc
-  rcases hs with hs | ⟨e, n, rfl⟩ | ⟨⟨r, ps, rfl⟩, rfl⟩
+  rcases hs with hs | ⟨e, n, rfl⟩ | ⟨⟨r, ps, v, rfl⟩, rfl⟩
   · cases t0 <;> simp only [baseTy, Bool.false_eq_true] at hs <;> simp only [ladjust] at h <;>
       cases h <;> first | rfl | exact hs
   · simp only [ladjust] at h
@@ -312,7 +312,7 @@ theorem ladjust_adjust {tc : CType × Qual} {t : CType} (h : ladjust tc = some t
     adjustParam { ty := tc.1, const := tc.2.const, volatile := tc.2.volatile } =
       { ty := t, const := (lqual tc).const, volatile := (lqual tc).volatile } := by
   obtain ⟨t0, c⟩ := tc
-  rcases hs with hs | ⟨e, n, rfl⟩ | ⟨⟨r, ps, rfl⟩, rfl⟩
+  rcases hs with hs | ⟨e, n, rfl⟩ | ⟨⟨r, ps, v, rfl⟩, rfl⟩
   · cases t0 <;> simp [baseTy] at hs <;> simp only [ladjust] at h <;> cases h <;>
       simp_all [adjustParam, lqual]
   · simp only [ladjust] at h
@@ -877,7 +877,7 @@ theorem RetSpecs.baseTy {st : String → Option (CompositeKind × String)}
     {ptrs : List (List String)} (hb : RetSpecs st td specs t0 c0 ptrs) :
     (Sem.baseTy (ptrDecl (t0, c0) ptrs).1 || (ptrDecl (t0, c0) ptrs).1 == .void) = true := by
   rcases hb with ⟨hb, hr⟩ | ⟨-, rfl, rfl, rfl⟩
-  · rcases lbaseP_shape hsh hb with h | ⟨e, n, h⟩ | ⟨⟨r, ps, h⟩, -⟩
+  · rcases lbaseP_shape hsh hb with h | ⟨e, n, h⟩ | ⟨⟨r, ps, v, h⟩, -⟩
     · simp [h]
     · rw [h] at hr; cases hr
     · rw [h] at hr; cases hr
@@ -1151,6 +1151,29 @@ theorem elabDirect_func {st : String → Option (CompositeKind × String)} {td :
         obtain ⟨rfl, rfl⟩ := h
         exact ⟨this, rfl, rfl⟩
 
+/-- `elabDirect_func` for an empty list (§6.7.6.3p14): the function type has no prototype. -/
+theorem elabDirect_func0 {d : Ast.DirectDecl} {t : CType} {k v : Bool} {n : Nat}
+    {s s' : Elab.St} {di : DeclInfo} (hr : retTy t = true)
+    (h : elabDirect (n + 1) { ty := t, const := k, volatile := v } (.func d [] false) s = .ok (di, s')) :
+    ∃ r, elabDirect n { ty := .function t [] true } d s = .ok (r, s') ∧
+      (Parse.isJustName d = false → di = r) ∧
+      (Parse.isJustName d = true → di.name = r.name ∧ di.ty = r.ty) := by
+  rw [elabDirect.eq_def] at h
+  dsimp only at h
+  have hf : isFunc t = false := by cases t <;> simp [retTy, isFunc] at hr ⊢
+  have hid : (Ast.identList? []).isSome = false := rfl
+  simp only [hf, hid, List.isEmpty_nil, Bool.false_eq_true, ↓reduceIte] at h
+  cases t <;> simp only [retTy, Bool.false_eq_true] at hr <;> dsimp only at h <;>
+  · simp only [bind, StateT.bind, Except.bind, pure, StateT.pure, Except.pure] at h
+    split at h
+    · cases h
+    rename_i v h2
+    simp only [Except.ok.injEq, Prod.mk.injEq] at h
+    obtain ⟨rfl, rfl⟩ := h
+    refine ⟨v.1, h2, fun hj => ?_, fun hj => ?_⟩
+    · simp [hj]
+    · simp [hj]
+
 /-- A declarator that is just the identifier gives it the type it gets. -/
 theorem ldclD_name {sz : Ast.Expr → Option Int} {st : String → Option (CompositeKind × String)}
     {td : String → Option (CType × Qual)} : ∀ (d : Ast.DirectDecl) {tc : CType × Qual} {x : String} {t : CType} {c : Qual},
@@ -1269,8 +1292,26 @@ theorem ldclD_elab {sz : Ast.Expr → Option Int} {st : String → Option (Compo
       Except.ok.injEq, Prod.mk.injEq] at h4
     obtain ⟨rfl, rfl⟩ := h4
     exact ldclD_elab hsh hsz ht htd d (.array tc.1 r2.toNat, tc.2) n di s' x t c hd h
-  | .func d pps va, tc, n + 1, di, s', x, t, c, hd, h => by
-    obtain ⟨ts, rfl, hps, hr, hd⟩ : ∃ ts, va = false ∧ lprotoParams st td pps = some ts ∧ retTy tc.1 = true ∧
+  | .func d [] false, tc, n + 1, di, s', x, t, c, hd, h => by
+    simp only [ldclD] at hd
+    split at hd
+    rotate_left
+    · cases hd
+    rename_i hr
+    obtain ⟨r, h1, h2, h3⟩ := elabDirect_func0 hr h
+    obtain ⟨rfl, hn, hty, ho⟩ := ldclD_elab hsh hsz ht htd d (.function tc.1 [] true, {}) n r s' x t c hd h1
+    cases hj : Parse.isJustName d with
+    | false =>
+      obtain rfl := h2 hj
+      exact ⟨rfl, hn, hty, ho⟩
+    | true =>
+      obtain ⟨e1, e2⟩ := h3 hj
+      have := ldclD_name d hj hd
+      simp only [Prod.mk.injEq] at this
+      exact ⟨rfl, e1.trans hn, e2.trans hty, fun hf => by rw [← this.1] at hf; cases hf⟩
+  | .func _ [] true, _, _ + 1, _, _, _, _, _, hd, _ => by simp [ldclD] at hd
+  | .func d (p :: pps) va, tc, n + 1, di, s', x, t, c, hd, h => by
+    obtain ⟨ts, rfl, hps, hr, hd⟩ : ∃ ts, va = false ∧ lprotoParams st td (p :: pps) = some ts ∧ retTy tc.1 = true ∧
         ldclD sz st td (.function tc.1 ts false, {}) d = some (x, t, c) := by
       cases va with
       | true => simp [ldclD] at hd
@@ -1581,6 +1622,17 @@ theorem ltdeclr_elab {sz : Ast.Expr → Option Int} {st : String → Option (Com
           s' = s ∧ di.name = some x ∧ di.ty = { ty := t, const := c.const, volatile := c.volatile } := by
   unfold ltdeclr at h
   split at h
+  · obtain ⟨⟨t0, c0⟩, h1, hd⟩ := Option.bind_eq_some_iff.1 h
+    have hb : ∃ ps, lbaseP st td specs ps = some (t0, c0) := by
+      split at h1
+      · rename_i hv
+        cases h1
+        exact ⟨_, voidSpecs_lbaseP hv⟩
+      · exact ⟨_, h1⟩
+    obtain ⟨ps, hb⟩ := hb
+    exact ⟨ps, t0, c0, hb, fun s hsz ht htd n di s' h1 =>
+      have h2 := ldcl_elab htd.shape hsz ht htd _ (t0, c0) n di s' x t c hd h1
+      ⟨h2.1, h2.2.1, h2.2.2.1⟩⟩
   · obtain ⟨t', hf, he⟩ := Option.map_eq_some_iff.1 h
     simp only [Prod.mk.injEq] at he
     obtain ⟨rfl, rfl, rfl⟩ := he

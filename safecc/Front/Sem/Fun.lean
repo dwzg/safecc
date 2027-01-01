@@ -1610,7 +1610,8 @@ def lcadd (E : TypeEnv) (tab : String → Option (Nat × Nat)) (t : CType) (v : 
 /-- The conversion of a value to a pointer to `t` (`pconv`, §6.3.2.3p5,
 p7): an integer to the pointer at its address; a pointer to an object
 aligned for `t` at an offset aligned for `t`, or at an address aligned
-for `t`, to itself. The pointer to a function is not converted here. -/
+for `t`, to itself; a pointer to a function, to a pointer to another function type,
+which has no alignment, to itself (§6.3.2.3p8). -/
 def lcpconv (E : TypeEnv) (tab : String → Option (Nat × Nat)) (t : CType) (v : LCV) :
     Option LCV :=
   match v with
@@ -1626,7 +1627,8 @@ def lcpconv (E : TypeEnv) (tab : String → Option (Nat × Nat)) (t : CType) (v 
     match sizeAlign dm E t with
     | some (_, al) => if al = 0 ∨ a % al = 0 then some v else none
     | none => some v
-  | .fn _ | .flt .. => none
+  | .fn _ => if (sizeAlign dm E t).isNone then some v else none
+  | .flt .. => none
 
 /-- A value of the classification `c` converted as if by assignment to
 the type `t` (`ptrConvRun`, §6.5.16.1p2). A conversion between arithmetic

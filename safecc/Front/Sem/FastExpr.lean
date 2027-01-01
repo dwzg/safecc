@@ -414,7 +414,7 @@ def callRun (f : Ast.Expr) (c : Option Cl) (F : FMem → Except Err (SV × FMem 
   | some (g, _, ps) => if d then qcallD (R ps) (callF g) m else qcall (R ps) (callF g) m
   | none =>
     match c.map Cl.vt with
-    | some (.pointer _ (.function r ps false)) =>
+    | some (.pointer _ (.function r ps _)) =>
       if d then qcallD (qargsCons F (R ps)) (callVia σ callF r ps) m
       else qcall (qargsCons F (R ps)) (callVia σ callF r ps) m
     | _ => pure (.int 0, m, {})

@@ -160,7 +160,12 @@ theorem lcpconv_ok {m : Mem} (hm : LMemOk dm ptrs tab fns m) {E : TypeEnv} {t : 
           omega
         · rfl
       · simp [lcpconv, hs, hc] at h
-  · cases h
+  · rcases hs : sizeAlign dm E t with _ | ⟨n, al⟩
+    · simp only [lcpconv, hs, Option.isNone_none, ↓reduceIte, Option.some.injEq] at h
+      subst h
+      obtain ⟨p, rfl⟩ := hv
+      exact ⟨_, by simp [pconv, hs, pure, Except.pure], p, rfl⟩
+    · simp [lcpconv, hs] at h
   · cases h
 
 theorem lcmem_ok (hm : ∀ y sz al, tab y = some (sz, al) →

@@ -343,7 +343,7 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
         have hnp : fnTy σ.tags t = false := by
           cases hf : fnTy σ.tags t
           · rfl
-          · obtain ⟨r, ps, rfl, -⟩ := fnTy_fun hf
+          · obtain ⟨r, ps, v, rfl, -⟩ := fnTy_fun hf
             exact absurd ⟨rfl, by simp [fnPtrCl, hvt, funTy]⟩ hfp
         simp only [hnp, Bool.false_eq_true, ite_false, Option.ite_none_right_eq_some,
           Option.some.injEq] at ht
@@ -1158,7 +1158,7 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
       · simp [hq] at ht
       simp only [hq, Option.map_some] at ht
       split at ht
-      · rename_i pq r ps hvt
+      · rename_i pq r ps w hvt
         simp only [Option.some.injEq] at hvt
         split at ht
         · rename_i hb

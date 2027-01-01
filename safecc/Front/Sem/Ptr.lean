@@ -307,14 +307,15 @@ def flexTy (E : TypeEnv) : CType → Bool
   | _ => false
 
 /-- The function types of the fragment, for the structure and union
-types `E`, to which a pointer to a function may point (§6.2.5p20): with
-a prototype (§6.7.6.3p1, p14), without `, ...` or with a last parameter in
+types `E`, to which a pointer to a function may point (§6.2.5p20): without
+a prototype, `T ()`, whose parameters are not known (§6.7.6.3p14), or with
+one (§6.7.6.3p1), without `, ...` or with a last parameter in
 its place (`argsTy`, §6.7.6.3p9), of at most eight
 parameters, of object types of the fragment of which the values are
 passed (`valTy`, §6.5.2.2p4), returning `void` or such a type
 (§6.9.1p3). -/
 def fnTy (E : TypeEnv) : CType → Bool
-  | .function r ps v => !v && decide (ps.length ≤ 8) &&
+  | .function r ps v => (!v || ps.isEmpty) && decide (ps.length ≤ 8) &&
       (r == .void || valTy r && objTy E r) && parTys E ps
   | _ => false
 
@@ -328,14 +329,14 @@ end
 
 /-- Only a function type is a function type of the fragment. -/
 theorem fnTy_fun {E : TypeEnv} {t : CType} (h : fnTy E t = true) :
-    ∃ r ps, t = .function r ps false ∧ ps.length ≤ 8 ∧ (r = .void ∨ valTy r = true ∧ objTy E r = true) ∧
-      parTys E ps = true := by
+    ∃ r ps v, t = .function r ps v ∧ ps.length ≤ 8 ∧ (r = .void ∨ valTy r = true ∧ objTy E r = true) ∧
+      parTys E ps = true ∧ (v = true → ps = []) := by
   cases t with
   | function r ps v =>
     simp only [fnTy, Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq, Bool.or_eq_true,
-      beq_iff_eq] at h
-    obtain ⟨⟨⟨rfl, h8⟩, hr⟩, hp⟩ := h
-    exact ⟨r, ps, rfl, h8, hr, hp⟩
+      beq_iff_eq, List.isEmpty_iff] at h
+    obtain ⟨⟨⟨hv, h8⟩, hr⟩, hp⟩ := h
+    exact ⟨r, ps, v, rfl, h8, hr, hp, fun h => hv.resolve_left (by simp [h])⟩
   | _ => simp [fnTy] at h
 
 /-- The types a typedef name may name that need not be of the fragment
@@ -367,7 +368,7 @@ def tdTy (E : TypeEnv) (t : CType) (c : Qual) : Bool :=
 
 /-- A function type is no object type (§6.2.5p1). -/
 theorem fnTy_objTy {E : TypeEnv} {t : CType} (h : fnTy E t = true) : objTy E t = false := by
-  obtain ⟨r, ps, rfl, -⟩ := fnTy_fun h
+  obtain ⟨r, ps, v, rfl, -⟩ := fnTy_fun h
   rfl
 
 /-- The pointer types of the fragment (`objTy`): a pointer

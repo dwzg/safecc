@@ -1597,3 +1597,11 @@ edit safecc/Front/Elab/Stmt.lean
 +        let c := match vis with
 +          | some (.var c' _ _) => c'
 +          | _ => c
+
+mutant spec-no-prototype
+kind spec
+what `T (*f)()` declares a pointer to a function without a prototype, whose parameters are not known (§6.7.6.3p14)
+follow the elaborator reads it for itself (`noProto`)
+edit safecc/Front/Sem/LStmt.lean
+-  | tc, .func d [] false => if retTy tc.1 then ldclD sz st td (.function tc.1 [] true, {}) d else none
++  | tc, .func d [] false => if retTy tc.1 then ldclD sz st td (.function tc.1 [] false, {}) d else none

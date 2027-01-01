@@ -50,12 +50,14 @@ Variable arguments & Functions declared with \lean{, ...}, their calls
   arguments of more than eight bytes, calls through a pointer to such a
   function, and more than seven named parameters.\\
 Pointers to functions & A function's name and \lean{&} of it as values,
-  also in constant initializers; \lean{*} of a pointer to a function;
+  also in constant initializers, and converted to another function type there, as in a table of
+  interrupt vectors; \lean{*} of a pointer to a function;
   objects, arrays, members, parameters and results of such a type, and
   typedef names of function types and of pointers to them; calls through
   any expression of such a type, undefined where the pointer is null or
-  the function does not have the type of the call (§6.5.2.2p9). Outside:
-  types without a prototype or with \lean{...}, \lean{&*f}, \lean{*f} in
+  the function does not have the type of the call (§6.5.2.2p9); types without a prototype, \lean{T (*)()},
+  with calls without arguments (§6.5.2.2p6). Outside:
+  calls with arguments through such a type, types with \lean{...}, \lean{&*f}, \lean{*f} in
   a constant initializer.\\
 Volatile objects & Of integer, pointer or floating type: at file scope,
   \lean{static}, automatic, members, elements, and through pointers; and the registers of devices, of
@@ -126,7 +128,8 @@ Front-end corners & Alignment specifiers of automatic objects in the declaration
   functions declared again with such types;
   generic selections that give a structure value, those whose type names have
   function or array declarators, and those in other constant expressions than
-  the row above names; functions called without a prototype, but for those defined with an identifier list that
+  the row above names; functions defined without a prototype and used as values, or
+  called with arguments, but for those defined with an identifier list that
   \cref{sec:elaborator} describes; functions
   declared and not defined in the unit, but used in it; \lean{main} called by the
   program.\\

@@ -656,7 +656,7 @@ theorem elab_vol (hs : PSane dm) (hc : ctx.dm = dm) {N : Nat} (ih : ElabBelow dm
       · split at ht
         · rename_i hft
           cases ht
-          obtain ⟨r, ps, rfl, -⟩ := fnTy_fun hft
+          obtain ⟨r, ps, v, rfl, -⟩ := fnTy_fun hft
           exact derefEV_vol (b := b) t1 (by simpa using hf0) (ha.keep k1).guard (fun h => by cases h) he
         · cases ht
     · -- `+e`, `-e`, `~e` of an integer

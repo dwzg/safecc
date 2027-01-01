@@ -259,7 +259,7 @@ theorem sizeAlign_ptee_ext {E E' : TypeEnv} (hx : TExt E E') {q : Quals} {t : CT
     (h : objTy E (.pointer q t) = true) : sizeAlign dm E' t = sizeAlign dm E t := by
   rcases objTy_ptr.1 h with h | ⟨-, h⟩
   · exact sizeAlign_objTy_ext hx h
-  · obtain ⟨r, ps, rfl, -⟩ := fnTy_fun h
+  · obtain ⟨r, ps, v, rfl, -⟩ := fnTy_fun h
     rfl
 
 /-- A step `p + n` that stays in an object of a small memory, by elements
@@ -1518,10 +1518,9 @@ def baseTy : CType → Bool
   | _ => false
 
 /-- The shapes of the types of the specifiers and declarators of the
-fragment: those of `baseTy`, an array type, or a function type with a
-prototype, which is not qualified (§6.7.3p9). -/
+fragment: those of `baseTy`, an array type, or a function type, which is not qualified (§6.7.3p9). -/
 def DeclShape (t : CType) (c : Qual) : Prop :=
-  baseTy t = true ∨ (∃ e n, t = .array e n) ∨ (∃ r ps, t = .function r ps false) ∧ c = {}
+  baseTy t = true ∨ (∃ e n, t = .array e n) ∨ (∃ r ps v, t = .function r ps v) ∧ c = {}
 
 /-- The typedef names `td` name the same types in the elaborator's
 scopes `ids` (§6.7.8p3), each an arithmetic type, a structure or union, a pointer or an array type (an

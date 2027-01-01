@@ -656,7 +656,7 @@ def ldcl (sz : Ast.Expr → Option Int) (st : String → Option (CompositeKind �
 
 /-- `ldcl` for a direct declarator, from the outside in: an array of `sz` elements, more than none, or of an unknown number of
 them, which is the incomplete type `.array t 0` (§6.7.6.2p4), of a type that an array may have (`lelTy`, §6.7.6.2p1), whose qualifiers are those of the elements (§6.7.3p9); a function that returns neither an array nor a
-function (`retTy`, §6.7.6.3p1), with a parameter type list of the fragment and no ellipsis (`lprotoParams`), whose
+function (`retTy`, §6.7.6.3p1), with a parameter type list of the fragment and no ellipsis (`lprotoParams`) or an empty list, whose
 return type is unqualified (§6.7.6.3p5); a declarator in parentheses (§6.7.6p6); the identifier. -/
 def ldclD (sz : Ast.Expr → Option Int) (st : String → Option (CompositeKind × String))
     (td : String → Option (CType × Qual)) : CType × Qual → Ast.DirectDecl → Option (String × CType × Qual)
@@ -667,6 +667,8 @@ def ldclD (sz : Ast.Expr → Option Int) (st : String → Option (CompositeKind 
     | some v => if 0 < v && lelTy tc.1 then ldclD sz st td (.array tc.1 v.toNat, tc.2) d else none
     | none => none
   | tc, .array d [] none => if lelTy tc.1 then ldclD sz st td (.array tc.1 0, tc.2) d else none
+  -- no information about the parameters (§6.7.6.3p14)
+  | tc, .func d [] false => if retTy tc.1 then ldclD sz st td (.function tc.1 [] true, {}) d else none
   | tc, .func d pps false =>
     match lprotoParams st td pps with
     | some ts => if retTy tc.1 && decide (pps.filterMap paramIdent).Nodup then ldclD sz st td (.function tc.1 ts false, {}) d else none
@@ -796,11 +798,14 @@ theorem ldeclr12_some {sz : Ast.Expr → Option Int} {st : String → Option (Co
 /-- The declaration specifiers `specs` and a declarator of a typedef
 declaration of the fragment (§6.7.8): a declarator of a declaration of an
 object (`ldeclr`), or that of a function with a prototype, `T x(params)`,
-which gives a function type (`lfnTy`, §6.7.6.3p5). The identifier, the type
+which gives a function type (`lfnTy`, §6.7.6.3p5), or without one, `T x()` (`ldcl`, §6.7.6.3p14). The identifier, the type
 it names, and the qualifiers of that type. -/
 def ltdeclr (sz : Ast.Expr → Option Int) (st : String → Option (CompositeKind × String))
     (td : String → Option (CType × Qual)) (specs : List Ast.Spec) :
     Ast.Declarator → Option (String × CType × Qual)
+  | .mk ptrs (.func (.ident x) [] false) =>
+    (if voidSpecs specs then some (.void, {}) else lbaseP st td specs ptrs).bind fun tc =>
+      ldcl sz st td tc (.mk ptrs (.func (.ident x) [] false))
   | .mk ptrs (.func (.ident x) pps false) =>
     (lfnTy st td specs ptrs pps).map fun t => (x, t, {})
   | d => ldeclr sz st td specs d
@@ -1860,6 +1865,11 @@ theorem ltdeclr_lbaseP {sz : Ast.Expr → Option Int} {st : String → Option (C
     ∃ ps tc, lbaseP st td specs ps = some tc := by
   unfold ltdeclr at h
   split at h
+  · obtain ⟨tc, h1, -⟩ := Option.bind_eq_some_iff.1 h
+    split at h1
+    · rename_i hv
+      exact ⟨_, _, voidSpecs_lbaseP hv⟩
+    · exact ⟨_, _, h1⟩
   · obtain ⟨t, h1, -⟩ := Option.map_eq_some_iff.1 h
     obtain ⟨r', h2, -⟩ := Option.map_eq_some_iff.1 h1
     exact lprotoDecl_lbaseP h2
