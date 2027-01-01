@@ -214,6 +214,41 @@ theorem elabExpr_callP0 {n : Nat} {f : Ast.Expr} {pq : Quals} {r : CType} {s s1 
     obtain ⟨rfl, rfl⟩ := he
     exact ⟨rfl, rfl⟩
 
+/-- A call with arguments through a value of the type of a pointer to a function without a prototype (§6.5.2.2p6): the
+elaborator promotes all arguments (`elabTrailing`), and the core call has the type they give. -/
+theorem elabExpr_callN {n : Nat} {f : Ast.Expr} {args : List Ast.Expr} {pq : Quals} {r : CType}
+    {s s1 s2 s' : Elab.St} {v0 fv v : EV}
+    (h0 : elabExpr (n + 1) f s = .ok (v0, s1)) (hr : rval v0 s1 = .ok (fv, s2))
+    (ht : fv.t = .pointer pq (.function r [] true))
+    (hg : s2.guard = false) (hcf : callForm args [] true = (args, [], true)) (hf : Ast.oldFn f = (false, f))
+    (he : elabExpr (n + 2) (.call f args) s = .ok (v, s')) :
+    ∃ extra s3, elabTrailing (n + 1) args s2 = .ok (extra, s3) ∧ ((extra.map (·.1)).length ≤ 8 → s' = s3 ∧
+      v = { e := .call (coreFunType r (extra.map (·.1)) false) fv.e (extra.map (·.2)), t := r }) := by
+  have ha : elabArgs (n + 1) false [] [] 1 s2 = .ok ([], s2) := by
+    rw [elabArgs]
+    · rfl
+    · intro h; cases h
+  rw [elabExpr] at he
+  el_simp at he
+  rw [hf] at he
+  dsimp only at he
+  rw [h0] at he
+  dsimp only at he
+  rw [hr] at he
+  dsimp only at he
+  rw [ht] at he
+  dsimp only at he
+  simp only [hcf, List.take_zero, List.length_nil, Nat.not_lt_zero, ↓reduceIte] at he
+  cases hfe : fv.e <;> simp only [hfe] at he <;>
+  · simp only [StateT.bind, StateT.get, StateT.pure, pure, Except.pure, hg, ha, List.isEmpty_nil, List.drop_zero,
+      List.map_nil, Bool.false_and, Bool.and_false, Bool.not_true, Bool.not_false, Bool.and_self, Bool.false_eq_true,
+      ↓reduceIte, bind, Except.bind] at he
+    obtain ⟨⟨extra, s3⟩, h1, he⟩ := bind_ok.1 he
+    refine ⟨extra, s3, h1, fun h8 => ?_⟩
+    have hb : hasBlock (extra.map (·.1)) false = false := by simp [hasBlock]; simpa using h8
+    simp only [hb, Bool.not_false, ↓reduceIte, StateT.pure, pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at he
+    exact ⟨he.2.symm, he.1.symm⟩
+
 /-- A call through a value of a pointer-to-function type, of a function
 with a prototype, whose arguments the psABI passes in registers, those after
 the named ones as one (`callForm`): the elaborator elaborates the callee `f`, converts it to its

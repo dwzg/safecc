@@ -21,11 +21,6 @@ open safecc.C safecc.C.Interp safecc.Front.Elab
 
 variable {dm : DataModel} {σ : PEnv} {ctx : Ctx Stmt} {env : C.Env} {K : Nat}
 
-/-- The semantics and the elaborator promote an argument in the same way
-(§6.5.2.2p6). -/
-theorem promoteArg_eq (t : CType) : promoteArg dm t = argPromote dm t := by
-  rcases t with _ | _ | (_ | _ | _) | _ | _ | _ | _ <;> rfl
-
 /-- What an argument for no parameter is, that the fragment has: its
 promoted value may initialize an object of its promoted type (§6.5.16.1p1). -/
 theorem trailOk_some {a : Ast.Expr} (h : trailOk dm σ (qty dm σ a) = true) :

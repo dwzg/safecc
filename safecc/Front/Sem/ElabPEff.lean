@@ -1154,9 +1154,12 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
         simpa only [qrun_callId, callRun, hf, Bool.false_eq_true, ↓reduceIte] using hx
       · cases ht
     · rename_i hf
-      rcases hq : qty dm σ f with _ | cf
-      · simp [hq] at ht
-      simp only [hq, Option.map_some] at ht
+      rcases hq : qty dm σ f with _ | cf0
+      · simp [hq, callTy] at ht
+      rw [hq] at ht
+      rcases hct : callTy (some cf0) (fun _ => qtyProm dm σ args) with _ | cf
+      · simp [hct] at ht
+      simp only [hct, Option.map_some] at ht
       split at ht
       · rename_i pq r ps w hvt
         simp only [Option.some.injEq] at hvt
@@ -1165,11 +1168,11 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
           cases ht
           simp only [Bool.and_eq_true] at hb
           obtain ⟨⟨⟨hobj, -⟩, -⟩, hqa⟩ := hb
-          obtain ⟨fe, ces, k, rfl, hF, hQ⟩ := elab_callP hs hc ih ha hq hvt hobj hqa he
+          obtain ⟨fe, ces, t, k, rfl, hF, hQ⟩ := elab_callP hs hc ih ha hq hct hvt hobj hqa he
           refine ⟨k, rfl, rfl, NVOk.of rfl (by cases r <;> rfl), rfl, (QR.callP (σ := σ) hF hQ (objTy_fnPtr hobj).1 fun g r ps hg => ?_).mono
             fun m _ x m' fp hx => ⟨fp, ?_⟩⟩
           · have := ha.sigs g r ps hg; rwa [ha.dm] at this
-          · simpa only [qrun_callId, callRun, hf, hq, hvt, Option.map_some, Bool.false_eq_true,
+          · simpa only [qrun_callId, callRun, hf, hq, hct, hvt, Option.map_some, Bool.false_eq_true,
               ↓reduceIte, qval] using hx
         · cases ht
       · cases ht

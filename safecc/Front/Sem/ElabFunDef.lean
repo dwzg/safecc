@@ -95,13 +95,16 @@ theorem qty_call (e : Ast.Expr) : qty dm { σ with call := cl, sigs := sg, fst :
     (motive_5 := fun e => bfLV dm { σ with call := cl, sigs := sg, fst := fst, pf := pf } e = bfLV dm σ e)
     (motive_6 := fun e => volIn dm { σ with call := cl, sigs := sg, fst := fst, pf := pf } e = volIn dm σ e)
     (motive_7 := fun e => bfL dm { σ with call := cl, sigs := sg, fst := fst, pf := pf } e = bfL dm σ e)
-    (motive_8 := fun o as ts => qtyArgs dm { σ with call := cl, sigs := sg, fst := fst, pf := pf } o as ts = qtyArgs dm σ o as ts) <;>
+    (motive_8 := fun o as ts => qtyArgs dm { σ with call := cl, sigs := sg, fst := fst, pf := pf } o as ts = qtyArgs dm σ o as ts)
+    (motive_9 := fun as => qtyProm dm { σ with call := cl, sigs := sg, fst := fst, pf := pf } as = qtyProm dm σ as) <;>
     first
     | (rw [bfL, bfL]; simp_all [bfLhs_call, placePtr_call]; done)
     | (rw [bfL.eq_def, bfL.eq_def]; split <;> simp_all; done)
     | (rw [bfLV, bfLV]; simp_all [bfOfV_call, placePtr_call]; done)
     | (rw [bfLV.eq_def, bfLV.eq_def]; split <;> simp_all; done)
     | (rw [qtyTrail, qtyTrail]; done)
+    | (rw [qtyProm, qtyProm]; done)
+    | (rw [qtyProm, qtyProm]; simp_all; done)
     | (rw [qtyTrail, qtyTrail]; simp_all [trailOk_call]; done)
     | (rw [volIn, volIn]; simp_all [tds_call, bfOfV_call]; done)
     | (rename_i ih; simp only [volIn, ih]; rename_i h0 h1 h2; simp only [h0, h1, h2, ↓reduceIte]; done)
@@ -142,6 +145,10 @@ theorem qty_call (e : Ast.Expr) : qty dm { σ with call := cl, sigs := sg, fst :
        all_goals try (rename_i h; exact absurd (((h _ _ _).1 rfl rfl rfl).symm.trans
          ((h _ _ _).2 rfl rfl rfl)) (by decide)))
 
+theorem qtyProm_call : ∀ as : List Ast.Expr, qtyProm dm { σ with call := cl, sigs := sg, fst := fst, pf := pf } as = qtyProm dm σ as
+  | [] => by rw [qtyProm, qtyProm]
+  | a :: as => by rw [qtyProm, qtyProm, qty_call, qtyProm_call as]
+
 theorem qtyArgs_call (o : Bool) : ∀ (as : List Ast.Expr) (ts : List CType),
     qtyArgs dm { σ with call := cl, sigs := sg, fst := fst, pf := pf } o as ts = qtyArgs dm σ o as ts
   | [], [] => rfl
@@ -150,7 +157,7 @@ theorem qtyArgs_call (o : Bool) : ∀ (as : List Ast.Expr) (ts : List CType),
 
 theorem vcallOk_call' (e : Ast.Expr) : vcallOk dm { σ with call := cl, sigs := sg, fst := fst, pf := pf } e = vcallOk dm σ e := by
   cases e with
-  | call f args => simp only [vcallOk, qty_call, qtyArgs_call, vcallB_call]
+  | call f args => simp only [vcallOk, qty_call, qtyArgs_call, qtyProm_call, vcallB_call]
   | _ => rfl
 
 theorem pcondOk_call : pcondOk dm { σ with call := cl, sigs := sg, fst := fst, pf := pf } = pcondOk dm σ := by

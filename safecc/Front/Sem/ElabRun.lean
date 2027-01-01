@@ -87,13 +87,18 @@ theorem scratchPtr_ret : scratchPtr { σ with ret := r } = scratchPtr σ := rfl
 theorem volIn_ret (e : Ast.Expr) : volIn dm { σ with ret := r } e = volIn dm σ e := by
   induction e using volIn.induct (dm := dm) (σ := σ) (motive_1 := fun _ => True)
     (motive_2 := fun _ => True) (motive_3 := fun _ => True) (motive_4 := fun _ => True)
-    (motive_5 := fun _ => True) (motive_7 := fun _ => True) (motive_8 := fun _ _ _ => True) <;>
+    (motive_5 := fun _ => True) (motive_7 := fun _ => True) (motive_8 := fun _ _ _ => True)
+    (motive_9 := fun _ => True) <;>
     first
     | trivial
     | (rw [volIn, volIn]; simp_all [tds_ret, qty_ret, bfOfV_withRet]; done)
     | (rename_i ih; simp only [volIn, ih, qty_ret]; rename_i h0 h1 h2; simp only [h0, h1, h2, ↓reduceIte]; done)
     | (rename_i h ih1 ih2; simp only [volIn, ih1, ih2, qty_ret]; simp [h]; done)
     | (rw [volIn.eq_def, volIn.eq_def]; split <;> simp_all [qty_ret]; done)
+
+theorem qtyProm_ret : ∀ as : List Ast.Expr, qtyProm dm { σ with ret := r } as = qtyProm dm σ as
+  | [] => by rw [qtyProm, qtyProm]
+  | a :: as => by rw [qtyProm, qtyProm, qty_ret, qtyProm_ret as]
 
 theorem bfL_ret (e : Ast.Expr) : bfL dm { σ with ret := r } e = bfL dm σ e := by
   cases e with
@@ -179,7 +184,7 @@ theorem qrun_ret (m : Mem) (e : Ast.Expr) : qrun dm { σ with ret := r } m e = q
     -- a compound literal
     | (apply qrun_lit_ret; first | exact fun _ => by assumption | exact fun ⟨t, c, p, h⟩ => by simp_all)
     | (simp only [qrunTab, qty_ret, qconv_ret, qconvN_ret]; simp_all; done)
-    | (rw [qrun.eq_def, qrun.eq_def] <;> simp_all [qty_ret, qconv_ret, qconvN_ret, padd_ret, pdiff_ret,
+    | (rw [qrun.eq_def, qrun.eq_def] <;> simp_all [qty_ret, qtyProm_ret, qconv_ret, qconvN_ret, padd_ret, pdiff_ret,
         pstore_ret, vasgnP_ret, vasgn_ret, lconv_ret, qstore_ret, qupd_ret, qvupd_ret, qvupdBy_ret, volIn_ret, offCast_ret, castRun_ret, callRun_ret, ptrConvRun_ret,
         ptrConvRun_at_ret, castRun_at_ret, fpAt_ret, fpAsgBy_ret, fpPostBy_ret, bfRhs_ret, qbfUpdF_ret, stashPtr_ret, ldAsg_ret, widePtr_ret, placePtr_ret, placeFor_withRet, volPlace_withRet,
         condArm_ret, scratchPtr_ret, lvWay_withRet, nfId_withRet, bfL_ret, bfMem_ret, bfLV_ret, bfMemV_ret, unitPtr_ret, qvbGet_ret, qvbStore_ret, qvbUpd_ret, qvbPost_ret,

@@ -90,6 +90,7 @@ tests/Run/many_args.c	lunit	fun:more-than-8-params	7
 tests/Run/misc.c	inside	inside	0	
 tests/Run/mixed.c	inside	inside	0	
 tests/Run/multichar_thread.c	inside	inside	0	
+tests/Run/no_prototype_arguments.c	inside	inside	0	
 tests/Run/no_prototype_nested.c	inside	inside	0	
 tests/Run/no_prototype_pointer.c	inside	inside	0	
 tests/Run/no_prototype_value.c	inside	inside	0	
@@ -818,7 +819,7 @@ tests/Run/ub/no_prototype_value.c	inside	inside	0
 tests/Run/ub/noreturn.c	inside	inside	0	
 tests/Run/ub/null.c	inside	inside	0	
 tests/Run/ub/old_style_count.c	lunit	expr:call-arity	3	return: f(1) [f]
-tests/Run/ub/old_style_none.c	lunit	expr:call-of-object	3	return: p(3) [p]
+tests/Run/ub/old_style_none.c	inside	inside	0	
 tests/Run/ub/old_style_null.c	lunit	expr:unary-.old	4	return: .oldf [<type>*]
 tests/Run/ub/old_style_qualifier.c	lunit	expr:unary-.old	4	return: .oldfirst [<type>*]
 tests/Run/ub/old_style_rank.c	lunit	expr:unary-.old	4	return: .oldf [<type>*]

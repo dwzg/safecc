@@ -292,6 +292,18 @@ def value (src : String) : Option Int := (accesses .rv64 src).map (·.1)
 #guard value "int f(int x) { return x; } int main(void) { int (*p)() = f; return p != 0; }\n" == some 1
 #guard value "int f(int x) { return x; } int main(void) { int (*p)() = f; return p(); }\n" == none
 #guard value "typedef int T(); int f(void) { return 7; } T *t[2] = { 0, f }; int main(void) { return t[1](); }\n" == some 7
+-- called with arguments, which are promoted (§6.5.2.2p6): a `char` to `int`, a `float` to `double`
+#guard value "int f(int x, int y) { return x - y; } int main(void) { int (*p)() = f; char c = 9; return p(c, 2); }\n" == some 7
+#guard value "int f(double x) { return 2 * x; } int main(void) { int (*p)() = f; float x = 3.5f; return p(x); }\n" == some 7
+#guard value "struct s { int a, b; }; int f(struct s x, int *y) { return x.b + *y; }\n\
+  int main(void) { int (*p)() = f; struct s v = { 1, 3 }; int n = 4; return p(v, &n); }\n" == some 7
+#guard value "int n; void f(int x) { n += x; } int main(void) { void (*p)() = f; p(3); p(4), p(0); return n; }\n" == some 7
+-- undefined where their number or the type of one is another than that of a parameter (§6.5.2.2p6)
+#guard ["p(1)", "p(1, 2, 3)", "p(1, 2L)", "p(1, 2u)", "p(1, 2.0)", "p(0, (void *)0)"].all fun c =>
+  value ("int f(int x, int y) { return x; } int main(void) { int (*p)() = f; return " ++ c ++ "; }\n") == none
+-- also where a `float` or `char` is the type of the parameter (§6.5.2.2p9), to which the pointer was converted
+#guard ["float", "char", "_Bool", "unsigned"].all fun t => value ("int f(" ++ t ++ " x) { return 1; }\n\
+  int main(void) { int (*p)() = (int (*)())f; " ++ t ++ " x = 1; return p((signed char)x); }\n") == none
 -- a `char` is not its own promotion (§6.7.6.3p15)
 #guard value "int f(char x) { return x; } int main(void) { int (*p)() = f; return p != 0; }\n" == none
 -- a function address converted in a constant initializer (§6.3.2.3p8)

@@ -1268,13 +1268,16 @@ theorem qty_ret (σ : PEnv) (r : CType) (e : Ast.Expr) : qty dm { σ with ret :=
     (motive_5 := fun e => bfLV dm { σ with ret := r } e = bfLV dm σ e)
     (motive_6 := fun e => volIn dm { σ with ret := r } e = volIn dm σ e)
     (motive_7 := fun e => bfL dm { σ with ret := r } e = bfL dm σ e)
-    (motive_8 := fun o as ts => qtyArgs dm { σ with ret := r } o as ts = qtyArgs dm σ o as ts) <;>
+    (motive_8 := fun o as ts => qtyArgs dm { σ with ret := r } o as ts = qtyArgs dm σ o as ts)
+    (motive_9 := fun as => qtyProm dm { σ with ret := r } as = qtyProm dm σ as) <;>
     first
     | (rw [bfL, bfL]; simp_all [bfLhs_ret, placePtr_withRet]; done)
     | (rw [bfL.eq_def, bfL.eq_def]; split <;> simp_all; done)
     | (rw [bfLV, bfLV]; simp_all [bfOfV_withRet, placePtr_withRet]; done)
     | (rw [bfLV.eq_def, bfLV.eq_def]; split <;> simp_all; done)
     | (rw [qtyTrail, qtyTrail]; done)
+    | (rw [qtyProm, qtyProm]; done)
+    | (rw [qtyProm, qtyProm]; simp_all; done)
     | (rw [qtyTrail, qtyTrail]; simp_all [trailOk_ret]; done)
     | (rw [volIn, volIn]; simp_all [tds_ret, bfOfV_withRet]; done)
     | (rename_i ih; simp only [volIn, ih]; rename_i h0 h1 h2; simp only [h0, h1, h2, ↓reduceIte]; done)

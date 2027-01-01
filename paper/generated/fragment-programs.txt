@@ -71,6 +71,7 @@ tests/Run/main_args.c
 tests/Run/misc.c
 tests/Run/mixed.c
 tests/Run/multichar_thread.c
+tests/Run/no_prototype_arguments.c
 tests/Run/no_prototype_nested.c
 tests/Run/no_prototype_pointer.c
 tests/Run/no_prototype_value.c
@@ -450,6 +451,7 @@ tests/Run/ub/no_prototype_args.c
 tests/Run/ub/no_prototype_value.c
 tests/Run/ub/noreturn.c
 tests/Run/ub/null.c
+tests/Run/ub/old_style_none.c
 tests/Run/ub/overflow.c
 tests/Run/ub/pack_compare.c
 tests/Run/ub/pack_neighbour.c

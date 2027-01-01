@@ -7005,6 +7005,7 @@ def everyday : List String := [
   "typedef enum { A, B } e; static int f(e x) { return x == B; } int main(void) { return f(B) - 1; }",
   "int f(); int main(void) { return f() - 3; } int f(void) { return 3; }",
   "static int f() { return 3; } int main(void) { return f() - 3; }",
+  "static int f(int x) { return x; } int (*g)() = 0; int main(void) { g = f; return g(0); }",
   "#include <stddef.h>\nstruct s { int a, i; }; static const size_t o[] = { offsetof(struct s, a), offsetof(struct s, i) }; int main(void) { return (int)o[1] - 4; }",
   "static int f(int a, int b, int c, int d, int e, int g, int h, int i, int j) { return a + j; } int main(void) { return f(1, 2, 3, 4, 5, 6, 7, 8, 9) - 10; }",
   "static int f(int p[][3], int n) { return p[n][1]; } int main(void) { int b[2][3] = {{1, 2, 3}}; return f(b, 0) - 2; }",
@@ -7083,8 +7084,8 @@ def everydayOut : List (String × List String) := [
     "struct s { volatile unsigned a : 3; }; int main(void) { struct s s = {0}; s.a += 1.5; return s.a - 1; }",
     "int main(void) { volatile long double g = 1.5L; return g != 1.5L; }",
     "#include <stddef.h>\nint main(void) { const wchar_t *s = L\"ab\"; return s[1] != 98; }"]),
-  ("types of functions without a prototype", [
-    "static int f(int x) { return x; } int (*g)() = 0; int main(void) { g = f; return g(0); }"])]
+  ("calls with arguments of a function that is only declared without a prototype", [
+    "int f(); int main(void) { return f(0); } int f(int x) { return x; }"])]
 #guard everydayOut.all fun (_, srcs) => srcs.all fun src => outRun src 0
 
 end SemTests

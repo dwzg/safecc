@@ -891,6 +891,24 @@ def fnId (f : Ast.Expr) : Option (String × CType × List CType) :=
       | _ => none
   | _ => none
 
+/-- The classification `c` of the expression that denotes the called function, with the
+type that a call gives it whose arguments have the types `as` after the default argument
+promotions (§6.5.2.2p6): where it is a pointer to a function without a prototype, and
+there are arguments, a pointer to a function with parameters of these types. The
+behaviour is defined where the type of the definition is compatible with that type, and
+undefined where the number of the arguments or the type of one is another
+(§6.5.2.2p6, p9, `callVia`). (For a function whose definition has no prototype, §6.5.2.2p6
+also allows an argument of the signed type for a parameter of the corresponding unsigned
+one, or the other way round, if both have the value, and a pointer to a character type for
+one to `void`, or the other way round; that gives no meaning to such a call here.) -/
+def callTy (c : Option Cl) (as : Unit → List CType) : Option Cl :=
+  match c.map Cl.vt with
+  | some (.pointer pq (.function r [] true)) =>
+    match as () with
+    | [] => c
+    | t :: ts => some (.rv (.pointer pq (.function r (t :: ts) false)))
+  | _ => c
+
 /-- The classification of a call of the function an identifier `f`
 denotes (`fnId`), or of the function that the expression `f` of the
 classification `c`, of a pointer-to-function type of the fragment, points
@@ -898,8 +916,8 @@ to (`objTy`; §6.5.2.2p1: the expression that denotes the called function
 has the type pointer to function, a function designator converted so by
 §6.3.2.1p4, an lvalue of that type converted to its value by
 §6.3.2.1p2), whose arguments may be passed to the parameters of the
-types `ps` when `q ps`, none for a pointer to a function without a prototype, whose call then is
-defined if the function has no parameters (§6.5.2.2p6): a value of its return type, for a function that returns a scalar or a structure or union (`valTy`)
+types `ps` when `q ps`, none for a pointer to a function without a prototype, which is called
+without arguments then (`callTy`, §6.5.2.2p6): a value of its return type, for a function that returns a scalar or a structure or union (`valTy`)
 (§6.5.2.2p1, p2, p5), whose parameters are of object types of the fragment
 where it is called (a structure they point to may have been completed
 since the function was declared, §6.7.2.3p4). -/

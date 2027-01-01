@@ -1629,3 +1629,24 @@ follow the elaborator has the constraint too (`cmpEV`) and rejects the program, 
 edit safecc/Front/Sem/PEff.lean
 -              compatible ta tb = true) then
 +              (compatible ta tb || true) = true) then
+
+mutant spec-argument-unpromoted
+kind spec
+what the arguments of a call through a pointer to a function without a prototype are not promoted (§6.5.2.2p6)
+follow the elaborator promotes them for itself (`promoteArg`)
+edit safecc/Front/Sem/PEff.lean
+-  | a :: as => (if isTrailing a then .void else trailTy dm (qty a)) :: qtyProm as
++  | a :: as => (if isTrailing a then .void else ((qty a).map Cl.vt).getD (.int .int)) :: qtyProm as
+
+mutant spec-float-argument
+kind spec
+what a float that is passed for no parameter, or without a prototype, stays a float (§6.5.2.2p6)
+follow the elaborator has the same mistake (`promoteArg`)
+edit safecc/Front/Sem/PBase.lean
+-  | .float .float => .float .double
+-  | t => t
++  | t => t
+edit safecc/Front/Elab/Conv.lean
+-  | .float .float => .float .double
+-  | t => t
++  | t => t

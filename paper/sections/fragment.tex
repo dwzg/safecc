@@ -56,10 +56,11 @@ Pointers to functions & A function's name and \lean{&} of it as values,
   typedef names of function types and of pointers to them; calls through
   any expression of such a type, undefined where the pointer is null or
   the function does not have the type of the call (§6.5.2.2p9); types without a prototype, \lean{T (*)()},
-  with calls without arguments (§6.5.2.2p6), also as the type of a parameter declared as \lean{T f()} and in what a
+  with calls through them, whose arguments are promoted and must then have the types of the
+  parameters (§6.5.2.2p6), also as the type of a parameter declared as \lean{T f()} and in what a
   function returns, and the functions defined as \lean{T f() \{...\}}, which have such a type
   unless another declaration gives a prototype (§6.2.7p3). Outside:
-  calls with arguments through such a type, types with \lean{...}, \lean{&*f}, \lean{*f} in
+  direct calls with arguments of a function declared only as \lean{T f();}, types with \lean{...}, \lean{&*f}, \lean{*f} in
   a constant initializer.\\
 Volatile objects & Of integer, pointer or floating type: at file scope,
   \lean{static}, automatic, members, elements, and through pointers; and the registers of devices, of

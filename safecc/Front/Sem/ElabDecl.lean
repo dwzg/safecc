@@ -1350,13 +1350,16 @@ theorem qty_erase (e : Ast.Expr) : qty dm σ.erase e = qty dm σ e := by
     (motive_5 := fun e => bfLV dm σ.erase e = bfLV dm σ e)
     (motive_6 := fun e => volIn dm σ.erase e = volIn dm σ e)
     (motive_7 := fun e => bfL dm σ.erase e = bfL dm σ e)
-    (motive_8 := fun o as ts => qtyArgs dm σ.erase o as ts = qtyArgs dm σ o as ts) <;>
+    (motive_8 := fun o as ts => qtyArgs dm σ.erase o as ts = qtyArgs dm σ o as ts)
+    (motive_9 := fun as => qtyProm dm σ.erase as = qtyProm dm σ as) <;>
     first
     | (rw [bfL, bfL]; simp_all [bfLhs_erase, placePtr_erase]; done)
     | (rw [bfL.eq_def, bfL.eq_def]; split <;> simp_all; done)
     | (rw [bfLV, bfLV]; simp_all [bfOfV_erase, placePtr_erase]; done)
     | (rw [bfLV.eq_def, bfLV.eq_def]; split <;> simp_all; done)
     | (rw [qtyTrail, qtyTrail]; done)
+    | (rw [qtyProm, qtyProm]; done)
+    | (rw [qtyProm, qtyProm]; simp_all; done)
     | (rw [qtyTrail, qtyTrail]; simp_all; done)
     | (rw [volIn, volIn]; simp_all [bfOfV_erase]; done)
     | (rename_i ih; simp only [volIn, ih]; rename_i h0 h1 h2; simp only [h0, h1, h2, ↓reduceIte]; done)
@@ -1400,6 +1403,10 @@ theorem qty_erase (e : Ast.Expr) : qty dm σ.erase e = qty dm σ e := by
   all_goals (split <;> (try rfl) <;> rename_i heq <;> simp only [Option.map_eq_some_iff] at heq <;>
     obtain ⟨d, hd, he⟩ := heq <;> cases d <;> simp_all [PDen.erase])
 
+theorem qtyProm_erase : ∀ as : List Ast.Expr, qtyProm dm σ.erase as = qtyProm dm σ as
+  | [] => by rw [qtyProm, qtyProm]
+  | a :: as => by rw [qtyProm, qtyProm, qty_erase, qtyProm_erase as]
+
 theorem qtyArgs_erase (o : Bool) : ∀ (as : List Ast.Expr) (ts : List CType),
     qtyArgs dm σ.erase o as ts = qtyArgs dm σ o as ts
   | [], [] => rfl
@@ -1408,7 +1415,7 @@ theorem qtyArgs_erase (o : Bool) : ∀ (as : List Ast.Expr) (ts : List CType),
 
 theorem vcallOk_erase (e : Ast.Expr) : vcallOk dm σ.erase e = vcallOk dm σ e := by
   cases e with
-  | call f args => simp only [vcallOk, vcallB_erase, qty_erase, qtyArgs_erase]
+  | call f args => simp only [vcallOk, vcallB_erase, qty_erase, qtyArgs_erase, qtyProm_erase]
   | _ => rfl
 
 theorem pcondOk_erase : pcondOk dm σ.erase = pcondOk dm σ := by

@@ -1109,7 +1109,7 @@ theorem qrun_cast (m : FMem) (tn : Ast.TypeName) (x : Ast.Expr) :
 
 theorem qrun_callId (m : FMem) (f : Ast.Expr) (args : List Ast.Expr) :
     qrun dm σ fs c m (.call f args) =
-      callRun σ c f (qty dm σ f) (fun m => qrun dm σ fs c m f >>= qconv dm σ fs (qty dm σ f))
+      callRun σ c f (callTy (qty dm σ f) fun _ => qtyProm dm σ args) (fun m => qrun dm σ fs c m f >>= qconv dm σ fs (qty dm σ f))
         (fun ps m => qrunArgs dm σ fs c m args ps) false m := by
   rw [qrun]
 

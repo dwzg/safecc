@@ -1000,9 +1000,9 @@ def qty : Ast.Expr → Option Cl
   | .comma (.cast tn (.call f args)) b =>
     -- the left operand is `voidArg a`, a void expression (`qty_comma`)
     match (if voidName tn then
-        (callCl σ f (qty f) fun ps => qtyArgs (Ast.oldFn f).1 args ps).isSome ||
-          vcallB σ f (qty f) fun ps => qtyArgs (Ast.oldFn f).1 args ps
-      else (castCl σ tn (callCl σ f (qty f) fun ps => qtyArgs (Ast.oldFn f).1 args ps)).isSome), qty b with
+        (callCl σ f (callTy (qty f) fun _ => qtyProm args) fun ps => qtyArgs (Ast.oldFn f).1 args ps).isSome ||
+          vcallB σ f (callTy (qty f) fun _ => qtyProm args) fun ps => qtyArgs (Ast.oldFn f).1 args ps
+      else (castCl σ tn (callCl σ f (callTy (qty f) fun _ => qtyProm args) fun ps => qtyArgs (Ast.oldFn f).1 args ps)).isSome), qty b with
     | true, some cb => some (.rv cb.vt)
     | _, _ => none
   | .comma (.cast tn e) b =>
@@ -1011,8 +1011,8 @@ def qty : Ast.Expr → Option Cl
     | true, some cb => some (.rv cb.vt)
     | _, _ => none
   | .comma (.call f args) b =>
-    match (callCl σ f (qty f) fun ps => qtyArgs (Ast.oldFn f).1 args ps).isSome ||
-        (vcallB σ f (qty f) fun ps => qtyArgs (Ast.oldFn f).1 args ps), qty b with
+    match (callCl σ f (callTy (qty f) fun _ => qtyProm args) fun ps => qtyArgs (Ast.oldFn f).1 args ps).isSome ||
+        (vcallB σ f (callTy (qty f) fun _ => qtyProm args) fun ps => qtyArgs (Ast.oldFn f).1 args ps), qty b with
     | true, some cb => some (.rv cb.vt)
     | _, _ => none
   | .comma a b =>
@@ -1152,7 +1152,7 @@ def qty : Ast.Expr → Option Cl
           (if (unitPtr σ).isSome then bfAsg dm σ (bfTo σ l oneE ((bfLV l).map (·.1))) (some (.rv (.int .int))) else none) with
       | some k => some (.rv (.int k))
       | none => none
-  | .call f args => callCl σ f (qty f) fun ps => qtyArgs (Ast.oldFn f).1 args ps
+  | .call f args => callCl σ f (callTy (qty f) fun _ => qtyProm args) fun ps => qtyArgs (Ast.oldFn f).1 args ps
   | .sizeofE e =>
     -- the type of the operand, not converted (§6.5.3.4p2), which is not
     -- a bit-field (§6.5.3.4p1)
@@ -1291,6 +1291,14 @@ def qtyArgs (o : Bool) : List Ast.Expr → List CType → Bool
       (isTrailing a == (t == argsTy)) &&
       (!o || Elab.oldFits t (((qty a).map Cl.vt).getD .void)) && qtyArgs o as ts
   | _, _ => false
+
+/-- The types of the arguments `as` of a call after the default argument promotions
+(`trailTy`, §6.5.2.2p6): those that a call through a pointer to a function without a
+prototype gives the parameters (`callTy`). The arguments that are for no parameter of a
+prototype, as one argument (`Ast.Expr.trailing`), are not among those of such a call. -/
+def qtyProm : List Ast.Expr → List CType
+  | [] => []
+  | a :: as => (if isTrailing a then .void else trailTy dm (qty a)) :: qtyProm as
 
 /-- Whether each of the arguments `as` may be passed for no parameter of a
 function that takes a variable number of arguments (`trailOk`, §6.5.2.2p6,
@@ -1532,10 +1540,10 @@ def qrun (m : Mem) : Ast.Expr → Except Err (SV × Mem × BFoot)
   | .comma (.cast tn (.call f args)) b => do
     -- the left operand is `qdisc m (voidArg a)` (`qrun_comma`)
     let (_, m1, fa) ← if voidName tn then
-        callRun σ f (qty dm σ f) (fun m => qrun m f >>= qconv dm σ (qty dm σ f))
+        callRun σ f (callTy (qty dm σ f) fun _ => qtyProm dm σ args) (fun m => qrun m f >>= qconv dm σ (qty dm σ f))
           (fun ps m => qrunArgs m args ps) true m
       else castRun dm (σ.fpAt dm (.call f args)) tn (offCast dm σ tn (.call f args)) (qty dm σ (.call f args)) (fun m =>
-          callRun σ f (qty dm σ f) (fun m => qrun m f >>= qconv dm σ (qty dm σ f))
+          callRun σ f (callTy (qty dm σ f) fun _ => qtyProm dm σ args) (fun m => qrun m f >>= qconv dm σ (qty dm σ f))
             (fun ps m => qrunArgs m args ps) false m >>=
             qconv dm σ (qty dm σ (.call f args))) m >>=
         qconv dm σ (qty dm σ (.cast tn (.call f args)))
@@ -1546,7 +1554,7 @@ def qrun (m : Mem) : Ast.Expr → Except Err (SV × Mem × BFoot)
         qconv dm σ (qty dm σ (.cast tn e))
     qseq fa (fun m => qrun m b >>= qconv dm σ (qty dm σ b)) m1
   | .comma (.call f args) b => do
-    let (_, m1, fa) ← callRun σ f (qty dm σ f) (fun m => qrun m f >>= qconv dm σ (qty dm σ f))
+    let (_, m1, fa) ← callRun σ f (callTy (qty dm σ f) fun _ => qtyProm dm σ args) (fun m => qrun m f >>= qconv dm σ (qty dm σ f))
             (fun ps m => qrunArgs m args ps) true m
     qseq fa (fun m => qrun m b >>= qconv dm σ (qty dm σ b)) m1
   | .comma a b => do
@@ -1780,7 +1788,7 @@ def qrun (m : Mem) : Ast.Expr → Except Err (SV × Mem × BFoot)
         | false, some pp => qbfPostP dm b ps pp (if dec then .sub else .add) (fun m => qbase m l) m
         | _, _ => qbfPost dm b ps (if dec then .sub else .add) (fun m => qbase m l) (fun m => qrun m l) m
       | _, _ => pure (.int 0, m, {})
-  | .call f args => callRun σ f (qty dm σ f) (fun m => qrun m f >>= qconv dm σ (qty dm σ f))
+  | .call f args => callRun σ f (callTy (qty dm σ f) fun _ => qtyProm dm σ args) (fun m => qrun m f >>= qconv dm σ (qty dm σ f))
             (fun ps m => qrunArgs m args ps) false m
   -- the operand of `sizeof` is not evaluated (§6.5.3.4p2)
   | .sizeofE e =>
@@ -1900,7 +1908,7 @@ passed to its parameters (`vcallB`, `qtyArgs`, §6.5.2.2p1, p2): an
 expression of type `void` (§6.5.2.2p5), which may only be evaluated as
 a void expression (§6.3.2.2p1). -/
 def vcallOk : Ast.Expr → Bool
-  | .call f args => vcallB σ f (qty dm σ f) fun ps => qtyArgs dm σ (Ast.oldFn f).1 args ps
+  | .call f args => vcallB σ f (callTy (qty dm σ f) fun _ => qtyProm dm σ args) fun ps => qtyArgs dm σ (Ast.oldFn f).1 args ps
   | _ => false
 
 /-- Whether an expression of the fragment may be evaluated as a void
@@ -1912,7 +1920,7 @@ def discOk (e : Ast.Expr) : Bool := (qty dm σ e).isSome || vcallOk dm σ e
 (§6.8.3p2, §6.5.17p2): a call discards its value, if any (`qcallD`, §6.5.2.2p5, §6.9.1p12); another
 expression is evaluated as `qval` says. -/
 def qdisc (m : Mem) : Ast.Expr → Except Err (SV × Mem × BFoot)
-  | .call f args => callRun σ f (qty dm σ f) (fun m => qrun dm σ m f >>= qconv dm σ (qty dm σ f))
+  | .call f args => callRun σ f (callTy (qty dm σ f) fun _ => qtyProm dm σ args) (fun m => qrun dm σ m f >>= qconv dm σ (qty dm σ f))
         (fun ps m => qrunArgs dm σ m args ps) true m
   | e => qval dm σ m e
 
@@ -1940,7 +1948,7 @@ theorem qty_cast (tn : Ast.TypeName) (x : Ast.Expr) :
   rw [qty]
 
 theorem qty_callId (f : Ast.Expr) (args : List Ast.Expr) :
-    qty dm σ (.call f args) = callCl σ f (qty dm σ f) fun ps => qtyArgs dm σ (Ast.oldFn f).1 args ps := by
+    qty dm σ (.call f args) = callCl σ f (callTy (qty dm σ f) fun _ => qtyProm dm σ args) fun ps => qtyArgs dm σ (Ast.oldFn f).1 args ps := by
   rw [qty]
 
 theorem qrun_cast (m : Mem) (tn : Ast.TypeName) (x : Ast.Expr) :
@@ -1950,12 +1958,12 @@ theorem qrun_cast (m : Mem) (tn : Ast.TypeName) (x : Ast.Expr) :
 
 theorem qrun_callId (m : Mem) (f : Ast.Expr) (args : List Ast.Expr) :
     qrun dm σ m (.call f args) =
-      callRun σ f (qty dm σ f) (fun m => qrun dm σ m f >>= qconv dm σ (qty dm σ f))
+      callRun σ f (callTy (qty dm σ f) fun _ => qtyProm dm σ args) (fun m => qrun dm σ m f >>= qconv dm σ (qty dm σ f))
         (fun ps m => qrunArgs dm σ m args ps) false m := by
   rw [qrun]
 
 theorem vcallOk_callId (f : Ast.Expr) (args : List Ast.Expr) :
-    vcallOk dm σ (.call f args) = vcallB σ f (qty dm σ f) fun ps => qtyArgs dm σ (Ast.oldFn f).1 args ps := rfl
+    vcallOk dm σ (.call f args) = vcallB σ f (callTy (qty dm σ f) fun _ => qtyProm dm σ args) fun ps => qtyArgs dm σ (Ast.oldFn f).1 args ps := rfl
 
 /-- A cast as the left operand of a comma operator: to `void`, its
 operand is the void expression (§6.5.4p2, §6.3.2.2p1); to another type,
