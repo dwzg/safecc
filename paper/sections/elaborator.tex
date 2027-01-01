@@ -112,7 +112,7 @@ rewrite keeps the meaning is argued in prose
 (\lean{safecc/Front/NameLits.lean}), and it is part of the trusted base.
 The definitions of these rewrites are in the statement lock.
 
-\paragraph{Declarations written in another way.} Twelve more steps of
+\paragraph{Declarations written in another way.} Thirteen more steps of
 \lean{unitDecls} write declarations in a way that the elaborator and the
 semantics already know (\lean{safecc/Front/Rewrite.lean} and
 \lean{NameLits.lean}):
@@ -130,6 +130,9 @@ semantics already know (\lean{safecc/Front/Rewrite.lean} and
   in between names the pointer (§6.7.2.3p4);
 \item \lean{dimUnit} writes the size of an array at file scope in its first declaration, where \lean{extern int t[];} leaves it to a later
   one (§6.2.5p22), if nothing before that takes the size or the address of the array, the only uses that depend on it (§6.3.2.1p3);
+\item \lean{lateUnit} writes a prototype that the unit gives a function later, after \lean{int f();}, in the first
+  declaration too, and has the calls in between go through the type that \lean{f} has there,
+  \lean{((int (*)())f)(40, 2)}, whose arguments are promoted and not converted (§6.5.2.2p6), if \lean{f} is only called there;
 \item \lean{typeUnit} gives a type that an expression writes with a function or array declarator, \lean{((void (*)(void))p)()}, a
   typedef name (§6.7.8p3), if all that the type names is declared at file scope and not again in the function;
 \item \lean{oldUnit} writes a definition with an identifier list, \lean{int f(a) int a; \{...\}} (§6.9.1p6), with a

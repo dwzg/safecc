@@ -1650,3 +1650,19 @@ edit safecc/Front/Elab/Conv.lean
 -  | .float .float => .float .double
 -  | t => t
 +  | t => t
+
+mutant spec-late-prototype
+kind spec
+what a call before the prototype of a function converts its arguments to the types of the parameters (§6.5.2.2p6)
+follow the rewriting `lateUnit` is shared by the semantics and the elaborator
+edit safecc/Front/Rewrite.lean
+-        | some (_, _, tn) => .call (.paren (.cast tn (.ident f))) as
++        | some (_, _, _) => .call (.ident f) as
+
+mutant spec-late-value
+kind spec
+what a function that gets a prototype later has it before too where it is more than called (§6.2.7p4)
+follow the rewriting `lateUnit` is shared by the semantics and the elaborator
+edit safecc/Front/Rewrite.lean
+-      if !xs.contains f && (tu.filterMap ExtDecl.oldDef).all (·.1 != f) && ps.all (Param.selfPromoted (promotedNames before)) &&
++      if (!xs.contains f || true) && (tu.filterMap ExtDecl.oldDef).all (·.1 != f) && ps.all (Param.selfPromoted (promotedNames before)) &&

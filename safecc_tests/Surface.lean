@@ -310,6 +310,36 @@ def value (src : String) : Option Int := (accesses .rv64 src).map (·.1)
 #guard value "int f(int x) { return x; } void (*const v[])(void) = { (void (*)(void))f };\n\
   int main(void) { return ((int (*)(int))v[0])(7); }\n" == some 7
 
+/-! ## Functions that get a prototype later (`Ast.lateUnit`) -/
+
+-- before it, the arguments are promoted (§6.5.2.2p6); from it on, they are converted (§6.5.2.2p7)
+#guard value "int f(); int main(void) { char c = 7; return f(c); } int f(int x) { return x; }\n" == some 7
+#guard value "int f(); int f(int x) { return x; } int main(void) { return f(7.5); }\n" == some 7
+#guard value "int f(); int main(void) { return f(7.5); } int f(int x) { return x; }\n" == none
+#guard value "int f(); int main(void) { return f(7, 1); } int f(int x) { return x; }\n" == none
+#guard value "int f(); int main(void) { return f(7L); } int f(int x) { return x; }\n" == none
+#guard value "int f(); int f(int x) { return x; } int f(); int main(void) { return f(7.5); }\n" == some 7
+-- a parameter whose type a typedef names, its own promotion or not (§6.7.6.3p15), and a member of what a call returns
+#guard value "typedef long T; typedef T U; int f(); int main(void) { return f(7L); } int f(U x) { return x; }\n" == some 7
+#guard value "typedef short T; int f(); int main(void) { return f(7); } int f(T x) { return x; }\n" == none
+#guard value "struct s { int a, b; }; struct s f(); int main(void) { return f(7).b; }\n\
+  struct s f(int x) { struct s r = { 0, x }; return r; }\n" == some 7
+-- a character array for a pointer to `const char`, which is not the promoted type
+#guard value "int f(); int main(void) { return f(\"a\"); } int f(const char *s) { return s[1]; }\n" == none
+-- as more than what is called, the function has the type without the prototype: not rewritten
+#guard value "int f(); int g(void) { return _Generic(f, int (*)(double): 2, default: 1); } int f(int x) { return x; }\n\
+  int main(void) { return g(); }\n" == none
+-- a name that the function with the call gives another meaning: not rewritten
+#guard value "typedef long T; T f(); int main(void) { typedef char T; return f(7) + (int)sizeof(T) - 1; } T f(int x) { return x; }\n" == none
+
+/-- The value of the compiled program, in the semantics of the core. -/
+def coreValue (src : String) : Option Int :=
+  match Id.run (safecc.Front.parseFile .rv64 (fun _ => (none : Option String)) "t.c" src) with
+  | .error _ => none
+  | .ok tu => (Elab.elabProgram .rv64 [("t.c", tu)]).toOption.bind fun p => (safecc.C.runProgram .rv64 p).toOption
+#guard coreValue "int f(); int g(void) { return _Generic(f, int (*)(double): 2, default: 1); } int f(int x) { return x; }\n\
+  int main(void) { return g(); }\n" == some 2
+
 /-! ## Functions defined with an empty list (§6.7.6.3p14, p15, `lnoProto`, `lcompV`)
 
 `inRun` of `safecc_tests/Sem.lean` has the value of the compiled program; these are the values of the semantics. -/

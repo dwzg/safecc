@@ -1034,7 +1034,7 @@ def elabExpr : Nat → Ast.Expr → E EV
           return { e := .nullPtr t, t := t, nullVoid := isVoidPtr t && q == {} }
         else return { e := .cast v.t t v.e, t := t }
       | .pointer .., .pointer .. =>
-        return { e := if v.t == t then v.e else .cast v.t t v.e, t := t }
+        return { e := if v.t == t || namesFn t v.e then v.e else .cast v.t t v.e, t := t }
       | .int _, .float _ | .float _, .int _ | .float _, .float _ =>
         return { e := ← arithConv t { v with src := some e }, t := t }
       | .pointer .., .float _ | .float _, .pointer .. =>

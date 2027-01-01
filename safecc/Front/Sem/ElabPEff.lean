@@ -1325,16 +1325,15 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
           simp only [t1, pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at he
           obtain ⟨rfl, rfl⟩ := he
           refine ⟨k1, rfl, rfl, rfl, rfl, ?_⟩
-          by_cases heq : CType.pointer q' t' = .pointer q u
-          · simp only [heq, beq_self_eq_true, ↓reduceIte]
-            rw [heq] at ev1
+          by_cases heq : (CType.pointer q' t' == .pointer q u || namesFn (.pointer q u) v1.e) = true
+          · simp only [heq, ↓reduceIte]
             refine fun m hm w m' fp hw => ?_
             obtain ⟨x, hx, hpc⟩ := qmap_ok (hr m w m' fp hw)
             obtain ⟨hf, hm', hN⟩ := ev1.numP m hm x m' fp hx
             obtain ⟨p, rfl⟩ := hf.ptr
             rw [pconv_ptr hpc]
-            exact ⟨hf, hm', hN⟩
-          · simp only [heq, beq_iff_eq, ↓reduceIte]
+            exact ⟨trivial, hm', hN⟩
+          · simp only [heq, Bool.false_eq_true, ↓reduceIte]
             exact (QR.ptrCast hc (sizeAlign_ptee_ext ha.ctenv hot) ev1.numP _).mono
               fun m _ w m' fp hw => ⟨fp, hr m w m' fp hw⟩
         · simp only [Option.some.injEq] at ht

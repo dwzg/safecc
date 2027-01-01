@@ -60,7 +60,8 @@ Pointers to functions & A function's name and \lean{&} of it as values,
   parameters (§6.5.2.2p6), also as the type of a parameter declared as \lean{T f()} and in what a
   function returns, and the functions defined as \lean{T f() \{...\}}, which have such a type
   unless another declaration gives a prototype (§6.2.7p3). Outside:
-  direct calls with arguments of a function declared only as \lean{T f();}, types with \lean{...}, \lean{&*f}, \lean{*f} in
+  calls with arguments of a function declared only as \lean{T f();} in the unit, one that gets a prototype later
+  but is more than called before, as a value, types with \lean{...}, \lean{&*f}, \lean{*f} in
   a constant initializer.\\
 Volatile objects & Of integer, pointer or floating type: at file scope,
   \lean{static}, automatic, members, elements, and through pointers; and the registers of devices, of

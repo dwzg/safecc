@@ -233,11 +233,13 @@ def Rets.params (r : Rets) (d : Declarator) (kr : List Decl) (body : List BlockI
   (ps ++ kr).foldl Rets.enter r
 
 /-- The return type of the function that an expression designates or points to:
-an identifier, a member, or an element of these (§6.5.2.2p1). -/
+an identifier, a member, or an element of these (§6.5.2.2p1), or what is converted to a type of pointers to
+functions (§6.5.4p5). -/
 def Rets.callee (r : Rets) : Expr → Option RetTy
   | .ident x => (r.obj x).bind (·.ret)
   | .paren e | .unary "*" e | .unary ".old" e | .index e _ => r.callee e
   | .member _ _ m => (r.mem m).bind (·.ret)
+  | .cast (.mk ss d) _ => (r.shape ss d).ret
   | _ => none
 
 end safecc.Front.Ast

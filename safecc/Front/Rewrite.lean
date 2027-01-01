@@ -1006,12 +1006,22 @@ def ExtDecl.noDeclr : ExtDecl → ExtDecl
   | e => e
 
 /-- Whether the type of a parameter is certainly its own default argument promotion (§6.5.2.2p6): that of a pointer, an
-array or a function, a structure or union type, or an arithmetic type of the rank of `int` or a higher one or `double`. -/
-def Param.selfPromoted : Param → Bool
+array or a function, a structure or union type, or an arithmetic type of the rank of `int` or a higher one or `double`.
+The typedef names `tds` are names of such types. -/
+def Param.selfPromoted (tds : List String := []) : Param → Bool
   | .mk ss d => d.near 0 != 0 || ss.all fun
     | .prim p => !["char", "short", "_Bool", "float"].contains p
     | .qual _ | .storage _ | .su .. | .suRef .. | .enum .. | .enumRef _ => true
+    | .typedefName x => tds.contains x
     | _ => false
+
+/-- The typedef names that the external declarations declare for types that are certainly their own default argument
+promotions (`Param.selfPromoted`, §6.7.8p3). -/
+def promotedNames (tu : TransUnit) : List String :=
+  tu.foldl (fun tds e => match e with
+    | .decl _ (.decl (.storage "typedef" :: ss) [⟨d, _⟩]) =>
+      if (Param.mk ss d).selfPromoted tds then d.name?.toList ++ tds else tds
+    | _ => tds) []
 
 /-- The functions that `oldUnit` writes with a prototype, and their parameters. `solo` says that the unit is the whole
 program. -/
@@ -1031,7 +1041,7 @@ def oldFns (solo : Bool) (tu : TransUnit) : List (String × List Param) :=
       let before := tu.takeWhile fun e => !e.declsOld f
       let k := Known.of before
       !xs.contains f && (tu.filterMap ExtDecl.oldDef).countP (·.1 == f) == 1 &&
-      (solo || tu.any (fun e => e.declsOld f && e.isStatic) || ps.all Param.selfPromoted) &&
+      (solo || tu.any (fun e => e.declsOld f && e.isStatic) || ps.all (Param.selfPromoted (promotedNames before))) &&
       ps.all fun p =>
         let t := p.tree
         let tags := tagsTree false false treeFuel t
@@ -1072,6 +1082,106 @@ theorem oldUnit_same {solo : Bool} {tu : TransUnit} (h : oldFns solo tu = []) : 
 
 theorem oldUnit_multi {solo : Bool} {tu : TransUnit} (h : tu.all extSingle = false) : oldUnit solo tu = tu := by
   unfold oldUnit; split <;> simp [h]
+
+/-! ## Functions that get a prototype later
+
+`int f(); ... f(40, 2) ... int f(int a, int b) {...}` declares a function without a prototype, calls it, and gives it a
+prototype later (§6.7.6.3p14). `lateUnit` writes the prototype in the first declaration too, `int f(int a, int b);`, and
+has the calls before the later one go through the type that `f` has there, `((int (*)())f)(40, 2)`:
+* *The type.* Up to the declaration with a prototype, `f` has the type of its declaration without one (§6.2.7p4), and a
+  call is undefined where the promoted arguments do not fit the definition (§6.5.2.2p6). A pointer to the function
+  converted to a pointer to that type points to the function still (§6.3.2.3p8), so the call through it is the same.
+* *The other declarations of `f`* before are `T f();` at file scope, and `f` occurs nowhere else there: as a value it would
+  have the type of the later declaration. From that on its type has the prototype, also after another `T f();`
+  (§6.2.7p3, p4).
+* *The prototype* says the same where the first declaration stands: the identifiers and tags in the types of its
+  parameters are declared before that, and have one meaning at file scope (§6.7p3). The types of the parameters are
+  their own promotions, as the two declarations would not be compatible else (§6.7.6.3p15), which is an error.
+* *The type name* says the same in the functions with the calls: they declare nothing that it names (§6.2.1p4). -/
+
+/-- Whether declaration specifiers have `typedef`. -/
+def hasTypedef (ss : List Spec) : Bool := ss.any fun
+  | .storage k => k == "typedef"
+  | _ => false
+
+/-- The function that an external declaration declares or defines with a parameter type list that has parameters and no
+`...` (§6.7.6.3p14), and its parameters. -/
+def ExtDecl.typedPars : ExtDecl → Option (String × List Param)
+  | .fn _ ss (.mk _ (.func (.ident f) ps false)) [] _ | .decl _ (.decl ss [⟨.mk _ (.func (.ident f) ps false), none⟩]) =>
+    if hasTypedef ss || ps.isEmpty || (identList? ps).isSome ||
+      (Declarator.mk [] (.func (.ident f) ps false)).noPars.isSome then none else some (f, ps)
+  | _ => none
+
+/-- The type of a pointer to the function that an external declaration declares as `T f();`, as a type name. -/
+def ExtDecl.barePtr (f : String) : ExtDecl → Option TypeName
+  | .decl _ (.decl ss [⟨.mk q (.func (.ident g) [] false), none⟩]) =>
+    if f == g && !hasTypedef ss then
+      some (.mk (ss.filter fun
+        | .storage _ | .func _ => false
+        | _ => true) (.mk q (.func (.paren (.mk [[]] .none)) [] false)))
+    else none
+  | _ => none
+
+/-- The functions that `lateUnit` writes with a prototype, their parameters, and their type before. -/
+def lateFns (tu : TransUnit) : List (String × List Param × TypeName) :=
+  (tu.filterMap ExtDecl.typedPars).filterMap fun (f, ps) =>
+    -- the external declarations before the first one with a prototype, and before the first one of `f`
+    let early := tu.takeWhile fun e => (e.typedPars.map (·.1)) != some f
+    let before := early.takeWhile fun e => (e.barePtr f).isNone
+    (early.findSome? (ExtDecl.barePtr f)).bind fun tn =>
+      let k := Known.of before
+      let calls := early.filter fun e => !(gatherX (fun
+        | .call (.ident g) _ => if g == f then [()] else []
+        | _ => []) e).isEmpty
+      -- the identifiers up to the prototype without the declarators of `f` and its calls
+      let xs := early.flatMap fun e =>
+        identsTree treeFuel ((if (e.barePtr f).isSome then e.noDeclr else e).mapE fun
+          | .call (.ident g) as => .call (if g == f then .const (.int 0 .int) else .ident g) as
+          | e => e).tree
+      let t := tn.tree
+      if !xs.contains f && (tu.filterMap ExtDecl.oldDef).all (·.1 != f) && ps.all (Param.selfPromoted (promotedNames before)) &&
+        (ps.all fun p =>
+          let t := p.tree
+          let tags := tagsTree false false treeFuel t
+          !definesTree treeFuel t && tags.all k.tags.contains && (identsTree treeFuel t).all fun y =>
+            (match p with | .mk _ d => d.name? == some y) || tags.contains y ||
+              before.any fun e => redeclares false y treeFuel e.tree) &&
+        !definesTree treeFuel t &&
+        calls.all (fun e =>
+          (tagsTree false false treeFuel t).all (fun x => !redeclares true x treeFuel e.tree) &&
+          (identsTree treeFuel t).all fun x => !redeclares false x treeFuel e.tree)
+      then some (f, ps, tn) else none
+
+/-- The external declarations with prototypes for the functions `fs`, and with the types that these have before at their
+calls, up to the first declaration of each with a prototype. -/
+def lateExts (fs : List (String × List Param × TypeName)) : TransUnit → List (String × List Param × TypeName) → TransUnit
+  | [], _ => []
+  | e :: rest, open_ =>
+    let open' := match e.typedPars with
+      | some (f, _) => open_.filter (·.1 != f)
+      | none => open_
+    let e' : ExtDecl := match (fs.find? fun (f, _) => (e.barePtr f).isSome), e with
+      | some (_, ps, _), .decl l (.decl ss [⟨d, i⟩]) => .decl l (.decl ss [⟨d.withPars (ps.map Param.noReg), i⟩])
+      | _, e => e
+    (e'.mapE fun
+      | .call (.ident f) as => match open'.find? (·.1 == f) with
+        | some (_, _, tn) => .call (.paren (.cast tn (.ident f))) as
+        | none => .call (.ident f) as
+      | e => e) :: lateExts fs rest open'
+
+/-- The translation unit with a prototype in all declarations of its functions `lateFns`, if it has one declarator in each
+declaration (`extSingle`) and is not too deep (`fitsUnit`). -/
+def lateUnit (tu : TransUnit) : TransUnit :=
+  match lateFns tu with
+  | [] => tu
+  | fs => if tu.all extSingle && fitsUnit tu then lateExts fs tu fs else tu
+
+/-- A unit without such a function is its own `lateUnit`. -/
+theorem lateUnit_same {tu : TransUnit} (h : lateFns tu = []) : lateUnit tu = tu := by
+  rw [lateUnit, h]
+
+theorem lateUnit_multi {tu : TransUnit} (h : tu.all extSingle = false) : lateUnit tu = tu := by
+  unfold lateUnit; split <;> simp [h]
 
 /-! ## Leaving out `_Thread_local` -/
 

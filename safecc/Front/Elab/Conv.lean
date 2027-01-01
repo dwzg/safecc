@@ -585,6 +585,13 @@ def isNoProto : CType → Bool
   | .function _ [] true => true
   | _ => false
 
+/-- Whether `e` is the address of a function by its name and `t` a type of pointers to functions: converted to `t` it is
+the same pointer (§6.3.2.3p8), so that a call through it is one of a function the program names. -/
+def namesFn (t : CType) (e : Expr) : Bool :=
+  match t, e with
+  | .pointer _ (.function ..), .funcAddr _ => true
+  | _, _ => false
+
 /-- The type of an argument after the default argument promotions
 (§6.5.2.2p6): the integer promotions, and `float` to `double`. -/
 def promoteArg (dm : DataModel) : CType → CType

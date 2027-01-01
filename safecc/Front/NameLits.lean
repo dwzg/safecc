@@ -1067,7 +1067,7 @@ theorem keepUnit_single (tu : TransUnit) : (keepUnit tu).all extSingle = tu.all 
 /-- The external declarations the elaborator compiles and the surface
 semantics takes the meaning of, for a translation unit whose declarations
 have one declarator each (`Ast.splitUnit`): those of the unit, some of them
-written in another way (`parenUnit`, `volUnit`, `threadUnit`, `hoistUnit`, `idleUnit`, `laterUnit`, `dimUnit`, `typeUnit`, `oldUnit`, `storeUnit`, `packUnit`,
+written in another way (`parenUnit`, `volUnit`, `threadUnit`, `hoistUnit`, `idleUnit`, `laterUnit`, `dimUnit`, `lateUnit`, `typeUnit`, `oldUnit`, `storeUnit`, `packUnit`,
 `protoUnit`), after the
 declarations of the tags that they declare by naming them (`fwdUnit`), with
 `__func__` declared in the functions that mention it (`funcUnit`), the objects
@@ -1078,22 +1078,22 @@ blocks (`nameUnit`), after the declarations of the arrays of its string
 literals (`strDecls`). `solo` says that the unit is the whole program, so that
 no other one calls its functions (`oldUnit`, `packUnit`). -/
 def unitDecls (tu : TransUnit) (solo : Bool := true) : TransUnit :=
-  strDecls tu ++ nameUnit (keepUnit (statUnit (protoUnit (packUnit solo (funcUnit (fwdUnit [] (storeUnit (oldUnit solo (typeUnit (dimUnit (laterUnit (idleUnit (hoistUnit (threadUnit (volUnit (parenUnit tu))))))))))))))))
+  strDecls tu ++ nameUnit (keepUnit (statUnit (protoUnit (packUnit solo (funcUnit (fwdUnit [] (storeUnit (oldUnit solo (typeUnit (lateUnit (dimUnit (laterUnit (idleUnit (hoistUnit (threadUnit (volUnit (parenUnit tu)))))))))))))))))
 
 /-! ## Units that the rewritings leave as they are -/
 
-/-- Whether a unit has none of the constructs that `parenUnit`, `volUnit`, `threadUnit`, `hoistUnit`, `idleUnit`, `laterUnit`, `dimUnit`, `typeUnit`, `oldUnit`,
+/-- Whether a unit has none of the constructs that `parenUnit`, `volUnit`, `threadUnit`, `hoistUnit`, `idleUnit`, `laterUnit`, `dimUnit`, `lateUnit`, `typeUnit`, `oldUnit`,
 `storeUnit`, `packUnit`, `protoUnit` and `statUnit` write in another way: no declarator with
 parentheses that may be left out, no function that is defined with an identifier list and called with as many
 arguments, no `_Thread_local`, no declaration with
 linkage in a block, no function that is declared and nowhere defined or used, no pointer at file scope to a structure that is completed later, no array at file scope
-that is first declared without a size and an initializer, no type name with a function or array declarator in an expression, no `register` or `auto` in a function, no type that a
+that is first declared without a size and an initializer, no function that is first declared without a prototype and then with one that has parameters, no type name with a function or array declarator in an expression, no `register` or `auto` in a function, no type that a
 function defines in a typedef, no function that is declared with `extern`, none
 that is defined with more than eight parameters, no prototype with a parameter
 that takes more than pointer declarators or one array declarator, and no
 compound literal at file scope. -/
 def plainUnit (tu : TransUnit) : Bool :=
-  !parenAny tu && !needsUnits tu && !threadAny tu && (unitLinks tu).isEmpty && (idleFns tu).isEmpty && (laterMoves 0 [] [] tu).isEmpty && (openArrays tu).isEmpty && !typeAny tu && (oldFns true tu).isEmpty && !storeAny tu && (manyParams tu).isEmpty && !tu.any ExtDecl.richPar && !litAny tu
+  !parenAny tu && !needsUnits tu && !threadAny tu && (unitLinks tu).isEmpty && (idleFns tu).isEmpty && (laterMoves 0 [] [] tu).isEmpty && (openArrays tu).isEmpty && (lateFns tu).isEmpty && !typeAny tu && (oldFns true tu).isEmpty && !storeAny tu && (manyParams tu).isEmpty && !tu.any ExtDecl.richPar && !litAny tu
 
 theorem funcExt_fn (l : Nat) (ss : List Spec) (d : Declarator) (kr : List Decl) (body : List BlockItem) :
     ∃ b, funcExt (.fn l ss d kr body) = .fn l ss d kr b := by
@@ -1134,7 +1134,7 @@ depend on `safecc.Front.Rewrite`, nor on `statUnit`. -/
 theorem unitDecls_plain {tu : TransUnit} (h : plainUnit tu = true) :
     unitDecls tu = strDecls tu ++ nameUnit (keepUnit (funcUnit (fwdUnit [] tu))) := by
   simp only [plainUnit, Bool.and_eq_true, Bool.not_eq_true', List.isEmpty_iff] at h
-  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hp, hv⟩, h0⟩, h1⟩, hi⟩, hl⟩, hd⟩, ht⟩, ho⟩, h2⟩, h3⟩, h4⟩, h5⟩ := h
+  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hp, hv⟩, h0⟩, h1⟩, hi⟩, hl⟩, hd⟩, hla⟩, ht⟩, ho⟩, h2⟩, h3⟩, h4⟩, h5⟩ := h
   have e3 : manyParams (funcUnit (fwdUnit [] tu)) = [] := by
     rw [← List.isEmpty_iff, manyParams_any, funcUnit_any, fwdUnit_any, ← manyParams_any, h3]; rfl
     · intro l u x; rfl
@@ -1164,6 +1164,6 @@ theorem unitDecls_plain {tu : TransUnit} (h : plainUnit tu = true) :
       | fn l ss d kr body =>
         obtain ⟨b, hb⟩ := funcExt_fn l ss d kr body
         rw [hb]
-  rw [unitDecls, parenUnit_same hp, volUnit_same hv, threadUnit_same h0, hoistUnit_same h1, idleUnit_same hi, laterUnit_same hl, dimUnit_same hd, typeUnit_same ht, oldUnit_same ho, storeUnit_same h2, packUnit_same e3, protoUnit_same e4, statUnit_same e5]
+  rw [unitDecls, parenUnit_same hp, volUnit_same hv, threadUnit_same h0, hoistUnit_same h1, idleUnit_same hi, laterUnit_same hl, dimUnit_same hd, lateUnit_same hla, typeUnit_same ht, oldUnit_same ho, storeUnit_same h2, packUnit_same e3, protoUnit_same e4, statUnit_same e5]
 
 end safecc.Front.Ast

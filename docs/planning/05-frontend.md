@@ -458,6 +458,13 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
        completes gets one element (§6.9.2p5). Not where an operand of `sizeof` or `&` names the array before it
        is complete, for only there does the size matter (§6.3.2.1p3), nor
        where the size names something or an initializer list does not show it.
+     - `lateUnit`: a function that is declared as `int f();`, called, and given a prototype
+       later gets it in the first declaration too, and the calls in between go through the
+       type that it has there, `((int (*)())f)(40, 2)` (§6.7.6.3p14, §6.5.2.2p6, §6.3.2.3p8).
+       Not where it is more than called before, where the types of its parameters are not
+       their own promotions or name something that is declared later, nor where a function
+       with such a call declares a name of the return type again. The elaborator keeps the
+       call direct (`namesFn`), so that the safe profile and its bound take it.
      - `typeUnit`: a type name with a function or array declarator in a cast, `sizeof`,
        `_Alignof` or `_Generic`, as in `((void (*)(void))p)()`, gets a typedef name
        (§6.7.8p3), declared before the function. What the type names, an

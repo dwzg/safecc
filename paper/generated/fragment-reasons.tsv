@@ -82,6 +82,7 @@ tests/Run/init_nested.c	inside	inside	0
 tests/Run/init.c	inside	inside	0	
 tests/Run/kept_calls.c	inside	inside	0	
 tests/Run/kept_volatile.c	inside	inside	0	
+tests/Run/late_prototype.c	inside	inside	0	
 tests/Run/later_struct_used.c	lunit	decl:object-type	4	early : struct late*
 tests/Run/later_struct.c	inside	inside	0	
 tests/Run/long_double.c	lunit	expr:variadic-argument	60	condition: 1, <lit>, <lit>, 4, <lit>, <lit> [<lit> : long double]
@@ -812,6 +813,8 @@ tests/Run/ub/funtype_many.c	lunit	fun:more-than-8-params	3
 tests/Run/ub/funtype_variadic.c	lunit	decl:object-type	4	p : <type>*
 tests/Run/ub/funtype.c	inside	inside	0	
 tests/Run/ub/half_pointer.c	inside	inside	0	
+tests/Run/ub/late_prototype_count.c	inside	inside	0	
+tests/Run/ub/late_prototype.c	inside	inside	0	
 tests/Run/ub/literal.c	inside	inside	0	
 tests/Run/ub/loopuninit.c	inside	inside	0	
 tests/Run/ub/no_prototype_args.c	inside	inside	0	

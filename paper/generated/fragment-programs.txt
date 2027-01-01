@@ -66,6 +66,7 @@ tests/Run/init_nested.c
 tests/Run/init.c
 tests/Run/kept_calls.c
 tests/Run/kept_volatile.c
+tests/Run/late_prototype.c
 tests/Run/later_struct.c
 tests/Run/main_args.c
 tests/Run/misc.c
@@ -445,6 +446,8 @@ tests/Run/ub/divzero.c
 tests/Run/ub/function_address.c
 tests/Run/ub/funtype.c
 tests/Run/ub/half_pointer.c
+tests/Run/ub/late_prototype_count.c
+tests/Run/ub/late_prototype.c
 tests/Run/ub/literal.c
 tests/Run/ub/loopuninit.c
 tests/Run/ub/no_prototype_args.c
