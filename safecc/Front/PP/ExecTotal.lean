@@ -613,9 +613,14 @@ theorem start_ok (t : Target) (path : String) :
       · exact ih (fun y hy => h1 y (List.mem_cons_of_mem _ hy)) h2
   refine key (l := predefined t) ?_ h
   intro x hx
-  simp only [predefined, List.mem_cons, List.not_mem_nil, or_false] at hx
-  rcases hx with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;>
-    exact ⟨by simp, by simp, by simp⟩
+  simp only [predefined, List.mem_append, List.mem_cons, List.not_mem_nil, or_false] at hx
+  rcases hx with hx | hx
+  · repeat' rcases hx with rfl | hx
+    all_goals first | exact ⟨by simp, by simp, by simp⟩ | (subst hx; exact ⟨by simp, by simp, by simp⟩)
+  · split at hx
+    · simp only [List.mem_cons, List.not_mem_nil, or_false] at hx
+      rcases hx with rfl | rfl <;> exact ⟨by simp, by simp, by simp⟩
+    · cases hx
 
 /-- **The preprocessor takes every file with a meaning** (C17 §5.1.1.2p1(1) to (4), §6.10). If the specification gives
 the file `path` with the text `src` the preprocessing tokens `out`, then `preprocess` gives these, or an error that is the

@@ -47,6 +47,10 @@ def rv32 := Target.rv32
 -- a quoted include, and the predefined macros
 #guard pp rv64 "#include \"inc.h\"\nI __riscv_xlen\n" = some ["7", "64"]
 #guard pp rv32 "__riscv_xlen __STDC_HOSTED__ __STDC__\n" = some ["32", "0", "1"]
+-- what gcc and clang define, for the data model
+#guard pp rv64 "__LP64__ _LP64 __SIZEOF_POINTER__ __SIZEOF_LONG__ __BYTE_ORDER__\n" = some ["1", "1", "8", "8", "1234"]
+#guard pp rv32 "__LP64__ _LP64 __SIZEOF_POINTER__ __SIZEOF_LONG__\n" = some ["__LP64__", "_LP64", "4", "4"]
+#guard pp rv32 "#include <stdio.h>\n" = none
 #guard pp rv64 "#include <stdio.h>\n" = none
 -- constraint violations (§6.10.3p2–p6, §6.10.3.2p1, §6.10.3.3p1, §6.10.8p2)
 #guard pp rv64 "#define A 1\n#define A 2\n" = none

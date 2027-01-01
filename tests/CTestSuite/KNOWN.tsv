@@ -1,0 +1,25 @@
+# The programs of c-testsuite that do not give the expected result with safecc on
+# both targets, and why (scripts/difftest-c-testsuite.py). The groups: invalid
+# (not a program of C17, or undefined), optional (a feature that C17 6.10.8.3 lets an
+# implementation leave out), library (needs more of the library than the stand-in
+# has), choice (C17 leaves it to the implementation). "gcc" says that gcc 14 rejects
+# it too, with -std=c17 -pedantic-errors.
+# file	verdict	group	reason
+00025.c	rejected	invalid	declares strlen with another type than the library (7.1.4p2, 6.2.7p2)
+00095.c	rejected	invalid	a pointer to a function returned as void * (6.5.16.1p1), gcc
+00143.c	rejected	invalid	the file does not end in a new-line (5.1.1.2p1(2)); gcc takes it
+00144.c	rejected	invalid	assigns a const void * to a void * (6.5.16.1p1), gcc
+00162.c	rejected	optional	[*] in a parameter: variable length arrays
+00170.c	rejected	invalid	an enumeration named before its definition (6.7.2.3p3), gcc
+00174.c	rejected	library	<math.h>
+00187.c	rejected	library	fopen, fread and others
+00206.c	exit 1	choice	#pragma push_macro, which safecc does not know and ignores (6.10.6p1)
+00207.c	rejected	optional	variable length arrays
+00209.c	rejected	invalid	an enumeration named before its definition (6.7.2.3p3), gcc
+00210.c	rejected	invalid	__attribute__, and pointers to functions as void *, gcc
+00212.c	ok, exit 1	choice	on RV32 wants __ILP32__, which gcc does not define for RV32 either
+00213.c	rejected	invalid	statement expressions, gcc
+00214.c	rejected	invalid	statement expressions, gcc
+00216.c	rejected	invalid	a structure without members, gcc
+00218.c	exit 1	choice	wants an enumeration to be compatible with an unsigned type; it is int here (6.7.2.2p4)
+00220.c	rejected	library	<wchar.h>

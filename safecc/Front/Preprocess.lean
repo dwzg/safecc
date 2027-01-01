@@ -34,7 +34,8 @@ other files, which go through phases 1 to 4 in turn.
   `__STDC_HOSTED__` (0: freestanding), `__STDC_VERSION__`, `__DATE__` and
   `__TIME__` (a fixed date and time: the translator has no clock, which
   §6.10.8.1 allows), the conditional feature macros of §6.10.8.3 for
-  what safecc lacks, `__riscv` and `__riscv_xlen`, and `__safecc__`.
+  what safecc lacks, `__riscv` and `__riscv_xlen`, `__safecc__`, and of those
+  that gcc and clang define the ones on the sizes of types and the order of bytes.
 * **Files.** `preprocess` reads files through a function in any monad,
   so the library does no I/O; `#include <...>` finds the freestanding
   headers (`safecc.Front.builtinHeader`), `#include "..."` the file
@@ -674,7 +675,9 @@ def includeName (env : Env) (n : Nat) (l : Line) (args : List Tok) : Except Stri
       | .ok (some r) => .ok r
       | .ok none => .error "preprocess: #include without a header name (C17 6.10.2)"
 
-/-- The predefined macros of §6.10.8 for target `t`. -/
+/-- The predefined macros of §6.10.8 for target `t`. Beside those of the standard, they are names that
+programs test which are written for gcc and clang, with the values that gcc gives them for the same
+data model: the names are reserved (§7.1.3p1). -/
 def predefined (t : Target) : List (String × Macro) :=
   let obj (s : String) (k : Kind) : Macro := { params := none, variadic := false, body := [{ kind := k, s }] }
   [("__STDC__", obj "1" .ppNumber), ("__STDC_HOSTED__", obj "0" .ppNumber),
@@ -684,7 +687,16 @@ def predefined (t : Target) : List (String × Macro) :=
    ("__STDC_NO_ATOMICS__", obj "1" .ppNumber), ("__STDC_NO_COMPLEX__", obj "1" .ppNumber),
    ("__STDC_NO_THREADS__", obj "1" .ppNumber), ("__STDC_NO_VLA__", obj "1" .ppNumber),
    ("__riscv", obj "1" .ppNumber), ("__riscv_xlen", obj (toString t.xlen) .ppNumber),
-   ("__safecc__", obj "1" .ppNumber)]
+   ("__safecc__", obj "1" .ppNumber),
+   ("__CHAR_BIT__", obj "8" .ppNumber),
+   ("__SIZEOF_SHORT__", obj (toString (t.dataModel.sizeOf .short)) .ppNumber),
+   ("__SIZEOF_INT__", obj (toString (t.dataModel.sizeOf .int)) .ppNumber),
+   ("__SIZEOF_LONG__", obj (toString (t.dataModel.sizeOf .long)) .ppNumber),
+   ("__SIZEOF_LONG_LONG__", obj (toString (t.dataModel.sizeOf .llong)) .ppNumber),
+   ("__SIZEOF_POINTER__", obj (toString t.dataModel.sizeofPointer) .ppNumber),
+   ("__ORDER_LITTLE_ENDIAN__", obj "1234" .ppNumber), ("__ORDER_BIG_ENDIAN__", obj "4321" .ppNumber),
+   ("__BYTE_ORDER__", obj "1234" .ppNumber)] ++
+  if t.dataModel.sizeOf .long = 8 then [("_LP64", obj "1" .ppNumber), ("__LP64__", obj "1" .ppNumber)] else []
 
 /-- The names a program must not define or undefine (§6.10.8p2): `defined`
 and those of §6.10.8.1 to §6.10.8.3, also the ones that safecc does not

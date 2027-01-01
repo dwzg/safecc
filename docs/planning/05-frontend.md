@@ -57,7 +57,9 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
      and `__TIME__` (fixed, so builds are reproducible),
      `__STDC_UTF_16__`, `__STDC_UTF_32__`, the `__STDC_NO_*__` macros
      for atomics, complex, threads and VLAs, `__riscv` and
-     `__riscv_xlen`, and `__safecc__`.
+     `__riscv_xlen`, `__safecc__`, and of what gcc and clang define
+     `__CHAR_BIT__`, `__SIZEOF_SHORT__` to `__SIZEOF_POINTER__`,
+     `__BYTE_ORDER__` with its two values, and `__LP64__` and `_LP64` on RV64.
    - *Headers.* The freestanding headers of §4p6 (`<float.h>`,
      `<iso646.h>`, `<limits.h>`, `<stdalign.h>`, `<stdarg.h>`,
      `<stdbool.h>`, `<stddef.h>`, `<stdint.h>`, `<stdnoreturn.h>`) are
