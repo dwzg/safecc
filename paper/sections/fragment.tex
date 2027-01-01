@@ -33,7 +33,7 @@ Expressions & Integer and pointer arithmetic, comparisons, \lean{&},
   expressions as the elaborator folds them, with \lean{sizeof} of what is
   in scope and, in static assertions, enumerators and array sizes, with
   \lean{offsetof}, which may also stand in evaluated expressions and in static initializers.\\
-Calls & Functions with prototypes, or defined with an identifier list and called with arguments of the types of the
+Calls & Functions with prototypes, or defined with an empty list, or with an identifier list and called with arguments of the types of the
   parameters, returning an integer, a pointer, a
   structure or union, or \lean{void}, with arguments in registers and
   structures and unions passed by value; recursion and mutual recursion
@@ -56,8 +56,9 @@ Pointers to functions & A function's name and \lean{&} of it as values,
   typedef names of function types and of pointers to them; calls through
   any expression of such a type, undefined where the pointer is null or
   the function does not have the type of the call (§6.5.2.2p9); types without a prototype, \lean{T (*)()},
-  with calls without arguments (§6.5.2.2p6). Outside:
-  calls with arguments through such a type, types with \lean{...}, \lean{&*f}, \lean{*f} in
+  with calls without arguments (§6.5.2.2p6), and the functions defined as \lean{T f() \{...\}}, which have such a type
+  unless another declaration gives a prototype (§6.2.7p3). Outside:
+  calls with arguments through such a type, parameters declared as \lean{T f()} and functions that return a pointer of such a type, types with \lean{...}, \lean{&*f}, \lean{*f} in
   a constant initializer.\\
 Volatile objects & Of integer, pointer or floating type: at file scope,
   \lean{static}, automatic, members, elements, and through pointers; and the registers of devices, of
@@ -128,8 +129,7 @@ Front-end corners & Alignment specifiers of automatic objects in the declaration
   functions declared again with such types;
   generic selections that give a structure value, those whose type names have
   function or array declarators, and those in other constant expressions than
-  the row above names; functions defined without a prototype and used as values, or
-  called with arguments, but for those defined with an identifier list that
+  the row above names; functions defined with an identifier list, but for those that
   \cref{sec:elaborator} describes; functions
   declared and not defined in the unit, but used in it; \lean{main} called by the
   program.\\

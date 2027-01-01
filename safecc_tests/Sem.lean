@@ -702,8 +702,8 @@ def tIP : CType := .pointer {} (.int .int)
 def σf : PEnv :=
   { σp with
     ids := fun y =>
-      if y == "add" then some (.fn "add" (.int .int) [.int .int, .int .int])
-      else if y == "at" then some (.fn "at" (.pointer {} (.int .int)) [.pointer {} (.int .int)])
+      if y == "add" then some (.fn "add" (.int .int) [.int .int, .int .int] false)
+      else if y == "at" then some (.fn "at" (.pointer {} (.int .int)) [.pointer {} (.int .int)] false)
       else σp.ids y
     call := fun g vs m => match g, vs with
       | "add", [.int x, .int y] => .ok (some (.int (x + y)), m)
@@ -1907,8 +1907,8 @@ example : ∃ m', LRun dm σp sm.1 (.compound [.decl 1 (.decl [.prim "char"]
 def σv : PEnv :=
   { σf with
     ids := fun y =>
-      if y == "clr" then some (.fn "clr" .void [])
-      else if y == "nov" then some (.fn "nov" (.int .int) [])
+      if y == "clr" then some (.fn "clr" .void [] false)
+      else if y == "nov" then some (.fn "nov" (.int .int) [] false)
       else σf.ids y
     call := fun g vs m => match g, vs with
       | "clr", [] => .ok (none, m)
@@ -4398,8 +4398,7 @@ int main(void) { int (*f)(int, int) = add; int (*const k)(void) = one; void (*s)
 #guard bothReject "int f(void) { return 1; } int main(void) { int (*const g)(void) = f; g = f; return 0; }"
 #guard bothReject "int f(void) { return 1; } int main(void) { int (*g)(int) = f; return 0; }"
 #guard bothReject "typedef int (*op)(int); int f(void) { return 1; } int main(void) { op g; g = f; return 0; }"
--- without a prototype, or with `, ...`, the pointer is outside
-#guard lunitOf "int f() { return 1; } int main(void) { int (*g)() = f; return g(); }" == none
+-- with `, ...`, the pointer is outside
 #guard lunitOf "int main(void) { int (*g)(int, ...) = 0; return !g; }" == none
 
 /-! ## Typedef names of function types (§6.7.8p3) -/
@@ -5450,7 +5449,7 @@ def callAsgs : List (String × Int) := [
 -- change `a[0]` to 10, `p` to `a`, and `d` to 10.0
 def σg (σ : PEnv) (q : Pointer) (bs : List MemByte) : PEnv :=
   { σ with
-    ids := fun y => if y == "chg" then some (.fn "chg" (.int .int) []) else σ.ids y
+    ids := fun y => if y == "chg" then some (.fn "chg" (.int .int) [] false) else σ.ids y
     call := fun _ _ m => match m.storeBytes q bs bs.length with
       | .ok m => .ok (some (.int 1), m)
       | .error u => .error (.ub u) }
@@ -6921,11 +6920,8 @@ def deepUnit (n : Nat) : Ast.TransUnit :=
     [.stmt 2 (.expr (some (n.repeat Ast.Expr.paren (.ident "f"))))]]
 -- 17 levels of the tree for each pair of parentheses
 #guard Ast.fitsUnit (deepUnit 3) && Ast.fitsUnit (deepUnit 3) 76 && !Ast.fitsUnit (deepUnit 3) 75 && !Ast.fitsUnit (deepUnit 4) 92
--- `f` is mentioned, so only `g` is written with `(void)`, at whatever depth it is mentioned
-#guard Ast.voidFns (deepUnit 0) == ["g"] && Ast.voidFns (deepUnit 40) == ["g"]
-#guard (Ast.voidUnit (deepUnit 3)).filterMap Ast.ExtDecl.noPars == [(true, "f", false), (true, "g", true)]
 
-/-! ## Functions defined with an empty list (§6.7.6.3p14, `Ast.voidUnit`) -/
+/-! ## Functions defined with an empty list (§6.7.6.3p14, `lvoidPars`, `lcompV`) -/
 
 -- a function without parameters, declared with an empty list or `(void)` and only called without arguments
 #guard inRun "int f() { return 3; } int main() { return f() - 3; }" 0
@@ -6938,10 +6934,17 @@ def deepUnit (n : Nat) : Ast.TransUnit :=
 #guard coreRunF "int f() { return 1; } int main(void) { return f(1); }" == none
 #guard outRun "int f() { return 1; } int main(void) { if (0) f(1); return f(); }" 1
 -- its type can be seen where it is a value or an operand (§6.3.2.1p4, §6.5.1.1p2)
-#guard outRun "int f() { return 1; } int main(void) { int (*p)() = f; return p(); }" 1
-#guard outRun "int f() { return 1; } int main(void) { int (*p)(void); p = f; return p(); }" 1
-#guard outRun "int f() { return 1; } int main(void) { return (&f)(); }" 1
-#guard outRun "int f() { return 1; } int main(void) { return _Generic(f, int (*)(void): 2, default: 1); }" 2
+#guard inRun "int f() { return 1; } int main(void) { int (*p)() = f; return p(); }" 1
+#guard inRun "int f() { return 1; } int main(void) { int (*p)(void); p = f; return p(); }" 1
+#guard inRun "int f() { return 1; } int main(void) { return (&f)(); }" 1
+#guard inRun "int f() { return 1; } int main(void) { return _Generic(f, int (*)(void): 2, default: 1); }" 2
+-- the composite type with another declaration in scope has a prototype (§6.2.7p3, p4, `lcompV`)
+#guard inRun "int f() { return 1; } int main(void) { return _Generic(f, int (*)(int): 2, default: 1); }" 2
+#guard inRun "int f() { return 1; } int f(void); int main(void) { return _Generic(f, int (*)(int): 2, default: 1); }" 1
+#guard inRun "int f(void); int f() { return _Generic(f, int (*)(int): 2, default: 1); } int main(void) { return f(); }" 1
+#guard inRun "int f(); int g(void) { return _Generic(f, int (*)(int): 2, default: 1); } int f(void) { return 0; } int main(void) { return g(); }" 2
+-- a call through a pointer with a parameter is undefined (§6.5.2.2p6)
+#guard coreRunF "int f() { return 1; } int main(void) { int (*p)(int) = f; return p(1); }" == none
 -- in the compatibility with another declaration (§6.7.6.3p15)
 #guard outRun "int f(); int f(int a) { return a; } int main(void) { return f(3); }" 3
 #guard (lunitOf "int f(int); int f() { return 1; } int main(void) { return 0; }").isNone
@@ -6949,14 +6952,11 @@ def deepUnit (n : Nat) : Ast.TransUnit :=
 -- a declaration in a block, and a name that is also that of a parameter or a member
 #guard outRun "int main(void) { int f(); return f(); } int f() { return 4; }" 4
 #guard outRun "int f() { return 4; } int main(void) { extern int f(void); return f(); }" 4
-#guard outRun "int f() { return 1; } int g(int f) { return f; } int main(void) { return g(f()); }" 1
-#guard outRun "struct s { int f; }; int f() { return 1; } int main(void) { struct s x = {2}; return f() + x.f; }" 3
--- a unit without such functions is its own rewriting, one with them is not
-#guard match Id.run (safecc.Front.parseFile Target.rv64 (fun _ => (none : Option String)) "main.c" "int f(); int f(int a) { return a; } int main(void) { return f(3); }\n") with
-  | .ok tu => Ast.voidFns tu == [] && Ast.plainUnit tu
-  | .error _ => false
-#guard match Id.run (safecc.Front.parseFile Target.rv64 (fun _ => (none : Option String)) "main.c" "int f(); int g(); int f(void) { return 1; } int main() { return f(); }\n") with
-  | .ok tu => Ast.voidFns tu == ["f", "main"] && !Ast.plainUnit tu
+#guard inRun "int f() { return 1; } int g(int f) { return f; } int main(void) { return g(f()); }" 1
+#guard inRun "struct s { int f; }; int f() { return 1; } int main(void) { struct s x = {2}; return f() + x.f; }" 3
+-- a unit with such functions is its own rewriting
+#guard match Id.run (safecc.Front.parseFile Target.rv64 (fun _ => (none : Option String)) "main.c" "int f(); int g(); int f(void) { return g(); } int g() { return 1; } int main() { return f(); }\n") with
+  | .ok tu => Ast.plainUnit tu
   | .error _ => false
 
 /-! ## Declarators of any form (§6.7.6, `ldcl`, `Ast.parenUnit`) -/

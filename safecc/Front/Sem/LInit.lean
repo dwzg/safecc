@@ -506,7 +506,7 @@ theorem lcrun_ok (hs : PSane dm) {m : Mem} (hm : LMemOk dm ptrs tab fns m) (hf :
     · -- a function designator (§6.3.2.1p4)
       simp only [Option.some.injEq] at h
       subst h
-      obtain ⟨i, a, ha, hk⟩ := hm.2.1 _ (hf x _ _ _ hx)
+      obtain ⟨i, a, ha, hk⟩ := hm.2.1 _ (hf x _ _ _ _ hx)
       obtain ⟨p, hp⟩ := fnAtFrom_of 0 ha hk
       exact ⟨.ptr p, by simp only [qrun, hr, Bool.false_eq_true, ↓reduceIte, hx, fnAt, hp]; rfl, p, rfl⟩
   | .string tk, w, h => by
@@ -1501,7 +1501,7 @@ theorem linitObjs_init (hs : PSane dm) {frame : String → Nat} {tu : Ast.TransU
     · cases h2
   simp only [lunitOk, Bool.and_eq_true, List.all_eq_true] at hc
   obtain ⟨m1, h, -⟩ := linitObjs_prog hs os (LMemOk.init hi hz hos hx)
-    (fun o ho x g r ps hx => hfn g (hfs o ho x g r ps hx)) hc.2
+    (fun o ho x g r ps v hx => hfn g (hfs o ho x g r ps v hx)) hc.2
   exact ⟨m1, h⟩
 
 end

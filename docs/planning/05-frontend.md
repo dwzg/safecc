@@ -425,12 +425,6 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
      programs that a step would make valid but for a condition.
      - `parenUnit`: a declarator in parentheses is written without them where nothing changes how it binds
        (§6.7.6p6): `int (max)(int a, int b)`, `int (*p)`, not `int (*p)[3]`.
-     - `voidUnit`: `int f() {...}` is written `int f(void) {...}`: both define a function without parameters
-       (§6.7.6.3p14 and p10). Only the types differ, and a program can see that in a call with arguments (§6.5.2.2p2,
-       p6), in the compatibility with another declaration (§6.7.6.3p15), and where `f` is a value or an operand
-       (`p = f`, `_Generic`). So all other declarations of `f` in the unit have to be `f()` or `f(void)` at file scope, and
-       every other mention of `f` a call `f()`. A name that is also that of a parameter, a member or a label counts as a
-       mention, so such a function stays as it is.
      - `threadUnit`: `_Thread_local` is left out (§6.2.4p4: safecc has one
        thread), if all constraints hold that are on the specifier: §6.7.1p2 to
        p4, and that no initializer of an object with static or thread storage

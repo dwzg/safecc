@@ -72,8 +72,7 @@ The rewrites \lean{Ast.splitUnit} and \lean{Ast.unitDecls} & Give
   function, each value of a call of which a member is selected and the
   variable arguments of a call (\lean{Ast.nameUnit}), and the objects in which the
   implementation keeps addresses and values (\lean{Ast.keepUnit}), and write some declarations
-  in another way (\lean{Ast.threadUnit} and seven more steps; one of them, \lean{Ast.voidUnit}, writes
-  \lean{int main()} as \lean{int main(void)}), before both the
+  in another way (\lean{Ast.threadUnit} and eleven more steps), before both the
   elaborator and the semantics read the unit. That they preserve the meaning of C17 is
   argued in prose, not proved (\cref{sec:elaborator}).\\
 The surface semantics & It \emph{is} the specification of C source.
@@ -315,8 +314,7 @@ common type of \lean{long} and \lean{unsigned int}, the use of a dangling
 pointer in \lean{==}, octal escapes of two digits, the wrong type of a large
 decimal constant, a floating constant cut off instead of rounded,
 \lean{i + i++} without undefined behaviour, three rewrites of declarations
-that change the meaning (\cref{sec:elaborator}), a fourth that gives every function defined with \lean{()} a
-prototype, also where the program can see the difference (§6.7.6.3p14), two more after which a valid program
+that change the meaning (\cref{sec:elaborator}), two more after which a valid program
 is rejected (a function that the unit uses taken for one that is only declared, and a pointer moved behind a
 declaration that names it), two in the newest rewrites (the size of an array taken before a later declaration
 completes it, which accepts an invalid program, and a typedef name in a type name that keeps its meaning at file

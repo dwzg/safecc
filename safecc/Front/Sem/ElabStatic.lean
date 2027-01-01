@@ -95,8 +95,8 @@ theorem fcValG_ecs {σ : PEnv} {s : Elab.St} {ctx : Ctx Stmt} {env : C.Env} (ha 
           obtain ⟨core, q', st, hf, -⟩ := ha.obj x t q p hi
           rw [hf]; rfl
         | enumC v => rw [ha.enum x v hi]; rfl
-        | fn g r ps =>
-          obtain ⟨p, hf, -⟩ := ha.fn x g r ps hi
+        | fn g r ps v =>
+          obtain ⟨p, hf, -⟩ := ha.fn x g r ps v hi
           rw [hf]; rfl
         | _ => rw [hi] at h; cases h
     rw [hx]

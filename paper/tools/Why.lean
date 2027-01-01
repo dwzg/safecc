@@ -152,7 +152,7 @@ def exprCat (dm : DataModel) (σ : PEnv) : Ast.Expr → String × String
   | .call (.ident f) args =>
     match σ.ids f with
     | none => ("expr:call-undeclared", f)
-    | some (.fn _ r ts) =>
+    | some (.fn _ r ts _) =>
       if r == .void then ("expr:call-void-in-value-context", f)
       else if !scalarTy r then ("expr:call-returns-aggregate", f ++ " : " ++ ctyStr r)
       -- a call of a variadic function that `Ast.nameUnit` leaves alone
@@ -490,13 +490,14 @@ def unitWhy (dm : DataModel) (frame : String → Nat) (ptrs : String → Pointer
     match lprotoOf σ.stags σ.tds dcl with
     | some (x, ret, tys) =>
       if (σ.ids x).isNone && !lknown os x then
-        match lunitA dm frame ptrs (σ.bind x (.fn x ret tys)) os rest with
-        | none => unitWhy dm frame ptrs (σ.bind x (.fn x ret tys)) os rest
+        match lunitA dm frame ptrs (σ.bind x (.fn x ret tys (lcompV σ x (lnoProtoD dcl)))) os rest with
+        | none => unitWhy dm frame ptrs (σ.bind x (.fn x ret tys (lcompV σ x (lnoProtoD dcl)))) os rest
         | some r =>
           match r.1.lookup x with
           | some _ => { line := l, cat := "file:prototype-type-differs", detail := x }
           | none => { line := l, cat := "file:prototype-not-defined", detail := x }
-      else if ldeclared σ x ret tys then unitWhy dm frame ptrs σ os rest
+      else if ldeclared σ x ret tys then
+        unitWhy dm frame ptrs (σ.bind x (.fn x ret tys (lcompV σ x (lnoProtoD dcl)))) os rest
       else { line := l, cat := "file:prototype-redeclared", detail := x }
     | none =>
       match lfileDecl (lsizeT dm σ) σ.stags σ.tds dcl with
@@ -558,9 +559,9 @@ def unitWhy (dm : DataModel) (frame : String → Nat) (ptrs : String → Pointer
                     { line := l, cat := c, detail := s }
   | σ, os, .fn l specs d kr body :: rest =>
     if !kr.isEmpty then { line := l, cat := "fundef:old-style", detail := "" } else
-    match lfunDecl dm σ.ecs σ.stags σ.tds (lnoStatic specs) d with
+    match lfunDecl dm σ.ecs σ.stags σ.tds (lnoStatic specs) (lvoidPars d) with
     | some (x, ret, params, quals) =>
-      let σ' := σ.bind x (.fn x ret (params.map (·.2)))
+      let σ' := σ.bind x (.fn x ret (params.map (·.2)) (lcompV σ x (lnoProto d)))
       if !((σ.ids x).isNone && !lknown os x || ldeclared σ x ret (params.map (·.2))) then
         { line := l, cat := "fundef:redeclared", detail := x }
       else if implName x then { line := l, cat := "fundef:impl-name", detail := x }

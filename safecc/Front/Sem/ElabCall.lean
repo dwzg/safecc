@@ -97,13 +97,13 @@ theorem callForm_eq : ∀ {as : List Ast.Expr} {ps : List CType},
         cases a <;> first | rfl | cases this
       simp [callForm, hp, ht, h1]
 
-/-- A call of a function with a prototype whose
+/-- A call of a function with a prototype, or of one without a prototype and without parameters (§6.5.2.2p6), whose
 arguments the psABI passes in registers, those after the named ones as one
 (`callForm`): the elaborator elaborates its arguments in order (`ArgsOf`) and gives the core call of the function
 (§6.5.2.2p1, p7). -/
 theorem elabExpr_call {n : Nat} {f : String} {args : List Ast.Expr} {core : Ident} {r : CType}
-    {ps : List CType} {s s' : Elab.St} {v : EV}
-    (hx : s.ids.findSome? (·.lookup f) = some (.func core (.function r ps false)))
+    {ps : List CType} {w : Bool} {s s' : Elab.St} {v : EV}
+    (hx : s.ids.findSome? (·.lookup f) = some (.func core (.function r ps w))) (hw : w = true → ps = [])
     (hr : reserved f = false) (hg : s.guard = false) (hlen : args.length = ps.length)
     (h8 : ps.length ≤ 8) (hcf : callForm args ps false = (args, ps, false))
     {g : Ast.Expr} (hf : (Ast.oldFn g).2 = .ident f) (he : elabExpr (n + 2) (.call g args) s = .ok (v, s')) :
@@ -111,7 +111,7 @@ theorem elabExpr_call {n : Nat} {f : String} {args : List Ast.Expr} {core : Iden
       v = { e := .call (coreFunType r (if (Ast.oldFn g).1 then named.map (·.1) else ps) false) (.funcAddr core)
               (named.map (·.2)), t := r } := by
   have hid : elabExpr (n + 1) (.ident f) s =
-      .ok ({ e := .funcAddr core, t := .function r ps false, fn := true },
+      .ok ({ e := .funcAddr core, t := .function r ps w, fn := true },
         { s with refs := core :: s.refs }) := by
     rw [elabExpr]
     split <;> rename_i h <;> try (cases h; done)
@@ -120,9 +120,9 @@ theorem elabExpr_call {n : Nat} {f : String} {args : List Ast.Expr} {core : Iden
     simp only [lookupId, bind, StateT.bind, Except.bind, get, getThe, MonadStateOf.get,
       StateT.get, pure, StateT.pure, Except.pure, hx, noteRef, modify, modifyGet,
       MonadStateOf.modifyGet, StateT.modifyGet]
-  have hrv : rval { e := .funcAddr core, t := .function r ps false, fn := true }
+  have hrv : rval { e := .funcAddr core, t := .function r ps w, fn := true }
       { s with refs := core :: s.refs } =
-      .ok ({ e := .funcAddr core, t := .pointer {} (.function r ps false) },
+      .ok ({ e := .funcAddr core, t := .pointer {} (.function r ps w) },
         { s with refs := core :: s.refs }) := by
     simp only [rval, ↓reduceIte, pure, StateT.pure, Except.pure]
   have ht : List.take ps.length args = args := List.take_of_length_le (by omega)
@@ -135,6 +135,29 @@ theorem elabExpr_call {n : Nat} {f : String} {args : List Ast.Expr} {core : Iden
   dsimp only at he
   rw [hrv] at he
   dsimp only at he
+  cases w with
+  | true =>
+    obtain rfl := hw rfl
+    obtain rfl : args = [] := List.eq_nil_of_length_eq_zero (by simpa using hlen)
+    have hcf : callForm [] [] true = ([], [], true) := rfl
+    have hb : hasBlock [] false = false := rfl
+    generalize hs1 : { s with refs := core :: s.refs } = s1 at he ⊢
+    have hg1 : s1.guard = false := by rw [← hs1]; exact hg
+    have ha : elabArgs (n + 1) (Ast.oldFn g).1 [] [] 1 s1 = .ok ([], s1) := by
+      rw [elabArgs]
+      · rfl
+      · intro h; cases h
+    have ht' : elabTrailing (n + 1) [] s1 = .ok ([], s1) := by
+      rw [elabTrailing]
+      · rfl
+      · intro h; cases h
+    simp only [hcf, List.take_nil, List.length_nil, Nat.lt_irrefl, ↓reduceIte] at he
+    simp only [StateT.bind, StateT.get, StateT.pure, pure, Except.pure, hg1, ha, ht', hb, List.isEmpty_nil,
+      List.drop_nil, List.map_nil, ite_self, Bool.false_and, Bool.and_false, Bool.not_true, Bool.not_false,
+      Bool.and_self, Bool.false_eq_true, ↓reduceIte, bind, Except.bind, Except.ok.injEq, Prod.mk.injEq] at he
+    obtain ⟨rfl, rfl⟩ := he
+    exact ⟨[], elabArgs_ok (N := n + 2) [] [] (n + 1) 1 s1 s1 [] (by omega) ha, by simp⟩
+  | false =>
   simp only [hcf, hl, ↓reduceIte, ht] at he
   generalize hs1 : { s with refs := core :: s.refs } = s1 at he ⊢
   have hg1 : s1.guard = false := by rw [← hs1]; exact hg

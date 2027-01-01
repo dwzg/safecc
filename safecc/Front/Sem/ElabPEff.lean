@@ -222,12 +222,12 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
           exact ⟨PKeeps.refl _, rfl, rfl, rfl, rfl, (QR.const hc hin).mono fun m _ u m' fp hu => by
             simp [qrun, hres, hσ, pure, Except.pure] at hu ⊢; exact ⟨hu.1, hu.2.1⟩⟩
         · cases ht
-      | fn g r ps =>
+      | fn g r ps w =>
         -- a function designator (§6.3.2.1p4)
         simp only [hσ] at ht
         split at ht
         · cases ht
-          obtain ⟨p, hx, -, -, -⟩ := ha.fn x g r ps hσ
+          obtain ⟨p, hx, -, -, -⟩ := ha.fn x g r ps w hσ
           rw [hx] at he
           simp only [noteRef, StateT.bind, modify, modifyGet, MonadStateOf.modifyGet,
             StateT.modifyGet, StateT.pure, pure, Except.pure, bind, Except.bind] at he
@@ -1138,12 +1138,12 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
         cases ht
         simp only [Bool.and_eq_true] at hb
         obtain ⟨⟨-, hpt⟩, hqa⟩ := hb
-        obtain ⟨x, hfx, hr, hσ⟩ := fnId_some hf
-        obtain ⟨p, hx, h8, hp, hcall⟩ := ha.fn x g r ps hσ
+        obtain ⟨x, _, hfx, hr, hσ⟩ := fnId_some hf
+        obtain ⟨p, hx, ⟨h8, hw⟩, hp, hcall⟩ := ha.fn x g r ps _ hσ
         generalize hcore : g = core at hx hp
         rw [ha.dm] at hcall
         obtain ⟨named, hargs, rfl⟩ :=
-          elabExpr_call hx hr ha.guard (qtyArgs_length args ps hqa) h8 (qtyArgs_callForm hqa h8) hfx he
+          elabExpr_call hx hw hr ha.guard (qtyArgs_length args ps hqa) h8 (qtyArgs_callForm hqa h8) hfx he
         have k0 : PKeeps s { s with refs := core :: s.refs } :=
           ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, fun _ h => h, fun _ h => h, rfl, rfl⟩
         obtain ⟨k1, hes, hQ⟩ := argsOf_qargsB hs hc ih args ps 1 _ s' named (ha.keep k0) hqa

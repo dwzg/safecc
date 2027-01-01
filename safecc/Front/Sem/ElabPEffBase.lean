@@ -498,8 +498,8 @@ theorem elabExpr_fnDes {s s' : Elab.St} {v : EV} (ha : PAgrees dm σ s ctx env) 
     · cases h
     rename_i hr
     split at h
-    · rename_i g r ps hσ
-      obtain ⟨p, hx, -⟩ := ha.fn x g r ps hσ
+    · rename_i g r ps w hσ
+      obtain ⟨p, hx, -⟩ := ha.fn x g r ps w hσ
       cases n with
       | zero => rw [elabExpr] at he; exact absurd he err_ok
       | succ n =>
@@ -8013,7 +8013,7 @@ theorem argsOf_qargsB (hs : PSane dm) (hc : ctx.dm = dm) {N : Nat} {o : Bool}
 /-- The function an identifier that is not reserved denotes. -/
 theorem fnId_some {f : Ast.Expr} {g : String} {r : CType} {ps : List CType}
     (h : fnId σ f = some (g, r, ps)) :
-    ∃ x, (Ast.oldFn f).2 = .ident x ∧ reserved x = false ∧ σ.ids x = some (.fn g r ps) := by
+    ∃ x v, (Ast.oldFn f).2 = .ident x ∧ reserved x = false ∧ σ.ids x = some (.fn g r ps v) := by
   unfold fnId at h
   split at h
   · rename_i x hx0
@@ -8023,7 +8023,7 @@ theorem fnId_some {f : Ast.Expr} {g : String} {r : CType} {ps : List CType}
     split at h
     · rename_i hσ
       cases h
-      exact ⟨x, hx0, by simpa using hr, hσ⟩
+      exact ⟨x, _, hx0, by simpa using hr, hσ⟩
     · cases h
   · cases h
 
@@ -8176,12 +8176,12 @@ theorem elab_callT (hs : PSane dm) (hc : ctx.dm = dm) {N : Nat} (ih : ElabBelow 
       | ok x => rw [elabExpr] at h0; exact absurd h0 err_ok
     | n + 2, _ => exact ⟨n, rfl⟩
   rcases discOk_call hok with ⟨g, r, ps, hf, hpt, hqa⟩ | ⟨hf, c, pq, r, ps, w, hq, hvt, hobj, hqa⟩
-  · obtain ⟨x, hfx, hr, hσ⟩ := fnId_some hf
-    obtain ⟨p, hx, h8, hp, hcall⟩ := ha.fn x g r ps hσ
+  · obtain ⟨x, _, hfx, hr, hσ⟩ := fnId_some hf
+    obtain ⟨p, hx, ⟨h8, hw⟩, hp, hcall⟩ := ha.fn x g r ps _ hσ
     generalize hcore : g = core at hx hp
     rw [ha.dm] at hcall
     obtain ⟨named, hargs, rfl⟩ :=
-      elabExpr_call hx hr ha.guard (qtyArgs_length args ps hqa) h8 (qtyArgs_callForm hqa h8) hfx h1
+      elabExpr_call hx hw hr ha.guard (qtyArgs_length args ps hqa) h8 (qtyArgs_callForm hqa h8) hfx h1
     rw [rval_plain rfl rfl, Except.ok.injEq, Prod.mk.injEq] at h2
     obtain ⟨rfl, rfl⟩ := h2
     have k0 : PKeeps s { s with refs := core :: s.refs } :=

@@ -805,11 +805,19 @@ edit safecc/Front/Sem/VolBit.lean
 
 mutant spec-void-anywhere
 kind spec
-what a function that is defined with () gets a prototype also where the program can see the difference (§6.7.6.3p14, §6.5.2.2p6)
-follow the elaborator and the semantics read the same rewritten unit: a program that is right is rejected, as if (0) f(1), or _Generic selects by another type
-edit safecc/Front/Rewrite.lean
--    fs.filter (!xs.contains ·)
-+    fs.filter fun f => xs.contains f || true
+what a function that is defined with () gets a prototype also where the program can see the difference (§6.7.6.3p14, §6.5.1.1p2)
+follow the elaborator reads the declarator for itself (`noProto`)
+edit safecc/Front/Sem/Fun.lean
+-  | .mk _ (.func (.ident _) [] false) | .mk _ (.func (.paren (.mk _ (.func (.ident _) [] false))) _ _) => true
++  | .mk _ (.func (.ident _) [] false) | .mk _ (.func (.paren (.mk _ (.func (.ident _) [] false))) _ _) => false
+
+mutant spec-composite-last
+kind spec
+what a declaration with () after one with a prototype takes the prototype away (§6.2.7p3, §6.7.6.3p15)
+follow the elaborator has the composite type of its own (`compositeTy`)
+edit safecc/Front/Sem/Fun.lean
+-  | some (.fn _ _ _ w) => w && v
++  | some (.fn _ _ _ _) => v
 
 mutant spec-value-missed
 kind spec

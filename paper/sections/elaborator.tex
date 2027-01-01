@@ -112,17 +112,13 @@ rewrite keeps the meaning is argued in prose
 (\lean{safecc/Front/NameLits.lean}), and it is part of the trusted base.
 The definitions of these rewrites are in the statement lock.
 
-\paragraph{Declarations written in another way.} Eleven more steps of
+\paragraph{Declarations written in another way.} Twelve more steps of
 \lean{unitDecls} write declarations in a way that the elaborator and the
 semantics already know (\lean{safecc/Front/Rewrite.lean} and
 \lean{NameLits.lean}):
 \begin{itemize}
 \item \lean{parenUnit} leaves out parentheses around declarators that say nothing, as in
   \lean{int (max)(int a, int b)} (§6.7.6p6);
-\item \lean{voidUnit} writes \lean{int f() \{...\}} as \lean{int f(void) \{...\}}: both define a function
-  without parameters (§6.7.6.3p10, p14). The types differ, as only the second is a prototype. So this is done
-  only where the unit declares \lean{f} nowhere else but as \lean{f()} or \lean{f(void)}, at file scope, and uses it in calls
-  without arguments only;
 \item \lean{threadUnit} leaves out \lean{_Thread_local}, as a program of
   safecc has one thread (§6.2.4p4), if the constraints on it hold (§6.7.1p2 to
   p4);
@@ -164,6 +160,11 @@ declaration that does not meet them stays as it is, outside the fragment; a
 parameter whose address is taken is not packed. What is proved is where the
 steps do not matter: a unit without these constructs is left alone by them
 (\lean{unitDecls_plain}). That holds for all \heldBothAll{} held-out programs.
+
+A step can go away when the semantics learns the construct. Until 2027-01-01 one more wrote
+\lean{int f() \{...\}} as \lean{int f(void) \{...\}}, where the unit could not see that only the second is a
+prototype (§6.7.6.3p14). Now the semantics knows functions without one, and that a second declaration can give them one
+(§6.2.7p3), and the elaborator is proved for both.
 
 An object that a block declares with \lean{static} is not rewritten. The
 surface semantics reads the declaration where it is (\lean{lstatItem}):

@@ -887,7 +887,7 @@ def fnId (f : Ast.Expr) : Option (String × CType × List CType) :=
   | .ident x =>
     if reserved x then none
     else match σ.ids x with
-      | some (.fn g r ps) => some (g, r, ps)
+      | some (.fn g r ps _) => some (g, r, ps)
       | _ => none
   | _ => none
 
@@ -1023,7 +1023,7 @@ def fnDes : Ast.Expr → Option (String × CType × List CType)
   | .ident x =>
     if reserved x then none
     else match σ.ids x with
-      | some (.fn g r ps) => some (g, r, ps)
+      | some (.fn g r ps _) => some (g, r, ps)
       | _ => none
   | .paren e => fnDes e
   | _ => none

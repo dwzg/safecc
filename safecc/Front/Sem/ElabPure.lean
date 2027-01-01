@@ -407,8 +407,8 @@ theorem elab_vol (hs : PSane dm) (hc : ctx.dm = dm) {N : Nat} (ih : ElabBelow dm
           rw [ha.enum x w hσ] at he
           simp only [StateT.pure, pure, Except.pure] at he
           cases he; rfl
-        | fn g r ps =>
-          obtain ⟨p, hx, -, -, -⟩ := ha.fn x g r ps hσ
+        | fn g r ps v =>
+          obtain ⟨p, hx, -, -, -⟩ := ha.fn x g r ps v hσ
           rw [hx] at he
           simp only [noteRef, StateT.bind, modify, modifyGet, MonadStateOf.modifyGet,
             StateT.modifyGet, StateT.pure, pure, Except.pure, bind, Except.bind] at he
@@ -1146,7 +1146,7 @@ theorem qrun_quiet : ∀ (e : Ast.Expr), quietE e = true → ∀ {c : Cl}, qty d
     split at h
     · cases h; exact ⟨rfl, fun _ _ => rfl⟩
     · cases h; exact ⟨rfl, fun _ _ => rfl⟩
-    · rename_i g _ _ _
+    · rename_i g _ _ _ _
       split at h
       · rename_i p hp
         cases h

@@ -2630,7 +2630,7 @@ theorem lunitA_call {C : (String → List SV → Mem → Except Err (Option SV �
       obtain ⟨o, items, c, -, he⟩ := lenumDecl_some he
       rw [lenumerators_call he, lenumerators_fst he]
       cases o <;> exact hσ
-    rcases lunitA_decl h with ⟨x, _, _, _, ⟨hx, -, h1, f, hl, -⟩ | ⟨_, _, h1⟩⟩ |
+    rcases lunitA_decl h with ⟨x, _, _, _, _, _, ⟨hx, -, h1, f, hl, -⟩ | ⟨_, h1⟩⟩ |
       ⟨σ1, x, t, c, init, ext, σ2, os2, hld, hd, h1⟩ | ⟨σ1, _, _, ht, h1⟩ |
       ⟨σ1, _, _, _, he, -, -, h1⟩ | ⟨x, t, c, _, _, _, _, _, hx, h1⟩ |
       ⟨σ1, x, t, c, _, _, _, _, _, htt, hx, h1⟩ |
@@ -2658,7 +2658,7 @@ theorem lunitA_call {C : (String → List SV → Mem → Except Err (Option SV �
     · obtain ⟨h2, h3⟩ := hobj hd hσ
       exact lunitA_call h1 h2 h3 o ho
   | σ, _, .fn .. :: _, _, _, h, hσ, hos, o, ho => by
-    obtain ⟨_, x, ret, params, cs, _, _, _, _, _, h1, _, rfl, -⟩ := lunitA_fn h
+    obtain ⟨_, x, ret, params, cs, _, _, _, _, _, _, _, h1, _, rfl, -⟩ := lunitA_fn h
     refine lunitA_call h1 hσ (fun p hp => ?_) o ho
     rcases List.mem_append.1 hp with hp | hp
     · exact hos p hp

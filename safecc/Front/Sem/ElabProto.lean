@@ -54,27 +54,54 @@ theorem fnPtrElab_ok : FnPtrElab := by
 
 /-- The elaborator on the declarator of a declaration of a function of the
 fragment (`ProtoAs`): the identifier and the function type, from the type
-the specifiers name. -/
+the specifiers name; with an empty list it has no prototype (`lnoProto`), and there are no parameter types. -/
 theorem ProtoAs.elab {st : String → Option (CompositeKind × String)}
     {td : String → Option (CType × Qual)} {specs : List Ast.Spec} {d : Ast.Declarator}
     {x : String} {r : CType} {tys : List CType} (h : ProtoAs st td specs d x r tys) :
-    ∃ ps t0 c0, Sem.lbaseP st td (lnoStatic specs) ps = some (t0, c0) ∧
+    (lnoProto d = true → tys = []) ∧ ∃ ps t0 c0, Sem.lbaseP st td (lnoStatic specs) ps = some (t0, c0) ∧
       ∀ n s di s', TagsOk st s → TdOk td s.ids →
         elabDeclarator n { ty := t0, const := c0.const, volatile := c0.volatile } d s = .ok (di, s') →
-        s' = s ∧ di.name = some x ∧ di.ty = { ty := .function r tys false } ∧ di.counts = [] := by
+        s' = s ∧ di.name = some x ∧ di.ty = { ty := .function r tys (lnoProto d) } ∧ di.counts = [] := by
   rcases h with h | ⟨rfl, hb⟩ | h
-  · obtain ⟨ptrs, pps, va, ts, t0, c0, rfl, hb, hpt, hps, hva, rfl, rfl⟩ := lprotoDecl_some h
+  · obtain ⟨ptrs, pps, va, ts, t0, c0, he, hb, hpt, hps, hva, rfl, rfl⟩ := lprotoDecl_some h
     obtain ⟨ps, hb'⟩ := hb.lbaseP
-    exact ⟨ps, t0, c0, hb', fun n s di s' ht htd h1 => elabDeclarator_proto htd.shape (hb.baseTy htd.shape) hpt hps hva ht htd h1⟩
-  · refine ⟨[], _, _, hb, fun n s di s' _ _ h1 => ?_⟩
+    rcases lvoidPars_cases d with ⟨e1, e2⟩ | ⟨e1, ptrs', x', rfl⟩ | ⟨e1, ptrs', qs, x', pps', va', rfl⟩
+    · rw [e2] at he
+      subst he
+      rw [e1]
+      exact ⟨fun h => (by cases h), ps, t0, c0, hb', fun n s di s' ht htd h1 =>
+        elabDeclarator_proto htd.shape (hb.baseTy htd.shape) hpt hps hva ht htd h1⟩
+    · simp only [lvoidPars, Ast.Declarator.mk.injEq, Ast.DirectDecl.func.injEq, Ast.DirectDecl.ident.injEq] at he
+      obtain ⟨rfl, rfl, rfl, rfl⟩ := he
+      obtain rfl : ts = [] := by simpa [lprotoParams] using hps.symm
+      refine ⟨fun _ => rfl, ps, t0, c0, hb', fun n s di s' _ htd h1 => ?_⟩
+      obtain ⟨rfl, rfl⟩ := elabDeclarator_fun0 (hb.baseTy htd.shape) hpt h1
+      exact ⟨rfl, rfl, rfl, rfl⟩
+    · simp [lvoidPars] at he
+  · refine ⟨fun h => (by cases h), [], _, _, hb, fun n s di s' _ _ h1 => ?_⟩
     obtain ⟨rfl, rfl⟩ := elabDeclarator_ldirect (ptrs := []) (sizeOk_lit s) rfl rfl h1
     exact ⟨rfl, rfl, rfl, rfl⟩
-  · obtain ⟨ptrs, q, qs, pps, pps', ft, rfl, hf, hqs, hps, rfl⟩ := lprotoFn_some h
-    obtain ⟨ps, t0, c0, hb, hD, hbt⟩ := elabDeclarator_retFn (q := q) (qs := qs)
-      (dd := .func (.ident x) pps false) hf
-    refine ⟨ps, t0, c0, hb, fun n s di s' ht htd h1 => ?_⟩
-    obtain ⟨n', h2⟩ := hD n s di s' ht htd h1
-    exact elabDeclarator_proto htd.shape hbt hqs hps rfl ht htd h2
+  · obtain ⟨ptrs, q, qs, pps, pps', ft, he, hf, hqs, hps, rfl⟩ := lprotoFn_some h
+    rcases lvoidPars_cases d with ⟨e1, e2⟩ | ⟨e1, ptrs', x', rfl⟩ | ⟨e1, ptrs', qs', x', pps'', va', rfl⟩
+    · rw [e2] at he
+      subst he
+      obtain ⟨ps, t0, c0, hb, hD, hbt⟩ := elabDeclarator_retFn (q := q) (qs := qs)
+        (dd := .func (.ident x) pps false) hf
+      rw [e1]
+      refine ⟨fun h => (by cases h), ps, t0, c0, hb, fun n s di s' ht htd h1 => ?_⟩
+      obtain ⟨n', h2⟩ := hD n s di s' ht htd h1
+      exact elabDeclarator_proto htd.shape hbt hqs hps rfl ht htd h2
+    · simp [lvoidPars] at he
+    · simp only [lvoidPars, Ast.Declarator.mk.injEq, Ast.DirectDecl.func.injEq, Ast.DirectDecl.paren.injEq,
+        Ast.DirectDecl.ident.injEq] at he
+      obtain ⟨rfl, ⟨rfl, rfl, rfl, -⟩, rfl, rfl⟩ := he
+      obtain rfl : tys = [] := by simpa [lprotoParams] using hps.symm
+      obtain ⟨ps, t0, c0, hb, hD, hbt⟩ := elabDeclarator_retFn (q := q) (qs := qs)
+        (dd := .func (.ident x') [] false) hf
+      refine ⟨fun _ => rfl, ps, t0, c0, hb, fun n s di s' ht htd h1 => ?_⟩
+      obtain ⟨n', h2⟩ := hD n s di s' ht htd h1
+      obtain ⟨rfl, rfl⟩ := elabDeclarator_fun0 hbt hqs h2
+      exact ⟨rfl, rfl, rfl, rfl⟩
 
 /-- The elaborator on a declaration of a function of the fragment at file
 scope that is not a definition (§6.7.6.3, §6.9): it records the linkage
@@ -83,18 +110,18 @@ function (`declareFun`, as `hln` and `hdf` say), and binds the
 identifier to the function (§6.2.1p4). -/
 theorem elabDecl_proto {st : String → Option (CompositeKind × String)}
     {td : String → Option (CType × Qual)} (hsh : TdShape td) {specs : List Ast.Spec}
-    {d : Ast.Declarator} {x : String} {ret : CType} {tys : List CType} {s s' : Elab.St}
+    {d : Ast.Declarator} {x : String} {ret : CType} {tys : List CType} {v : Bool} {s s' : Elab.St}
     {out : List Stmt} {lk : List (String × Ident × Bool)} {sigs : Array FunSig}
     (hd : ProtoAs st td specs d x ret tys) (ht : TagsOk st s)
     (htd : TdOk td s.ids) (hone : s.ids.length ≤ 1)
     (hln : ∀ c s2, linkName x (lstg specs) true s = .ok (c, s2) → c = x ∧ s2 = { s with links := lk })
-    (hdf : ∀ T s3, declareFun x x (.function ret tys false) false none true false false []
+    (hdf : ∀ T s3, declareFun x x (.function ret tys (lnoProto d)) false none true false false []
       { s with links := lk } = .ok (T, s3) →
-      T = .function ret tys false ∧ s3 = { s with links := lk, funSigs := sigs })
+      T = .function ret tys v ∧ s3 = { s with links := lk, funSigs := sigs })
     (h : elabDecl (.decl specs [⟨d, none⟩]) s = .ok (out, s')) :
     s' = { s with links := lk, funSigs := sigs,
-                  ids := bindIds s.ids x (.func x (.function ret tys false)) } := by
-  obtain ⟨ps0, t0, c0, hb0, hD⟩ := hd.elab
+                  ids := bindIds s.ids x (.func x (.function ret tys v)) } := by
+  obtain ⟨-, ps0, t0, c0, hb0, hD⟩ := hd.elab
   unfold elabDecl elabDeclarators at h
   simp only [bind, StateT.bind, Except.bind, atFileScope, get, getThe, MonadStateOf.get, StateT.get,
     pure, StateT.pure, Except.pure] at h
@@ -176,19 +203,29 @@ theorem declareFun_proto {x : String} {c : Ident} {ty : CType} {s s' : Elab.St} 
   exact ⟨rfl, rfl⟩
 
 /-- A declaration of a function `f` after another, or its definition
-(`dfn`): the type `ty`, and whether the function is defined (§6.9.1). -/
-def updSig (f : FunSig) (ty : CType) (dfn : Bool) : FunSig :=
-  { f with ty := ty, defined := f.defined || dfn, inlineOnly := false }
+(`dfn`): the type `ty`, whether the function is defined (§6.9.1), and the promoted types of the
+parameters of a definition without a prototype (`old`). -/
+def updSig (f : FunSig) (ty : CType) (dfn : Bool) (old : Option (List CType)) : FunSig :=
+  { f with ty := ty, defined := f.defined || dfn, old := f.old <|> old, inlineOnly := false }
+
+/-- The composite type of two types of a function that have the same return and parameter types, each with a prototype,
+or without one and with no parameter: it has a prototype if one of them has one (§6.2.7p3). -/
+theorem compositeTy_fn {r : CType} {ps : List CType} {w v : Bool} (hw : w = true → ps = []) :
+    compositeTy (.function r ps w) (.function r ps v) = .function r ps (w && v) := by
+  have h : ∀ ps : List CType, compositeTys ps ps = ps := compositeTys_self
+  cases w with
+  | false => cases v <;> cases ps <;> simp [compositeTy, compositeTy_self, h]
+  | true => obtain rfl := hw rfl; simp [compositeTy, compositeTy_self]
 
 /-- A declaration of a function, or its definition (`dfn`), after an
-earlier declaration in the translation unit of the same type with a
-prototype (§6.2.7p2, p3): the type stays, and the earlier declaration
-records whether the function is defined. -/
-theorem declareFun_old {x : String} {c : Ident} {ty : CType} {dfn : Bool} {s s' : Elab.St}
+earlier declaration in the translation unit of the same return and parameter types (§6.2.7p2, p3): the type is the
+composite type, and the earlier declaration records whether the function is defined. -/
+theorem declareFun_old {x : String} {c : Ident} {r : CType} {ps : List CType} {w v dfn : Bool} {s s' : Elab.St}
     {t : CType} {i : Nat} (ho : s.objIdx c = none) (hi : s.funIdx c = some i)
-    (hty : s.funSigs[i]!.ty = ty) (hp : isNoProto ty = false)
-    (h : declareFun x c ty dfn none true false false [] s = .ok (t, s')) :
-    t = ty ∧ s' = { s with funSigs := s.funSigs.set! i (updSig s.funSigs[i]! ty dfn) } := by
+    (hty : s.funSigs[i]!.ty = .function r ps w) (hw : w = true → ps = [])
+    (h : declareFun x c (.function r ps v) dfn none true false false [] s = .ok (t, s')) :
+    t = .function r ps (w && v) ∧
+      s' = { s with funSigs := s.funSigs.set! i (updSig s.funSigs[i]! (.function r ps (w && v)) dfn none) } := by
   unfold declareFun at h
   simp only [bind, StateT.bind, Except.bind, get, getThe, MonadStateOf.get, StateT.get, pure,
     Except.pure, ho, hi, Option.isSome_none, Bool.false_eq_true, ↓reduceIte] at h
@@ -198,7 +235,7 @@ theorem declareFun_old {x : String} {c : Ident} {ty : CType} {dfn : Bool} {s s' 
   · exact absurd h err_bind_ok
   esimp h
   obtain ⟨rfl, rfl⟩ := h
-  simp only [hty, compositeTy_self]
-  exact ⟨trivial, rfl⟩
+  simp only [hty, compositeTy_fn hw]
+  exact ⟨trivial, by simp [updSig]⟩
 
 end safecc.Front.Sem

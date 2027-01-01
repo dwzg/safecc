@@ -34,10 +34,10 @@ theorem elabEffect_loop (hs : PSane dm) (hc : ctx.dm = dm) {e : Ast.Expr} {s s' 
     · rw [hf] at hf'; cases hf'
     rw [hf] at hf'
     cases hf'
-    obtain ⟨x, hfx, hr, hσ⟩ := fnId_some hf
-    obtain ⟨p, hx, h8, hp, -⟩ := ha.fn x g r ps hσ
+    obtain ⟨x, _, hfx, hr, hσ⟩ := fnId_some hf
+    obtain ⟨p, hx, ⟨h8, hw⟩, hp, -⟩ := ha.fn x g r ps _ hσ
     obtain ⟨named, hargs, rfl⟩ :=
-      elabExpr_call hx hr ha.guard (qtyArgs_length args ps hqa) h8 (qtyArgs_callForm hqa h8) hfx h1
+      elabExpr_call hx hw hr ha.guard (qtyArgs_length args ps hqa) h8 (qtyArgs_callForm hqa h8) hfx h1
     rw [rval_plain rfl rfl, Except.ok.injEq, Prod.mk.injEq] at h2
     obtain ⟨rfl, rfl⟩ := h2
     have k0 : PKeeps s { s with refs := g :: s.refs } :=

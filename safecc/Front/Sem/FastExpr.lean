@@ -1106,7 +1106,7 @@ def qrun (m : FMem) : Ast.Expr → Except Err (SV × FMem × BFoot)
     match σ.ids x with
     | some (.obj _ _ p) => pure (.ptr p, m, {})
     | some (.enumC v) => pure (.int v, m, {})
-    | some (.fn g _ _) =>
+    | some (.fn g _ _ _) =>
       match m.fnAt g with
       | some p => pure (.ptr p, m, {})
       | none => throw (.ub .notAFunction)

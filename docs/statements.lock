@@ -6476,7 +6476,7 @@ kind: def
 universes: []
 axioms: Classical.choice, Quot.sound, propext
 type-digest: e1f0e46b4dd60317e48c9964fd19a0d028cddb9ac003709a5b643b31d993a6bc
-body-digest: 42f4e6926caa049073a9386dc795242e04db5251540ea309ab15ac0ba5b97382
+body-digest: 22ca3e627bbfbe672323a1a60d8f56bc830d84940628bd841cbbd285e8fec1d5
 body-aux: safecc.Front.Sem.lunitA._f, safecc.Front.Sem.lunitA.match_1, safecc.Front.Sem.lunitA.match_11, safecc.Front.Sem.lunitA.match_13, safecc.Front.Sem.lunitA.match_15, safecc.Front.Sem.lunitA.match_3, safecc.Front.Sem.lunitA.match_5, safecc.Front.Sem.lunitA.match_7, safecc.Front.Sem.lunitA.match_9
 type:
     safecc.C.DataModel →
@@ -6500,7 +6500,7 @@ kind: def
 universes: []
 axioms: Classical.choice, Quot.sound, propext
 type-digest: 250698be4fd9e7210f2c74cc8a67cff0c99cb33cc3955919c6429a75d7319cdf
-body-digest: 4534c52c3634bd2c673c5b561ce53edead3edd04937142a821d5a7e1e6a992b8
+body-digest: 0ac669434231a5c085ad07a7bfd3900b3d95a899a9192931327022d858ca46f7
 body-aux: safecc.Front.Sem.lfileDecl.match_1, safecc.Front.Sem.lfileDecl.match_3, safecc.Front.Sem.lfileDecl.match_5
 type:
     (safecc.Front.Ast.Expr → Option Int) →
@@ -7501,7 +7501,7 @@ kind: def
 universes: []
 axioms: Classical.choice, Quot.sound, propext
 type-digest: 771fb94c0e3363dfadf7633348f09f4f0fdbfe8647f2d85d7bbfbe492b0f404c
-body-digest: dfb56afbc682f6c7f4ae28e8404d3a83432e3efa92b017f8bb7c9b209c7149f0
+body-digest: dde181d4898ba2e38b68173b2355f4a90cf4e48efc0b134f0e8f35904b60d6d7
 type:
     safecc.Front.Ast.TransUnit → optParam Bool Bool.true → safecc.Front.Ast.TransUnit
 body:
@@ -7522,8 +7522,7 @@ body:
                                 (safecc.Front.Ast.idleUnit
                                   (safecc.Front.Ast.hoistUnit
                                     (safecc.Front.Ast.threadUnit
-                                      (safecc.Front.Ast.volUnit
-                                        (safecc.Front.Ast.voidUnit (safecc.Front.Ast.parenUnit tu))))))))))))))))))
+                                      (safecc.Front.Ast.volUnit (safecc.Front.Ast.parenUnit tu)))))))))))))))))
 
 ## safecc.Front.Ast.strDecls
 kind: def

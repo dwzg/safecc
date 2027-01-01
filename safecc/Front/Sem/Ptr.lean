@@ -69,8 +69,9 @@ inductive PDen where
   | obj (t : CType) (c : Qual) (p : Pointer)
   | enumC (v : Int)
   /-- A function `f` that returns `r` and has a prototype with the
-  parameter types `ps` (§6.7.6.3p1, p5). -/
-  | fn (f : String) (r : CType) (ps : List CType)
+  parameter types `ps` (§6.7.6.3p1, p5); or with `v` one that no declaration in scope gives a prototype, `T f()`
+  (§6.7.6.3p14): `ps` is then empty. -/
+  | fn (f : String) (r : CType) (ps : List CType) (v : Bool)
   /-- A typedef name for the type `t` with the qualifiers `c`
   (§6.7.8p3): an ordinary identifier (§6.2.3p1), which no expression
   designates. -/

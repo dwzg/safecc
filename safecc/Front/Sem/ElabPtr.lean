@@ -1770,10 +1770,10 @@ structure PAgrees (dm : DataModel) (σ : PEnv) (s : Elab.St) (ctx : Ctx Stmt) (e
   /-- The structure types have the layout `StructLayout` says. -/
   lay : ∀ tag ci, σ.tags.find? .struct tag = some ci → StructLayout s.dm σ.tags ci
   /-- A function in scope is the core function of its name, with a
-  prototype, that takes its arguments in registers, and does what
-  `σ.call` says (§6.5.2.2p5, p10, §6.7.6.3p1). -/
-  fn : ∀ x g r ps, σ.ids x = some (.fn g r ps) → ∃ p,
-    s.ids.findSome? (·.lookup x) = some (.func g (.function r ps false)) ∧ ps.length ≤ 8 ∧
+  prototype, or without one and without parameters, that takes its arguments in registers, and does what
+  `σ.call` says (§6.5.2.2p5, p6, p10, §6.7.6.3p1, p14). -/
+  fn : ∀ x g r ps v, σ.ids x = some (.fn g r ps v) → ∃ p,
+    s.ids.findSome? (·.lookup x) = some (.func g (.function r ps v)) ∧ (ps.length ≤ 8 ∧ (v = true → ps = [])) ∧
       ctx.funPtrs.lookup g = some p ∧
       CallOk s.dm ctx (Elab.coreFunType r ps false) p r ps (σ.call g)
   /-- The number of the structure and union types declared before in
@@ -1828,7 +1828,7 @@ theorem PAgrees.keep {s s' : Elab.St} (h : PAgrees dm σ s ctx env) (hk : PKeeps
       obtain ⟨core, q, st, h1, h2⟩ := h.taken x t c p hx
       exact ⟨core, q, st, by rw [hk.ids]; exact h1, h2.imp (hk.used core) (hk.glob core)⟩,
     by rw [hk.ids]; exact h.scope, fun tg k c h' => by rw [hk.tags]; exact h.stag tg k c h',
-    by rw [hk.dm]; exact h.lay, fun x g r ps hx => by rw [hk.ids, hk.dm]; exact h.fn x g r ps hx,
+    by rw [hk.dm]; exact h.lay, fun x g r ps v hx => by rw [hk.ids, hk.dm]; exact h.fn x g r ps v hx,
     by rw [← h.cnt]; exact congrArg (·.2.2.2.2.2.2.2.2.2.1) hk.prog,
     by rw [show s'.composites = s.composites from congrArg (·.2.2.2.2.2.1) hk.prog, hk.dm]; exact h.comps,
     by rw [show s'.composites = s.composites from congrArg (·.2.2.2.2.2.1) hk.prog]; exact h.impl,
@@ -2005,8 +2005,8 @@ theorem PAgrees.adopt {σ' : PEnv} {s s' : Elab.St} (h : PAgrees dm σ s ctx env
       exact ⟨core, q, st, by rw [hk.ids]; exact h1, h2.imp (hk.used core) (hk.glob core)⟩,
     by rw [hk.ids]; exact h.scope, fun tg k c h' => by
       rw [hk.tags]; rw [hk.stags] at h'; exact h.stag tg k c h',
-    hk.ty.lay, fun x g r ps hx => by
-      rw [hi] at hx; rw [hk.ids, hk.dm, hc]; exact h.fn x g r ps hx,
+    hk.ty.lay, fun x g r ps v hx => by
+      rw [hi] at hx; rw [hk.ids, hk.dm, hc]; exact h.fn x g r ps v hx,
     hk.ty.cnt, hk.ty.comps, hk.ty.impl, hk.ty.complete, hk.ty.qdef,
     by rw [hk.ids, PEnv.tds_of_ids hi]; exact h.tdef,
     by rw [hk.dm, hsg, hc]; exact h.sigs,

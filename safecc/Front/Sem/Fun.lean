@@ -278,7 +278,7 @@ def lparamL (dm : DataModel) (st : String → Option (CompositeKind × String)) 
 /-- The parameter type list of a function definition of the fragment:
 `void`, for no parameters (§6.7.6.3p10), or declarations of named
 parameters (`lparamL`). An empty list declares no prototype
-(§6.7.6.3p14) and is not of the fragment. -/
+(§6.7.6.3p14) and is read by `lvoidPars`. -/
 def lparams (dm : DataModel) (ec : String → Option Int) (st : String → Option (CompositeKind × String))
     (td : String → Option (CType × Qual)) :
     List Ast.Param → Option (List (String × CType × Qual))
@@ -309,6 +309,35 @@ def lregs : Ast.Declarator → List String
     params.filterMap fun
       | .mk ss d => if lisReg ss then d.name? else none
   | _ => []
+
+/-- The declarator of a function with an empty list, `T f()` or `T (*f())(params)`, with `(void)` in its place, and
+another declarator as it is. In a definition both say that the function has no parameters (§6.7.6.3p10, p14). In another
+declaration the empty list says nothing about them, so the fragment has such a declaration only of a function that the
+translation unit defines without parameters (`lunitA`). What differs is that the type has no prototype (`lnoProto`). -/
+def lvoidPars : Ast.Declarator → Ast.Declarator
+  | .mk ptrs (.func (.ident x) [] false) =>
+    .mk ptrs (.func (.ident x) [.mk [.prim "void"] (.mk [] .none)] false)
+  | .mk ptrs (.func (.paren (.mk qs (.func (.ident x) [] false))) pps va) =>
+    .mk ptrs (.func (.paren (.mk qs (.func (.ident x) [.mk [.prim "void"] (.mk [] .none)] false))) pps va)
+  | d => d
+
+/-- Whether the declarator of a function has an empty list, `T f()` (`lvoidPars`): the type of the function that it
+gives has no prototype (§6.7.6.3p14, §6.2.1p2). -/
+def lnoProto : Ast.Declarator → Bool
+  | .mk _ (.func (.ident _) [] false) | .mk _ (.func (.paren (.mk _ (.func (.ident _) [] false))) _ _) => true
+  | _ => false
+
+/-- `lnoProto` for the declarator of a declaration that `lprotoOf` reads. -/
+def lnoProtoD : Ast.Decl → Bool
+  | .decl _ [⟨d, _⟩] => lnoProto d
+  | _ => false
+
+/-- Whether the function `x` has no prototype after a declaration in the scope `σ` whose declarator gives it none when
+`v` (`lnoProto`): the composite type has one if a declaration in scope before has one (§6.2.7p3, p4). -/
+def lcompV (σ : PEnv) (x : String) (v : Bool) : Bool :=
+  match σ.ids x with
+  | some (.fn _ _ _ w) => w && v
+  | _ => v
 
 /-- The declarator of a function definition of the fragment (§6.9.1p2,
 §6.7.6.3): declaration specifiers that name a type (`lbaseP`) and
@@ -360,11 +389,11 @@ def lnoStatic : List Ast.Spec → List Ast.Spec
 
 /-- Whether `σ` declares `x` as the function `x` of the return type `ret`
 and the parameter types `tys`: a declaration of `x` of that type is a
-declaration of the same function, of the same type (§6.2.2p5, §6.2.7p2,
-§6.7p4). -/
+declaration of the same function, of a compatible type (§6.2.2p5, §6.2.7p2,
+§6.7p4; §6.7.6.3p15 for a function without a prototype, `lcompV`). -/
 def ldeclared (σ : PEnv) (x : String) (ret : CType) (tys : List CType) : Bool :=
   match σ.ids x with
-  | some (.fn y r ts) => decide (y = x ∧ r = ret ∧ ts = tys)
+  | some (.fn y r ts _) => decide (y = x ∧ r = ret ∧ ts = tys)
   | _ => false
 
 variable (dm : DataModel)
@@ -505,7 +534,7 @@ theorem lprotoFn_some {st : String → Option (CompositeKind × String)}
   · cases h
 
 /-- The declaration of a function that is not a definition, of the
-fragment (`lprotoDecl`, `lprotoFn`, §6.7.6.3): one declarator, without an
+fragment (`lprotoDecl`, `lprotoFn`, §6.7.6.3): one declarator, whose list may be empty (`lvoidPars`), without an
 initializer, with the storage-class specifier `static` first or not
 (`lnoStatic`, §6.7.1), or an identifier alone, of a function type that a
 typedef name of the specifiers names (§6.7.8p3): with `static` the
@@ -514,7 +543,7 @@ function as external linkage would (§6.2.2p2). -/
 def lprotoOf (st : String → Option (CompositeKind × String)) (td : String → Option (CType × Qual)) : Ast.Decl →
     Option (String × CType × List CType)
   | .decl specs [⟨d, none⟩] =>
-    match lprotoDecl st td (lnoStatic specs) d with
+    match lprotoDecl st td (lnoStatic specs) (lvoidPars d) with
     | some r => some r
     | none =>
       -- an identifier of a function type that a typedef name names (§6.7.8p3)
@@ -523,7 +552,7 @@ def lprotoOf (st : String → Option (CompositeKind × String)) (td : String →
         match lbaseP st td (lnoStatic specs) [] with
         | some (.function r tys false, ⟨false, false⟩) => some (x, r, tys)
         | _ => none
-      | d => lprotoFn st td (lnoStatic specs) d
+      | d => lprotoFn st td (lnoStatic specs) (lvoidPars d)
   | _ => none
 
 /-- The declarator `d`, after the specifiers `specs`, `static` first or not
@@ -534,9 +563,9 @@ or by the declarator of a function that returns a pointer to a function
 (`lprotoFn`). -/
 def ProtoAs (st : String → Option (CompositeKind × String)) (td : String → Option (CType × Qual))
     (specs : List Ast.Spec) (d : Ast.Declarator) (x : String) (r : CType) (tys : List CType) : Prop :=
-  lprotoDecl st td (lnoStatic specs) d = some (x, r, tys) ∨
+  lprotoDecl st td (lnoStatic specs) (lvoidPars d) = some (x, r, tys) ∨
     d = .mk [] (.ident x) ∧ lbaseP st td (lnoStatic specs) [] = some (.function r tys false, {}) ∨
-    lprotoFn st td (lnoStatic specs) d = some (x, r, tys)
+    lprotoFn st td (lnoStatic specs) (lvoidPars d) = some (x, r, tys)
 
 theorem ProtoAs.lbaseP {st : String → Option (CompositeKind × String)}
     {td : String → Option (CType × Qual)} {specs : List Ast.Spec} {d : Ast.Declarator}
@@ -1101,13 +1130,13 @@ duration of a translation unit of the fragment (§6.9p1, §6.9.1, §6.9.2),
 from the identifiers `σ` at file scope and the objects `os` declared
 before, each with whether it is defined so far. Each external
 declaration is one of:
-* the definition of a function with a prototype (`lfunDecl`, `lfunOk`),
+* the definition of a function (`lfunDecl`, `lfunOk`), with a prototype or with an empty list (`lvoidPars`),
   with `static` first or not (`lnoStatic`, §6.2.2p3),
   in the scope of the declarations before it and of itself (§6.2.1p4,
   §6.9.1p11), whose identifier has no declaration before it or is
-  declared as the same function of the same type (`ldeclared`: external
-  linkage, §6.2.2p5, and compatible types, §6.2.7p2; the composite type
-  is that type, §6.2.7p3), and which is the only definition of the
+  declared as the same function of a compatible type (`ldeclared`: external
+  linkage, §6.2.2p5, §6.2.7p2; the composite type
+  has a prototype if one of them has one, §6.2.7p3, `lcompV`), and which is the only definition of the
   function (§6.9p3, p5); the structure and union types its body
   declares (`tagsS`) are types of the unit, but their tags are not in
   scope after it (§6.2.1p4); and the objects with static storage duration
@@ -1169,11 +1198,12 @@ def lunitA (dm : DataModel) (frame : String → Nat) (ptrs : String → Pointer)
     match lprotoOf σ.stags σ.tds dcl with
     | some (x, ret, tys) =>
       if (σ.ids x).isNone && !lknown os x then
-        (lunitA dm frame ptrs (σ.bind x (.fn x ret tys)) os rest).bind fun r =>
+        (lunitA dm frame ptrs (σ.bind x (.fn x ret tys (lcompV σ x (lnoProtoD dcl)))) os rest).bind fun r =>
           match r.1.lookup x with
           | some f => if f.ret = ret ∧ f.params.map (·.2) = tys then some r else none
           | none => none
-      else if ldeclared σ x ret tys then lunitA dm frame ptrs σ os rest
+      else if ldeclared σ x ret tys then
+        lunitA dm frame ptrs (σ.bind x (.fn x ret tys (lcompV σ x (lnoProtoD dcl)))) os rest
       else none
     | none =>
       match lfileDecl (lsizeT dm σ) σ.stags σ.tds dcl with
@@ -1230,9 +1260,9 @@ def lunitA (dm : DataModel) (frame : String → Nat) (ptrs : String → Pointer)
                   | some (σ1, os1) => lunitA dm frame ptrs σ1 os1 rest
                   | none => none
   | σ, os, .fn _ specs d [] body :: rest =>
-    match lfunDecl dm σ.ecs σ.stags σ.tds (lnoStatic specs) d with
+    match lfunDecl dm σ.ecs σ.stags σ.tds (lnoStatic specs) (lvoidPars d) with
     | some (x, ret, params, quals) =>
-      let σ' := σ.bind x (.fn x ret (params.map (·.2)))
+      let σ' := σ.bind x (.fn x ret (params.map (·.2)) (lcompV σ x (lnoProto d)))
       let B := lfunStats dm ptrs σ' ret params quals body
       if ((σ.ids x).isNone && !lknown os x || ldeclared σ x ret (params.map (·.2))) &&
           lfunOk dm (σ'.withStats ptrs B) ret params quals body
@@ -1687,7 +1717,7 @@ def lcrun (ptrs : String → Pointer) (tab : String → Option (Nat × Nat)) (σ
     | some (.obj _ _ p) => if p = ptrs x ∧ (tab x).isSome then some (.obj x 0) else none
     | some (.enumC v) => some (.int v)
     -- a function designator: the pointer to the function (§6.3.2.1p4)
-    | some (.fn g _ _) => some (.fn g)
+    | some (.fn g _ _ _) => some (.fn g)
     | _ => none
   | .string (.str .char vs) =>
     match σ.ids (Elab.strName vs) with

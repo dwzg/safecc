@@ -877,9 +877,9 @@ def qty : Ast.Expr → Option Cl
       | some (.enumC v) => if dm.inRange .int v then some (.rv (.int .int)) else none
       -- a function designator, converted to a pointer to the function
       -- (§6.3.2.1p4)
-      | some (.fn _ r ps) =>
-        if objTy σ.tags (.pointer {} (.function r ps false)) then
-          some (.rv (.pointer {} (.function r ps false)))
+      | some (.fn _ r ps v) =>
+        if objTy σ.tags (.pointer {} (.function r ps v)) then
+          some (.rv (.pointer {} (.function r ps v)))
         else none
       | _ => none
   | .string (.str .char vs) =>
@@ -1405,7 +1405,7 @@ def qrun (m : Mem) : Ast.Expr → Except Err (SV × Mem × BFoot)
     | some (.obj _ _ p) => pure (.ptr p, m, {})
     | some (.enumC v) => pure (.int v, m, {})
     -- a function designator: the pointer to the function (§6.3.2.1p4)
-    | some (.fn g _ _) =>
+    | some (.fn g _ _ _) =>
       match fnAt m g with
       | some p => pure (.ptr p, m, {})
       | none => throw (.ub .notAFunction)
