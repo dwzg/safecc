@@ -12,7 +12,7 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Install elan
         run: |
@@ -21,7 +21,7 @@ jobs:
           echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
 
       - name: Cache Lean toolchain and build outputs
-        uses: actions/cache@v4
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.elan/toolchains
@@ -71,7 +71,7 @@ jobs:
             model: Lean_RV32D
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Install elan
         run: |
@@ -80,7 +80,7 @@ jobs:
           echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
 
       - name: Cache Lean toolchain and build outputs
-        uses: actions/cache@v4
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.elan/toolchains
@@ -94,7 +94,7 @@ jobs:
       # kept even when a later step (a proof) fails.
       - name: Restore the built Sail model
         id: model
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: bridge/.model
           key: sail-model-${{ matrix.target }}-${{ hashFiles('bridge/sail.env', 'bridge/model/*', 'scripts/sail-model.sh', 'lean-toolchain') }}
@@ -107,7 +107,7 @@ jobs:
 
       - name: Save the built Sail model
         if: steps.model.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: bridge/.model
           key: sail-model-${{ matrix.target }}-${{ hashFiles('bridge/sail.env', 'bridge/model/*', 'scripts/sail-model.sh', 'lean-toolchain') }}
@@ -125,10 +125,10 @@ jobs:
       TECTONIC_VERSION: "0.17.0"
       TECTONIC_SHA256: "8533d07f9ccbd7a65824b9e0459041bca34af1eb33daba48f59215593753a3b7"
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Cache tectonic's packages
-        uses: actions/cache@v4
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/Tectonic
           key: tectonic-${{ env.TECTONIC_VERSION }}-${{ hashFiles('paper/safecc.tex') }}
@@ -158,7 +158,7 @@ jobs:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
       - name: Check Signed-off-by trailers
