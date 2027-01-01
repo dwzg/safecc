@@ -298,4 +298,21 @@ def value (src : String) : Option Int := (accesses .rv64 src).map (·.1)
 #guard value "int f(int x) { return x; } void (*const v[])(void) = { (void (*)(void))f };\n\
   int main(void) { return ((int (*)(int))v[0])(7); }\n" == some 7
 
+/-! ## Functions defined with an empty list (§6.7.6.3p14, p15, `lnoProto`, `lcompV`)
+
+`inRun` of `safecc_tests/Sem.lean` has the value of the compiled program; these are the values of the semantics. -/
+
+-- the type has no prototype, so it is compatible with one that has a parameter
+#guard value "int f() { return 1; } int main(void) { return _Generic(f, int (*)(int): 2, default: 1); }\n" == some 2
+#guard value "int f() { return 1; } int main(void) { int (*p)(int) = f; return p != 0; }\n" == some 1
+#guard value "int f(void) { return 1; } int main(void) { return _Generic(f, int (*)(int): 2, default: 1); }\n" == some 1
+#guard value "int f(void) { return 1; } int main(void) { int (*p)(int) = f; return p != 0; }\n" == none
+-- also that of a function that returns a pointer to a function
+#guard value "int (*f())(void) { return 0; } int main(void) { return _Generic(f, int (*(*)(int))(void): 2, default: 1); }\n" == some 2
+-- unless a declaration in scope before, or this one, has a prototype (§6.2.7p3, p4)
+#guard value "int f(void); int f() { return 1; } int main(void) { return _Generic(f, int (*)(int): 2, default: 1); }\n" == some 1
+#guard value "int f() { return 1; } int f(void); int main(void) { return _Generic(f, int (*)(int): 2, default: 1); }\n" == some 1
+#guard value "int f(); int g(void) { return _Generic(f, int (*)(int): 2, default: 1); } int f(void) { return 0; }\n\
+  int main(void) { return g(); }\n" == some 2
+
 end SurfaceTests

@@ -71,6 +71,7 @@ tests/Run/misc.c
 tests/Run/mixed.c
 tests/Run/multichar_thread.c
 tests/Run/no_prototype_pointer.c
+tests/Run/no_prototype_value.c
 tests/Run/offsetof.c
 tests/Run/ordinary/base64.c
 tests/Run/ordinary/bits.c
@@ -444,6 +445,7 @@ tests/Run/ub/half_pointer.c
 tests/Run/ub/literal.c
 tests/Run/ub/loopuninit.c
 tests/Run/ub/no_prototype_args.c
+tests/Run/ub/no_prototype_value.c
 tests/Run/ub/noreturn.c
 tests/Run/ub/null.c
 tests/Run/ub/overflow.c

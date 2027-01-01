@@ -1,7 +1,7 @@
 # scripts/difftest-c-testsuite.py: the programs of c-testsuite, recorded from its output,
 # since the suite is not in this repository. Rerun before publication. Read by
 # scripts/paper-numbers.sh.
-#@ d4cc2a7d 2027-01-01
+#@ 92a64653 2027-01-01
 # file	kind	rv64	rv32	host	fragment	message
 00001.c	alone	ok	ok	ok	inside	
 00002.c	alone	ok	ok	ok	inside	
@@ -89,9 +89,9 @@
 00084.c	alone	ok	ok	ok	inside	
 00085.c	alone	ok	ok	ok	inside	
 00086.c	alone	ok	ok	ok	inside	
-00087.c	alone	ok	ok	ok	lunit:file:struct-definition	
-00088.c	alone	ok	ok	ok	lunit:file:prototype	
-00089.c	alone	ok	ok	ok	lunit:fundef:no-prototype	
+00087.c	alone	ok	ok	ok	inside	
+00088.c	alone	ok	ok	ok	inside	
+00089.c	alone	ok	ok	ok	inside	
 00090.c	alone	ok	ok	ok	inside	
 00091.c	alone	ok	ok	ok	inside	
 00092.c	alone	ok	ok	ok	inside	
@@ -221,5 +221,5 @@
 00216.c	library	rejected	rejected	ok	parse:parse	safecc: 00216.c: line 86: syntax error at '}': a structure or union without members (C17 6.7.2.1)
 00217.c	library	ok	ok	ok	inside	
 00218.c	library	exit 1	exit 1	ok	inside	
-00219.c	library	ok	ok	ok	lunit:fundef:no-prototype	
+00219.c	library	ok	ok	ok	inside	
 00220.c	library	rejected	rejected	ok	parse:parse	safecc: 00220.c: preprocess: cannot find header wchar.h (C17 6.10.2p1)

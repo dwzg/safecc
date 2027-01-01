@@ -89,11 +89,13 @@ tests/Run/many_args.c	lunit	fun:more-than-8-params	7
 tests/Run/misc.c	inside	inside	0	
 tests/Run/mixed.c	inside	inside	0	
 tests/Run/multichar_thread.c	inside	inside	0	
+tests/Run/no_prototype_nested.c	lunit	fundef:return-or-param-type	5	int apply
 tests/Run/no_prototype_pointer.c	inside	inside	0	
+tests/Run/no_prototype_value.c	inside	inside	0	
 tests/Run/offsetof.c	inside	inside	0	
 tests/Run/old_style_bytes.c	lunit	expr:unary-.old	9	return: .oldlength [<type>*]
 tests/Run/old_style_sign.c	lunit	expr:unary-.old	13	initializer: .oldlow [<type>*]
-tests/Run/old_style.c	lunit	file:prototype	5	int add
+tests/Run/old_style.c	lunit	fundef:old-style	10	
 tests/Run/ordinary/base64.c	inside	inside	0	
 tests/Run/ordinary/bits.c	inside	inside	0	
 tests/Run/ordinary/bst.c	inside	inside	0	
@@ -287,9 +289,9 @@ tests/Run/reject/member_ptr.c	elab	elab	0	line 3: in function 'main': a member o
 tests/Run/reject/member_twice.c	elab	elab	0	line 2: the member 'x' is declared twice (C17 6.7.2.1p13) | lunit0: file:struct-definition line 2
 tests/Run/reject/member.c	elab	elab	0	line 3: in function 'main': struct s has no member 'y' | lunit0: expr:member-unknown line 3
 tests/Run/reject/no_specifier.c	parse	parse	0	line 2: syntax error at 'x': no type specifier in a declaration or type name (C17 6.7.2p2)
-tests/Run/reject/noproto_narrow.c	elab	elab	0	line 2: 'f' is declared with the types int() and int(char) (C17 6.7p4) | lunit0: file:prototype line 2
+tests/Run/reject/noproto_narrow.c	elab	elab	0	line 2: 'f' is declared with the types int() and int(char) (C17 6.7p4) | lunit0: fundef:redeclared line 2
 tests/Run/reject/noproto_pointer.c	elab	elab	0	line 2: initialization: the pointer types int(char) * and int() * are not compatible (C17 6.5.16.1p1) | lunit0: ctx:initializer line 2
-tests/Run/reject/noproto_variadic.c	elab	elab	0	line 2: 'f' is declared with the types int() and int(int, ...) (C17 6.7p4) | lunit0: file:prototype line 2
+tests/Run/reject/noproto_variadic.c	elab	elab	0	line 2: 'f' is declared with the types int() and int(int, ...) (C17 6.7p4) | lunit0: fundef:redeclared line 2
 tests/Run/reject/noreturn_object.c	elab	elab	0	line 2: in function 'main': 'y' is declared with a function specifier and is not a function (C17 6.7.4p2) | lunit0: decl:other line 2
 tests/Run/reject/old_after_proto.c	parse	parse	0	line 2: syntax error at 'int': expected ';'
 tests/Run/reject/old_count.c	elab	elab	0	line 2: 'f' is declared with the types int(int) and int() (C17 6.7p4) | lunit0: fundef:old-style line 2
@@ -380,7 +382,7 @@ tests/Run/reject/rewrite_nested_size.c	elab	elab	0	line 2: in function 'g': the 
 tests/Run/reject/rewrite_nonconst.c	elab	elab	0	line 2: the initializer of an object with static storage duration is not a constant expression (C17 6.7.9p4) | lunit0: init:not-constant line 0
 tests/Run/reject/rewrite_proto_array_struct.c	elab	elab	0	line 2: an array of elements of the incomplete or function type struct inc (C17 6.7.6.2p1) | lunit0: fun:more-than-8-params line 2
 tests/Run/reject/rewrite_proto_conflict_p.c	elab	elab	0	line 2: 'f' is declared with the types int(int, int, int, int, int, int, int, int, int) and int(int, int, int, int, int, int, int, int, long) (C17 6.7p4) | luni
-tests/Run/reject/rewrite_proto_noproto.c	elab	elab	0	line 2: in function 'k': a call with the wrong number of arguments (C17 6.5.2.2p2) | lunit0: file:prototype line 2
+tests/Run/reject/rewrite_proto_noproto.c	elab	elab	0	line 2: in function 'k': a call with the wrong number of arguments (C17 6.5.2.2p2) | lunit0: decl:declarator-form line 2
 tests/Run/reject/rewrite_proto_order.c	elab	elab	0	line 2: 'f' is declared with the types int(int, int, int, int, int, int, int, int, long) and int(int, int, int, int, int, int, int, long, int) (C17 6.7p4) | lun
 tests/Run/reject/rewrite_ptr_int.c	elab	elab	0	line 2: in function 'main': initialization: an integer is converted to the pointer type int * without a cast | lunit0: init:list line 2
 tests/Run/reject/rewrite_redeclared.c	elab	elab	0	line 2: in function 'f': 'p' is declared twice in a scope (C17 6.7p3) | lunit0: fun:more-than-8-params line 2
@@ -811,10 +813,11 @@ tests/Run/ub/half_pointer.c	inside	inside	0
 tests/Run/ub/literal.c	inside	inside	0	
 tests/Run/ub/loopuninit.c	inside	inside	0	
 tests/Run/ub/no_prototype_args.c	inside	inside	0	
+tests/Run/ub/no_prototype_value.c	inside	inside	0	
 tests/Run/ub/noreturn.c	inside	inside	0	
 tests/Run/ub/null.c	inside	inside	0	
-tests/Run/ub/old_style_count.c	lunit	file:prototype	2	int f
-tests/Run/ub/old_style_none.c	lunit	fundef:no-prototype	2	int f
+tests/Run/ub/old_style_count.c	lunit	expr:call-arity	3	return: f(1) [f]
+tests/Run/ub/old_style_none.c	lunit	expr:call-of-object	3	return: p(3) [p]
 tests/Run/ub/old_style_null.c	lunit	expr:unary-.old	4	return: .oldf [<type>*]
 tests/Run/ub/old_style_qualifier.c	lunit	expr:unary-.old	4	return: .oldfirst [<type>*]
 tests/Run/ub/old_style_rank.c	lunit	expr:unary-.old	4	return: .oldf [<type>*]

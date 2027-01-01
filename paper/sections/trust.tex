@@ -348,7 +348,9 @@ a misaligned pointer; each now has a program that shows it.
 They also missed one in the types of functions without a prototype, although
 a program showed it: with the bug the program left the proved fragment, and the
 comparison passed over programs outside it. It now fails if a program known
-to be inside is not.
+to be inside is not. The next bug in these types was missed the same way: the
+list of such programs was from before the program that shows it. We saw it only because we had expected the bug to be
+caught; unit tests now also ask the semantics itself for the values.
 Twenty-two of the bugs are in the specification of the preprocessor, five in that of the tokens, nine in
 that of typedef names and scopes and two in the list of what the parser refuses. These
 specifications are not executable, so their tests are theorems about them: the
