@@ -239,6 +239,26 @@ m("indepDate", idate)
 m("indepLocked", ilocked)
 m("indepThms", fmt(int(ithms)))
 m("indepVersion", iver)
+cts = [l.rstrip("\n").split("\t") for l in open("paper/data/ctestsuite.tsv", encoding="utf-8")]
+m("ctsCommit", next(r[0] for r in cts if r[0].startswith("#@")).split()[1])
+cts = [r for r in cts if not r[0].startswith("#")]
+why = {}
+for l in open("tests/CTestSuite/KNOWN.tsv", encoding="utf-8"):
+    if not l.startswith("#"):
+        r = l.rstrip("\n").split("\t")
+        why[r[0]] = (r[2], "gcc" in r[3].split(", ")[-1:])
+good = {r[0] for r in cts if r[2] == r[3] == "ok"}
+if {r[0] for r in cts} - good != set(why):
+    sys.exit("paper-numbers: paper/data/ctestsuite.tsv and tests/CTestSuite/KNOWN.tsv differ")
+m("ctsAll", str(len(cts)))
+m("ctsGood", str(len(good)))
+m("ctsRejected", str(sum(r[2] == "rejected" for r in cts)))
+m("ctsInside", str(sum(r[5] == "inside" for r in cts)))
+m("ctsLibrary", str(sum(r[1] == "library" for r in cts)))
+for g in ("invalid", "optional", "library", "choice"):
+    m("ctsWhy" + g.capitalize(), str(sum(w[0] == g for w in why.values())))
+m("ctsGcc", str(sum(w[1] for w in why.values())))
+m("ctsGoodOutside", str(sum(r[0] in good and r[5] != "inside" for r in cts)))
 bcommit, bdate, bmach, bwall, bcpu = [l.rstrip("\n").split("\t") for l in
     open("paper/data/build.tsv", encoding="utf-8") if not l.startswith("#")][-1]
 m("buildCommit", bcommit)

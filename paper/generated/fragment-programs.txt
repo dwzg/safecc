@@ -98,6 +98,7 @@ tests/Run/paren_name.c
 tests/Run/place_left.c
 tests/Run/pointer_to_bool.c
 tests/Run/pointers.c
+tests/Run/predefined_sizes.c
 tests/Run/ptr_open.c
 tests/Run/qualified_definition.c
 tests/Run/reject/reserved_enum.c

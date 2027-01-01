@@ -121,6 +121,7 @@ tests/Run/place_left.c	inside	inside	0
 tests/Run/pointer_to_bool.c	inside	inside	0	
 tests/Run/pointers.c	inside	inside	0	
 tests/Run/pragma_register.c	lunit	fundef:return-or-param-type	13	static int g
+tests/Run/predefined_sizes.c	inside	inside	0	
 tests/Run/ptr_open.c	inside	inside	0	
 tests/Run/qualified_definition.c	inside	inside	0	
 tests/Run/reject/addr_rvalue.c	elab	elab	0	line 2: in function 'main': the operand of & is not an lvalue (C17 6.5.3.2p1) | lunit0: expr:unary-& line 2

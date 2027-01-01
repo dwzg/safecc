@@ -143,6 +143,15 @@ script & Meta code, unverified. Each has planted faults that it must
   headers of Csmith, and casts for its implicit conversions between pointers to different types, which C17 does not
   allow (§6.5.16.1p1). A program returns eight bits of its checksum, which would miss one wrong checksum in 256. The compiler was that of commit
   \texttt{6412291e}. Unlike the other tests here, this one is run by hand, not by the gate.
+\item \emph{Tests written by others.} \lean{scripts/difftest-c-testsuite.py} runs the \ctsAll{} programs of
+  c-testsuite~\citep{ctestsuite}, which its authors collected to test C compilers. The suite is not in our repository. \ctsLibrary{} of the programs
+  print, or call other functions of the library: they get small functions of ours, which compare the output with
+  the expected one. On commit \texttt{\ctsCommit}, \ctsGood{} give the expected result on both targets, and \ctsInside{} are in the proved
+  fragment. Of the others \ctsWhyInvalid{} are no valid C17 (GCC with \lean{-std=c17 -pedantic-errors} rejects \ctsGcc{} of them), \ctsWhyOptional{} need
+  variable length arrays, which C17 makes optional, and \ctsWhyLibrary{} more of the library; safecc rejects all of these. The last \ctsWhyChoice{} depend on
+  what C17 leaves to the implementation: a pragma of GCC, a macro, and the integer type of an enumeration. The first
+  run found no wrong code, but that safecc did not define macros such as \lean{__LP64__}, for which portable programs ask.
+  This one is run by hand too.
 \item \emph{Differential tests of layout} (\lean{scripts/difftest-static.sh}):
   sizes, alignments and offsets against clang for both targets.
 \item \emph{Bare-metal runs}: the programs of \lean{tests/Device} write

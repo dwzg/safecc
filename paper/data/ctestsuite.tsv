@@ -1,0 +1,225 @@
+# scripts/difftest-c-testsuite.py: the programs of c-testsuite, recorded from its output,
+# since the suite is not in this repository. Rerun before publication. Read by
+# scripts/paper-numbers.sh.
+#@ d4cc2a7d 2027-01-01
+# file	kind	rv64	rv32	host	fragment	message
+00001.c	alone	ok	ok	ok	inside	
+00002.c	alone	ok	ok	ok	inside	
+00003.c	alone	ok	ok	ok	inside	
+00004.c	alone	ok	ok	ok	inside	
+00005.c	alone	ok	ok	ok	inside	
+00006.c	alone	ok	ok	ok	inside	
+00007.c	alone	ok	ok	ok	inside	
+00008.c	alone	ok	ok	ok	inside	
+00009.c	alone	ok	ok	ok	inside	
+00010.c	alone	ok	ok	ok	inside	
+00011.c	alone	ok	ok	ok	inside	
+00012.c	alone	ok	ok	ok	inside	
+00013.c	alone	ok	ok	ok	inside	
+00014.c	alone	ok	ok	ok	inside	
+00015.c	alone	ok	ok	ok	inside	
+00016.c	alone	ok	ok	ok	inside	
+00017.c	alone	ok	ok	ok	inside	
+00018.c	alone	ok	ok	ok	inside	
+00019.c	alone	ok	ok	ok	inside	
+00020.c	alone	ok	ok	ok	inside	
+00021.c	alone	ok	ok	ok	inside	
+00022.c	alone	ok	ok	ok	inside	
+00023.c	alone	ok	ok	ok	inside	
+00024.c	alone	ok	ok	ok	inside	
+00025.c	library	rejected	rejected	fails	elab:elab	safecc: 00025.c: line 13: 'strlen' is declared with the types unsigned long(char const *) and int(char *) (C17 6.7p4)
+00026.c	alone	ok	ok	ok	inside	
+00027.c	alone	ok	ok	ok	inside	
+00028.c	alone	ok	ok	ok	inside	
+00029.c	alone	ok	ok	ok	inside	
+00030.c	alone	ok	ok	ok	inside	
+00031.c	alone	ok	ok	ok	inside	
+00032.c	alone	ok	ok	ok	inside	
+00033.c	alone	ok	ok	ok	inside	
+00034.c	alone	ok	ok	ok	inside	
+00035.c	alone	ok	ok	ok	inside	
+00036.c	alone	ok	ok	ok	inside	
+00037.c	alone	ok	ok	ok	inside	
+00038.c	alone	ok	ok	ok	inside	
+00039.c	alone	ok	ok	ok	inside	
+00040.c	library	ok	ok	ok	inside	
+00041.c	alone	ok	ok	ok	inside	
+00042.c	alone	ok	ok	ok	inside	
+00043.c	alone	ok	ok	ok	inside	
+00044.c	alone	ok	ok	ok	inside	
+00045.c	alone	ok	ok	ok	inside	
+00046.c	alone	ok	ok	ok	inside	
+00047.c	alone	ok	ok	ok	inside	
+00048.c	alone	ok	ok	ok	inside	
+00049.c	alone	ok	ok	ok	inside	
+00050.c	alone	ok	ok	ok	inside	
+00051.c	alone	ok	ok	ok	inside	
+00052.c	alone	ok	ok	ok	inside	
+00053.c	alone	ok	ok	ok	inside	
+00054.c	alone	ok	ok	ok	inside	
+00055.c	alone	ok	ok	ok	inside	
+00056.c	library	ok	ok	ok	inside	
+00057.c	alone	ok	ok	ok	inside	
+00058.c	alone	ok	ok	ok	inside	
+00059.c	alone	ok	ok	ok	inside	
+00060.c	alone	ok	ok	ok	inside	
+00061.c	alone	ok	ok	ok	inside	
+00062.c	alone	ok	ok	ok	inside	
+00063.c	alone	ok	ok	ok	inside	
+00064.c	alone	ok	ok	ok	inside	
+00065.c	alone	ok	ok	ok	inside	
+00066.c	alone	ok	ok	ok	inside	
+00067.c	alone	ok	ok	ok	inside	
+00068.c	alone	ok	ok	ok	inside	
+00069.c	alone	ok	ok	ok	inside	
+00070.c	alone	ok	ok	ok	inside	
+00071.c	alone	ok	ok	ok	inside	
+00072.c	alone	ok	ok	ok	inside	
+00073.c	alone	ok	ok	ok	inside	
+00074.c	alone	ok	ok	ok	inside	
+00075.c	alone	ok	ok	ok	inside	
+00076.c	alone	ok	ok	ok	inside	
+00077.c	alone	ok	ok	ok	inside	
+00078.c	alone	ok	ok	ok	inside	
+00079.c	alone	ok	ok	ok	inside	
+00080.c	alone	ok	ok	ok	inside	
+00081.c	alone	ok	ok	ok	inside	
+00082.c	alone	ok	ok	ok	inside	
+00083.c	alone	ok	ok	ok	inside	
+00084.c	alone	ok	ok	ok	inside	
+00085.c	alone	ok	ok	ok	inside	
+00086.c	alone	ok	ok	ok	inside	
+00087.c	alone	ok	ok	ok	lunit:file:struct-definition	
+00088.c	alone	ok	ok	ok	lunit:file:prototype	
+00089.c	alone	ok	ok	ok	lunit:fundef:no-prototype	
+00090.c	alone	ok	ok	ok	inside	
+00091.c	alone	ok	ok	ok	inside	
+00092.c	alone	ok	ok	ok	inside	
+00093.c	alone	ok	ok	ok	inside	
+00094.c	alone	ok	ok	ok	inside	
+00095.c	alone	rejected	rejected	ok	elab:elab	safecc: 00095.c: line 10: in function 'foo': return: the pointer types int() * and void * are not compatible (C17 6.5.16.1p1)
+00096.c	alone	ok	ok	ok	inside	
+00097.c	alone	ok	ok	ok	inside	
+00098.c	alone	ok	ok	ok	inside	
+00099.c	alone	ok	ok	ok	inside	
+00100.c	alone	ok	ok	ok	inside	
+00101.c	alone	ok	ok	ok	inside	
+00102.c	alone	ok	ok	ok	inside	
+00103.c	alone	ok	ok	ok	inside	
+00104.c	alone	ok	ok	ok	inside	
+00105.c	alone	ok	ok	ok	inside	
+00106.c	alone	ok	ok	ok	inside	
+00107.c	alone	ok	ok	ok	inside	
+00108.c	alone	ok	ok	ok	inside	
+00109.c	alone	ok	ok	ok	inside	
+00110.c	alone	ok	ok	ok	inside	
+00111.c	alone	ok	ok	ok	inside	
+00112.c	alone	ok	ok	ok	inside	
+00113.c	alone	ok	ok	ok	inside	
+00114.c	alone	ok	ok	ok	inside	
+00115.c	alone	ok	ok	ok	inside	
+00116.c	alone	ok	ok	ok	inside	
+00117.c	alone	ok	ok	ok	inside	
+00118.c	alone	ok	ok	ok	inside	
+00119.c	alone	ok	ok	ok	inside	
+00120.c	alone	ok	ok	ok	inside	
+00121.c	alone	ok	ok	ok	inside	
+00122.c	alone	ok	ok	ok	inside	
+00123.c	alone	ok	ok	ok	inside	
+00124.c	alone	ok	ok	ok	inside	
+00125.c	library	ok	ok	ok	inside	
+00126.c	alone	ok	ok	ok	inside	
+00127.c	alone	ok	ok	ok	inside	
+00128.c	alone	ok	ok	ok	inside	
+00129.c	alone	ok	ok	ok	inside	
+00130.c	alone	ok	ok	ok	inside	
+00131.c	library	ok	ok	ok	inside	
+00132.c	library	ok	ok	ok	inside	
+00133.c	alone	ok	ok	ok	inside	
+00134.c	alone	ok	ok	ok	inside	
+00135.c	alone	ok	ok	ok	inside	
+00136.c	alone	ok	ok	ok	inside	
+00137.c	alone	ok	ok	ok	inside	
+00138.c	alone	ok	ok	ok	inside	
+00139.c	alone	ok	ok	ok	inside	
+00140.c	alone	ok	ok	ok	lunit:expr:variadic-argument	
+00141.c	alone	ok	ok	ok	inside	
+00142.c	alone	ok	ok	ok	inside	
+00143.c	alone	rejected	rejected	ok	parse:parse	safecc: 00143.c: lex: the source file does not end in a new-line, or ends in a backslash and a new-line (C17 5.1.1.2p2)
+00144.c	alone	rejected	rejected	ok	elab:elab	safecc: 00144.c: line 10: in function 'main': assignment: the conversion from void const * to void * discards qualifiers (C17 6.5.16.1p1)
+00145.c	alone	ok	ok	ok	inside	
+00146.c	alone	ok	ok	ok	inside	
+00147.c	alone	ok	ok	ok	inside	
+00148.c	alone	ok	ok	ok	inside	
+00149.c	alone	ok	ok	ok	inside	
+00150.c	alone	ok	ok	ok	inside	
+00151.c	alone	ok	ok	ok	inside	
+00152.c	alone	ok	ok	ok	inside	
+00153.c	alone	ok	ok	ok	inside	
+00154.c	library	ok	ok	ok	inside	
+00155.c	alone	ok	ok	ok	inside	
+00156.c	library	ok	ok	ok	inside	
+00157.c	library	ok	ok	ok	inside	
+00158.c	library	ok	ok	ok	inside	
+00159.c	library	ok	ok	ok	inside	
+00160.c	library	ok	ok	ok	inside	
+00161.c	library	ok	ok	ok	inside	
+00162.c	alone	rejected	rejected	ok	parse:parse	safecc: 00162.c: line 21: syntax error at '*': '*' in an array declarator: variable length arrays are not supported (__STDC_NO_VLA__ is defined)
+00163.c	library	ok	ok	ok	inside	
+00164.c	library	ok	ok	ok	inside	
+00165.c	library	ok	ok	ok	inside	
+00166.c	library	ok	ok	ok	inside	
+00167.c	library	ok	ok	ok	inside	
+00168.c	library	ok	ok	ok	inside	
+00169.c	library	ok	ok	ok	inside	
+00170.c	library	rejected	rejected	ok	elab:elab	safecc: 00170.c: line 106: a declaration that declares nothing (C17 6.7p2)
+00171.c	library	ok	ok	ok	inside	
+00172.c	library	ok	ok	ok	inside	
+00173.c	library	ok	ok	ok	inside	
+00174.c	library	rejected	rejected	ok	parse:parse	safecc: 00174.c: preprocess: cannot find header math.h (C17 6.10.2p1)
+00175.c	library	ok	ok	ok	inside	
+00176.c	library	ok	ok	ok	inside	
+00177.c	library	ok	ok	ok	inside	
+00178.c	library	ok	ok	ok	inside	
+00179.c	library	ok	ok	ok	inside	
+00180.c	library	ok	ok	ok	inside	
+00181.c	library	ok	ok	ok	inside	
+00182.c	library	ok	ok	ok	inside	
+00183.c	library	ok	ok	ok	inside	
+00184.c	library	ok	ok	ok	inside	
+00185.c	library	ok	ok	ok	inside	
+00186.c	library	ok	ok	ok	inside	
+00187.c	library	rejected	rejected	fails	elab:elab	safecc: 00187.c: line 94: in function 'test_main': 'fopen' is not declared (C17 6.5.1p2)
+00188.c	library	ok	ok	ok	inside	
+00189.c	library	ok	ok	ok	lunit:file:variadic-prototype	
+00190.c	library	ok	ok	ok	inside	
+00191.c	library	ok	ok	ok	inside	
+00192.c	library	ok	ok	ok	inside	
+00193.c	library	ok	ok	ok	inside	
+00194.c	library	ok	ok	ok	inside	
+00195.c	library	ok	ok	ok	inside	
+00196.c	library	ok	ok	ok	inside	
+00197.c	library	ok	ok	ok	inside	
+00198.c	library	ok	ok	ok	inside	
+00199.c	library	ok	ok	ok	inside	
+00200.c	library	ok	ok	ok	inside	
+00201.c	library	ok	ok	ok	inside	
+00202.c	library	ok	ok	ok	inside	
+00203.c	library	ok	ok	ok	inside	
+00204.c	library	ok	ok	ok	lunit:expr:variadic-argument	
+00205.c	library	ok	ok	ok	inside	
+00206.c	library	exit 1	exit 1	ok	inside	
+00207.c	library	rejected	rejected	ok	elab:elab	safecc: 00207.c: line 90: in function 'f1': the size of an array (variable length arrays are not supported) is not an integer constant expression (C17 6.6p6)
+00208.c	library	ok	ok	ok	inside	
+00209.c	alone	rejected	rejected	ok	elab:elab	safecc: 00209.c: line 3: the enumeration 'E' is not declared (C17 6.7.2.3p3)
+00210.c	library	rejected	rejected	ok	parse:parse	safecc: 00210.c: line 91: syntax error at '(': expected a parameter declaration or an identifier
+00211.c	library	ok	ok	ok	inside	
+00212.c	library	ok	exit 1	ok	inside	
+00213.c	library	rejected	rejected	ok	parse:parse	safecc: 00213.c: line 101: syntax error at '{': expected an expression
+00214.c	library	rejected	rejected	ok	parse:parse	safecc: 00214.c: line 120: syntax error at '{': expected an expression
+00215.c	library	ok	ok	ok	inside	
+00216.c	library	rejected	rejected	ok	parse:parse	safecc: 00216.c: line 86: syntax error at '}': a structure or union without members (C17 6.7.2.1)
+00217.c	library	ok	ok	ok	inside	
+00218.c	library	exit 1	exit 1	ok	inside	
+00219.c	library	ok	ok	ok	lunit:fundef:no-prototype	
+00220.c	library	rejected	rejected	ok	parse:parse	safecc: 00220.c: preprocess: cannot find header wchar.h (C17 6.10.2p1)
