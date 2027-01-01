@@ -665,7 +665,7 @@ theorem lunit_single {dm : DataModel} {frame : String → Nat} {ptrs : String �
   · exact hs
   · have hs : tu.all extSingle = false := by simpa using hs
     have hx : (Ast.funcUnit (Ast.fwdUnit [] tu)).all extSingle = false := by rw [funcUnit_single, fwdUnit_single, hs]
-    rw [parenUnit_multi hs, volUnit_multi hs, threadUnit_multi hs, hoistUnit_multi hs, idleUnit_multi hs, laterUnit_multi hs, dimUnit_multi hs, lateUnit_multi hs, typeUnit_multi hs, oldUnit_multi hs, storeUnit_multi hs, packUnit_multi hx, protoUnit_multi hx, statUnit_multi hx] at h1
+    rw [orderUnit_multi hs, parenUnit_multi hs, volUnit_multi hs, threadUnit_multi hs, hoistUnit_multi hs, idleUnit_multi hs, laterUnit_multi hs, dimUnit_multi hs, defUnit_multi hs, lateUnit_multi hs, typeUnit_multi hs, oldUnit_multi hs, storeUnit_multi hs, packUnit_multi hx, protoUnit_multi hx, statUnit_multi hx] at h1
     simp only [Ast.nameUnit, keepUnit_single, hx, Bool.false_eq_true, ↓reduceIte] at h1
     exact h1.2.elim
 

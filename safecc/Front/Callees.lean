@@ -66,7 +66,23 @@ structure Shape where
   ret : Option RetTy := none
   /-- Whether the specifiers or a typedef name in them have the qualifier `volatile`. -/
   vol : Bool := false
+  /-- The number of parameters of the function, if its parameter type list ends in `, ...`
+  (§6.7.6.3p9). -/
+  more : Option Nat := none
   deriving DecidableEq
+
+mutual
+/-- The function derivation of a declarator next to the declared identifier (§6.7.6p4 to p6): the number of its
+parameters, and whether the list of them ends in `, ...` (§6.7.6.3p9). -/
+def Declarator.fnPars : Declarator → Option (Nat × Bool)
+  | .mk _ d => d.fnPars
+
+def DirectDecl.fnPars : DirectDecl → Option (Nat × Bool)
+  | .none | .ident _ => none
+  | .paren d => d.fnPars
+  | .array d _ _ => d.fnPars
+  | .func d ps v => d.fnPars <|> some (ps.length, v)
+end
 
 /-- What the declarations in scope say of the identifiers. -/
 structure Rets where
@@ -98,7 +114,10 @@ def Rets.shape (r : Rets) (specs : List Spec) (d : Declarator) : Shape :=
     ret := match ds.dropWhile (· != .fn) with
       | [] => base.ret
       | [_] => retTy specs
-      | _ => none }
+      | _ => none,
+    more := match d.fnPars with
+      | some (k, v) => if v then some k else none
+      | none => base.more }
 
 mutual
 /-- The members that a structure or union specifier declares, those of the types
@@ -129,7 +148,10 @@ def merge (ss : List Shape) : Option Shape :=
       vol := ss.any (·.vol),
       ret := match fs with
         | [] => none
-        | f :: fs => if fs.all (·.ret == f.ret) then f.ret else none }
+        | f :: fs => if fs.all (·.ret == f.ret) then f.ret else none,
+      more := match fs with
+        | [] => none
+        | f :: fs => if fs.all (·.more == f.more) then f.more else none }
 
 /-- Whether the specifiers have a storage class `typedef`. -/
 def isTypedef (specs : List Spec) : Bool := specs.any fun
@@ -240,6 +262,15 @@ def Rets.callee (r : Rets) : Expr → Option RetTy
   | .paren e | .unary "*" e | .unary ".old" e | .index e _ => r.callee e
   | .member _ _ m => (r.mem m).bind (·.ret)
   | .cast (.mk ss d) _ => (r.shape ss d).ret
+  | _ => none
+
+/-- The number of parameters of the function that an expression designates or points to (`Rets.callee`), if its
+parameter type list ends in `, ...` (§6.7.6.3p9). -/
+def Rets.more (r : Rets) : Expr → Option Nat
+  | .ident x => r.variadic x <|> (r.obj x).bind (·.more)
+  | .paren e | .unary "*" e | .unary "&" e | .index e _ => r.more e
+  | .member _ _ m => (r.mem m).bind (·.more)
+  | .cast (.mk ss d) _ => (r.shape ss d).more
   | _ => none
 
 end safecc.Front.Ast

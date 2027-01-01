@@ -332,6 +332,46 @@ def value (src : String) : Option Int := (accesses .rv64 src).map (·.1)
 -- a name that the function with the call gives another meaning: not rewritten
 #guard value "typedef long T; T f(); int main(void) { typedef char T; return f(7) + (int)sizeof(T) - 1; } T f(int x) { return x; }\n" == none
 
+/-! ## The order of declaration specifiers (§6.7.2p2, `Ast.orderUnit`) -/
+
+-- an object that a block declares with `static` keeps its value (§6.2.4p3), wherever the specifier stands
+#guard ["static int n;", "int static n;", "unsigned static long n;", "struct { int a; } static s; int static n;"].all fun d =>
+  value ("int f(void) { " ++ d ++ " n += 3; return (int)n; } int main(void) { f(); return f(); }\n") == some 6
+#guard value "int typedef I; int extern g; I const static k = 2; int main(void) { I x = 5; return x + k + g; } int g;\n" == some 7
+
+/-! ## Functions defined with an identifier list after a prototype (§6.7.6.3p15, `Ast.defUnit`) -/
+
+-- the calls have the prototype: the arguments are converted (§6.5.2.2p7)
+#guard value "int f(int, long); int main(void) { return f(3.5, 4); } int f(a, b) long b; int a; { return a + (int)b; }\n" == some 7
+#guard value "int f(); int f(int); int f(a) int a; { return a; } int main(void) { return f(7.5); }\n" == some 7
+-- a parameter whose type is not its own promotion is compatible with no type but that (§6.7.6.3p15)
+#guard value "int f(short); int main(void) { return f(7); } int f(a) short a; { return a; }\n" == none
+#guard value "typedef char T; int f(T); int main(void) { return f(7); } int f(a) T a; { return a; }\n" == none
+#guard value "int f(int, int); int main(void) { return f(7, 1); } int f(a) int a; { return a; }\n" == none
+
+/-! ## Calls through pointers to functions with an ellipsis (§6.5.2.2p7, `Ast.Rets.more`) -/
+
+-- members with one name in two structures, only one of which points to such a function: a call of the other
+-- passes all arguments to parameters
+#guard ["struct a { int (*put)(int, ...); }; struct b { int (*put)(int, int); };",
+    "struct b { int (*put)(int, int); }; struct a { int (*put)(int, ...); };"].all fun d =>
+  value (d ++ "\nint f(int x, int y) { return x - y; } int main(void) { struct b b = { f }; return b.put(9, 2); }\n") == some 7
+-- a block declares the name again (§6.2.1p4)
+#guard value "#include <stdarg.h>\nint one(int n, ...) { va_list a; int r; va_start(a, n); r = va_arg(a, int); va_end(a); return r; }\n\
+  int two(int n, int k) { return n + k; }\n\
+  int main(void) { int (*p)(int, ...) = one; int s = p(0, 3); { int (*p)(int, int) = two; s += p(1, 3); } return s; }\n" == some 7
+-- the types differ (§6.7.6.3p15), so that the call is undefined (§6.5.2.2p9)
+#guard value "int f(int x, int y) { return x; } int main(void) { int (*p)(int, ...) = (int (*)(int, ...))f; return p(7, 1); }\n" == none
+
+/-! ## A variable with the name of a tag (§6.2.3p1, `Ast.namesId`) -/
+
+#guard value "struct s { int a; }; struct s f(struct s x) { x.a++; return x; }\n\
+  int main(void) { struct s s = f((struct s){ 6 }); return s.a; }\n" == some 7
+#guard value "struct s { int a; }; struct s *s = &(struct s){ 7 }; int main(void) { return s->a; }\n" == some 7
+-- a literal that names the variable it initializes, which is in scope there (§6.2.1p7), and not the one outside
+#guard value "int main(void) { int x = 7; { int x = (int){ sizeof x }; return x; } }\n" == none
+#guard value "int main(void) { int x = 7; { int x = *(int[]){ x }; return x; } }\n" == none
+
 /-- The value of the compiled program, in the semantics of the core. -/
 def coreValue (src : String) : Option Int :=
   match Id.run (safecc.Front.parseFile .rv64 (fun _ => (none : Option String)) "t.c" src) with

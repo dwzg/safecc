@@ -423,6 +423,8 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
      The tests are `tests/Random/gen_decls.py`, for valid programs,
      `tests/Run/rewrite_*.c`, and `tests/Run/reject/rewrite_*.c`, invalid
      programs that a step would make valid but for a condition.
+     - `orderUnit`: a storage-class specifier behind another specifier, `const static int k;`
+       or `struct s {...} static g;`, goes first (§6.7.2p2; obsolescent by §6.11.5).
      - `parenUnit`: a declarator in parentheses is written without them where nothing changes how it binds
        (§6.7.6p6): `int (max)(int a, int b)`, `int (*p)`, not `int (*p)[3]`.
      - `threadUnit`: `_Thread_local` is left out (§6.2.4p4: safecc has one
@@ -458,6 +460,10 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
        completes gets one element (§6.9.2p5). Not where an operand of `sizeof` or `&` names the array before it
        is complete, for only there does the size matter (§6.3.2.1p3), nor
        where the size names something or an initializer list does not show it.
+     - `defUnit`: a function that is declared with a prototype and then defined with an
+       identifier list, `void f(short *); void f(p) short *p; {...}`, is defined with its
+       parameters. Not where the type of one is not its own promotion, for which the
+       two are compatible only if the prototype has the promoted type (§6.7.6.3p15).
      - `lateUnit`: a function that is declared as `int f();`, called, and given a prototype
        later gets it in the first declaration too, and the calls in between go through the
        type that it has there, `((int (*)())f)(40, 2)` (§6.7.6.3p14, §6.5.2.2p6, §6.3.2.3p8).

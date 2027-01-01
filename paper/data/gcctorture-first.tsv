@@ -1,0 +1,1728 @@
+# scripts/difftest-gcc-torture.py: the first complete measurement of the torture tests of GCC 14.2.0,
+# before anything in safecc changed because of them. Never changed; gcctorture.tsv has the newest.
+#@ d5bc4819 2027-01-01
+# file	kind	gcc rv64	gcc rv32	rv64	rv32	fragment	message
+20000112-1.c	c17	ok	ok	ok	ok	inside	
+20000113-1.c	c17	ok	ok	ok	ok	inside	
+20000121-1.c	c17	ok	ok	ok	ok	inside	
+20000205-1.c	c17	ok	ok	ok	ok	inside	
+20000217-1.c	c17	ok	ok	ok	ok	inside	
+20000223-1.c	invalid	-	-	-	-	-	invalid application of '__alignof__' to a void type [-Wpointer-arith]
+20000224-1.c	c17	ok	ok	ok	ok	inside	
+20000225-1.c	c17	ok	ok	ok	ok	inside	
+20000227-1.c	c17	ok	ok	rejected	rejected		safecc:  the file is not encoded in UTF-8 (C17 5.1.1.2p1(1))
+20000313-1.c	c17	ok	ok	ok	ok	inside	
+20000314-1.c	c17	ok	ok	ok	ok	inside	
+20000314-2.c	c17	ok	ok	ok	ok	inside	
+20000314-3.c	invalid	-	-	-	-	-	ISO C forbids 'return' with expression, in function returning void [-Wpedantic]
+20000402-1.c	c17	ok	ok	ok	ok	inside	
+20000403-1.c	c17	ok	ok	ok	ok	inside	
+20000412-1.c	c17	ok	ok	ok	ok	inside	
+20000412-2.c	c17	ok	ok	ok	ok	inside	
+20000412-3.c	invalid	-	-	-	-	-	implicit declaration of function 'f' [-Wimplicit-function-declaration]
+20000412-4.c	c17	ok	ok	ok	ok	inside	
+20000412-5.c	c17	ok	ok	ok	ok	inside	
+20000412-6.c	c17	ok	ok	ok	ok	inside	
+20000419-1.c	c17	ok	ok	ok	ok	inside	
+20000422-1.c	c17	ok	ok	ok	ok	inside	
+20000503-1.c	c17	ok	ok	ok	ok	inside	
+20000511-1.c	c17	ok	ok	ok	ok	inside	
+20000519-1.c	c17	ok	ok	ok	ok	inside	
+20000519-2.c	c17	ok	ok	ok	ok	inside	
+20000523-1.c	c17	ok	ok	ok	ok	inside	
+20000528-1.c	c17	ok	ok	ok	ok	inside	
+20000603-1.c	c17	ok	ok	ok	ok	inside	
+20000605-1.c	c17	ok	ok	ok	ok	inside	
+20000605-2.c	c17	ok	ok	ok	ok	inside	
+20000605-3.c	c17	ok	ok	ok	ok	inside	
+20000622-1.c	c17	ok	ok	ok	ok	inside	
+20000703-1.c	invalid	-	-	-	-	-	ISO C forbids braced-groups within expressions [-Wpedantic]
+20000706-1.c	c17	ok	ok	ok	ok	inside	
+20000706-2.c	c17	ok	ok	ok	ok	inside	
+20000706-3.c	c17	ok	ok	ok	ok	inside	
+20000706-4.c	c17	ok	ok	ok	ok	inside	
+20000706-5.c	c17	ok	ok	ok	ok	inside	
+20000707-1.c	c17	ok	ok	ok	ok	inside	
+20000715-1.c	c17	ok	ok	ok	ok	inside	
+20000715-2.c	c17	ok	ok	ok	ok	inside	
+20000717-1.c	c17	ok	ok	ok	ok	inside	
+20000717-2.c	c17	ok	ok	ok	ok	inside	
+20000717-3.c	invalid	-	-	-	-	-	return type defaults to 'int' [-Wimplicit-int]
+20000717-4.c	c17	ok	ok	ok	ok	inside	
+20000717-5.c	c17	ok	ok	ok	ok	inside	
+20000722-1.c	c17	ok	ok	ok	ok	inside	
+20000726-1.c	c17	ok	ok	ok	ok	lunit:fundef:old-style:49:	
+20000731-1.c	c17	ok	ok	ok	ok	inside	
+20000731-2.c	c17	ok	ok	ok	ok	inside	
+20000801-1.c	c17	ok	ok	ok	ok	inside	
+20000801-2.c	c17	ok	ok	ok	ok	inside	
+20000801-3.c	invalid	-	-	-	-	-	struct has no members [-Wpedantic]
+20000801-4.c	c17	ok	ok	ok	ok	inside	
+20000808-1.c	c17	ok	ok	ok	ok	inside	
+20000815-1.c	c17	ok	ok	ok	ok	inside	
+20000818-1.c	c17	ok	ok	ok	ok	inside	
+20000819-1.c	c17	ok	ok	ok	ok	inside	
+20000822-1.c	invalid	-	-	-	-	-	ISO C forbids nested functions [-Wpedantic]
+20000910-1.c	c17	ok	ok	ok	ok	inside	
+20000910-2.c	c17	ok	ok	ok	ok	inside	
+20000914-1.c	extension	-	-	-	-	-	asm
+20000917-1.c	invalid	-	-	-	-	-	ISO C forbids braced-groups within expressions [-Wpedantic]
+20001009-1.c	c17	ok	ok	ok	ok	inside	
+20001009-2.c	extension	-	-	-	-	-	asm
+20001011-1.c	extension	-	-	-	-	-	__FUNCTION__
+20001013-1.c	c17	ok	ok	ok	ok	inside	
+20001017-1.c	c17	ok	ok	ok	ok	inside	
+20001017-2.c	invalid	-	-	-	-	-	pointer targets in passing argument 2 of 'fn_4parms' differ in signedness [-Wpointer-sign]
+20001024-1.c	c17	ok	ok	ok	ok	inside	
+20001026-1.c	c17	ok	ok	ok	ok	lunit:expr:unary-.old:59:statement: .oldbuild_real_from_int_cst_1 [<type>*]	
+20001027-1.c	c17	ok	ok	ok	ok	inside	
+20001031-1.c	c17	ok	ok	ok	ok	inside	
+20001101.c	c17	ok	ok	ok	ok	lunit:expr:unary-.old:59:statement: .oldbogus [<type>*]	
+20001108-1.c	c17	ok	ok	ok	ok	inside	
+20001111-1.c	c17	ok	ok	ok	ok	inside	
+20001112-1.c	c17	ok	ok	ok	ok	inside	
+20001121-1.c	c17	rejected	rejected	rejected	rejected	elab:elab:0:the function 'foo' is used and has no external definition, only an inline definition (C17 6.7.4p7, 6.9p5) | lunit0: file:prototype line 23	undefined reference to `bar'
+20001124-1.c	c17	ok	ok	ok	ok	inside	
+20001130-1.c	c17	ok	ok	ok	ok	inside	
+20001130-2.c	c17	ok	ok	ok	ok	inside	
+20001203-1.c	c17	ok	ok	ok	ok	inside	
+20001203-2.c	extension	-	-	-	-	-	__h __len __o __o1
+20001221-1.c	c17	ok	ok	ok	ok	inside	
+20001228-1.c	c17	ok	ok	ok	ok	inside	
+20001229-1.c	extension	-	-	-	-	-	__NR_osf_setsysinfo __alpha__ __attribute__ __linux__ asm
+20010106-1.c	c17	ok	ok	ok	ok	inside	
+20010114-1.c	c17	ok	ok	ok	ok	inside	
+20010116-1.c	c17	ok	ok	ok	ok	inside	
+20010118-1.c	c17	ok	ok	ok	ok	inside	
+20010119-1.c	extension	-	-	-	-	-	__OPTIMIZE__ __builtin_constant_p
+20010122-1.c	extension	-	-	-	-	-	__builtin_return_address alloca
+20010123-1.c	c17	ok	ok	ok	ok	inside	
+20010129-1.c	c17	ok	ok	ok	ok	inside	
+20010206-1.c	c17	ok	ok	ok	ok	inside	
+20010209-1.c	invalid	-	-	-	-	-	ISO C forbids nested functions [-Wpedantic]
+20010221-1.c	c17	ok	ok	ok	ok	inside	
+20010222-1.c	c17	ok	ok	ok	ok	inside	
+20010224-1.c	c17	ok	ok	ok	ok	inside	
+20010325-1.c	c17	ok	ok	ok	ok	lunit:expr:string-literal:32:condition: "…"	
+20010329-1.c	c17	ok	ok	ok	ok	inside	
+20010403-1.c	c17	ok	ok	ok	ok	inside	
+20010409-1.c	c17	ok	ok	ok	ok	inside	
+20010422-1.c	c17	ok	ok	ok	ok	inside	
+20010518-1.c	c17	ok	ok	ok	ok	inside	
+20010518-2.c	extension	-	-	-	-	-	__attribute__
+20010520-1.c	c17	ok	ok	ok	ok	inside	
+20010604-1.c	c17	ok	ok	ok	ok	inside	
+20010605-1.c	invalid	-	-	-	-	-	ISO C forbids nested functions [-Wpedantic]
+20010605-2.c	extension	-	-	-	-	-	__complex__ __imag__ __real__
+20010711-1.c	c17	ok	ok	ok	ok	inside	
+20010717-1.c	c17	ok	ok	ok	ok	inside	
+20010723-1.c	c17	ok	ok	ok	ok	inside	
+20010904-1.c	extension	-	-	-	-	-	__attribute__ __pdp11__
+20010904-2.c	extension	-	-	-	-	-	__attribute__ __pdp11__
+20010910-1.c	c17	ok	ok	ok	ok	inside	
+20010915-1.c	c17	ok	ok	ok	ok	inside	
+20010924-1.c	invalid	-	-	-	-	-	initialization of a flexible array member [-Wpedantic]
+20010925-1.c	c17	ok	ok	ok	ok	inside	
+20011008-3.c	extension	-	-	-	-	-	__db_lsn __db_txnlist __db_txnlist_lsnadd __j __tmp
+20011019-1.c	c17	ok	ok	ok	ok	inside	
+20011024-1.c	c17	ok	ok	ok	ok	inside	
+20011109-1.c	c17	ok	ok	ok	ok	inside	
+20011109-2.c	c17	ok	ok	ok	ok	inside	
+20011113-1.c	c17	ok	ok	ok	ok	inside	
+20011114-1.c	c17	ok	ok	ok	ok	inside	
+20011115-1.c	extension	-	-	-	-	-	__OPTIMIZE__
+20011121-1.c	c17	ok	ok	ok	ok	inside	
+20011126-1.c	c17	ok	ok	ok	ok	inside	
+20011126-2.c	c17	ok	ok	ok	ok	inside	
+20011128-1.c	c17	ok	ok	ok	ok	inside	
+20011217-1.c	c17	ok	ok	ok	ok	inside	
+20011219-1.c	c17	ok	ok	ok	ok	inside	
+20011223-1.c	c17	ok	ok	ok	ok	inside	
+20020103-1.c	c17	ok	ok	ok	ok	inside	
+20020107-1.c	extension	-	-	-	-	-	asm
+20020108-1.c	extension	-	-	-	-	-	__attribute__
+20020118-1.c	c17	ok	ok	ok	ok	inside	
+20020127-1.c	c17	ok	ok	ok	ok	inside	
+20020129-1.c	c17	ok	ok	ok	ok	inside	
+20020201-1.c	c17	ok	ok	ok	ok	inside	
+20020206-1.c	invalid	-	-	-	-	-	ISO C forbids braced-groups within expressions [-Wpedantic]
+20020206-2.c	c17	ok	ok	ok	ok	inside	
+20020213-1.c	c17	ok	ok	ok	ok	inside	
+20020215-1.c	c17	ok	ok	ok	ok	lunit:expr:compound-literal:52:initializer: (struct s){…} [struct s]	
+20020216-1.c	c17	ok	ok	ok	ok	inside	
+20020219-1.c	c17	ok	ok	ok	ok	inside	
+20020225-1.c	c17	ok	ok	ok	ok	inside	
+20020225-2.c	c17	ok	ok	ok	ok	inside	
+20020226-1.c	c17	ok	ok	ok	ok	inside	
+20020227-1.c	extension	-	-	-	-	-	__attribute__ __complex__ __packed__
+20020307-1.c	c17	ok	ok	ok	ok	inside	
+20020314-1.c	extension	-	-	-	-	-	alloca
+20020320-1.c	invalid	-	-	-	-	-	ISO C forbids braced-groups within expressions [-Wpedantic]
+20020321-1.c	c17	ok	ok	ok	ok	inside	
+20020328-1.c	c17	ok	ok	ok	ok	inside	
+20020402-1.c	c17	ok	ok	ok	ok	inside	
+20020402-2.c	c17	ok	ok	ok	ok	inside	
+20020402-3.c	c17	ok	ok	ok	ok	inside	
+20020404-1.c	c17	ok	ok	ok	ok	inside	
+20020406-1.c	c17	ok	ok	ok	ok	inside	
+20020411-1.c	extension	-	-	-	-	-	__builtin_conjf __complex__ __imag__ __real__
+20020412-1.c	extension	-	-	-	-	-	typeof
+20020413-1.c	c17	ok	ok	ok	ok	inside	
+20020418-1.c	extension	-	-	-	-	-	__builtin_expect __builtin_trap
+20020423-1.c	c17	ok	ok	ok	ok	inside	
+20020503-1.c	c17	ok	ok	ok	ok	inside	
+20020506-1.c	c17	ok	ok	ok	ok	inside	
+20020508-1.c	c17	ok	ok	ok	ok	inside	
+20020508-2.c	c17	ok	ok	ok	ok	inside	
+20020508-3.c	c17	ok	ok	ok	ok	inside	
+20020510-1.c	c17	ok	ok	ok	ok	inside	
+20020529-1.c	c17	ok	ok	ok	ok	inside	
+20020611-1.c	c17	ok	ok	ok	ok	inside	
+20020614-1.c	c17	ok	ok	ok	ok	inside	
+20020615-1.c	c17	ok	ok	ok	ok	inside	
+20020619-1.c	c17	ok	ok	ok	ok	inside	
+20020716-1.c	c17	ok	ok	ok	ok	inside	
+20020720-1.c	extension	-	-	-	-	-	__OPTIMIZE__
+20020805-1.c	c17	ok	ok	ok	ok	inside	
+20020810-1.c	c17	ok	ok	ok	ok	inside	
+20020819-1.c	invalid	-	-	-	-	-	return type defaults to 'int' [-Wimplicit-int]
+20020904-1.c	c17	ok	ok	ok	ok	inside	
+20020911-1.c	c17	ok	ok	ok	ok	inside	
+20020916-1.c	c17	ok	ok	ok	ok	inside	
+20020920-1.c	c17	ok	ok	ok	ok	inside	
+20021010-1.c	c17	ok	ok	ok	ok	inside	
+20021010-2.c	c17	ok	ok	ok	ok	inside	
+20021011-1.c	c17	ok	ok	ok	ok	inside	
+20021015-1.c	c17	ok	ok	ok	ok	inside	
+20021024-1.c	c17	ok	ok	ok	ok	inside	
+20021111-1.c	c17	ok	ok	ok	ok	inside	
+20021113-1.c	extension	-	-	-	-	-	__builtin_alloca
+20021118-1.c	c17	ok	ok	ok	ok	inside	
+20021118-2.c	c17	ok	ok	ok	ok	inside	
+20021118-3.c	c17	ok	ok	ok	ok	inside	
+20021119-1.c	c17	ok	ok	ok	ok	inside	
+20021120-1.c	c17	ok	ok	ok	ok	inside	
+20021120-2.c	c17	ok	ok	ok	ok	inside	
+20021120-3.c	extension	-	-	-	-	-	__SH64__ asm
+20021127-1.c	c17	exit 134	exit 134	exit 134	exit 134	inside	
+20021204-1.c	c17	ok	ok	ok	ok	inside	
+20021219-1.c	c17	ok	ok	ok	ok	inside	
+20030105-1.c	c17	ok	ok	ok	ok	inside	
+20030109-1.c	invalid	-	-	-	-	-	ISO C forbids empty initializer braces before C23 [-Wpedantic]
+20030117-1.c	c17	ok	ok	ok	ok	inside	
+20030120-1.c	c17	ok	ok	ok	ok	inside	
+20030120-2.c	c17	ok	ok	ok	ok	inside	
+20030125-1.c	extension	-	-	-	-	-	__OPTIMIZE__ __attribute__
+20030128-1.c	c17	ok	ok	ok	ok	inside	
+20030203-1.c	c17	ok	ok	ok	ok	inside	
+20030209-1.c	c17	ok	ok	ok	ok	inside	
+20030216-1.c	extension	-	-	-	-	-	__OPTIMIZE__
+20030218-1.c	c17	ok	ok	ok	ok	inside	
+20030221-1.c	c17	ok	ok	ok	ok	inside	
+20030222-1.c	extension	-	-	-	-	-	asm
+20030224-2.c	extension	-	-	-	-	-	__attribute__
+20030307-1.c	c17	ok	ok	ok	ok	inside	
+20030313-1.c	c17	ok	ok	ok	ok	inside	
+20030316-1.c	c17	ok	ok	ok	ok	inside	
+20030323-1.c	extension	-	-	-	-	-	__builtin_return_address
+20030330-1.c	extension	-	-	-	-	-	__builtin_constant_p
+20030401-1.c	c17	ok	ok	ok	ok	inside	
+20030403-1.c	c17	ok	ok	ok	ok	inside	
+20030404-1.c	c17	ok	ok	ok	ok	inside	
+20030408-1.c	invalid	-	-	-	-	-	obsolete use of designated initializer with ':' [-Wpedantic]
+20030501-1.c	invalid	-	-	-	-	-	ISO C forbids nested functions [-Wpedantic]
+20030606-1.c	c17	ok	ok	ok	ok	inside	
+20030613-1.c	c17	ok	ok	ok	ok	inside	
+20030626-1.c	c17	ok	ok	ok	ok	inside	
+20030626-2.c	c17	ok	ok	ok	ok	inside	
+20030714-1.c	c17	ok	ok	exit 134	exit 134	inside	
+20030715-1.c	c17	ok	ok	ok	ok	inside	
+20030717-1.c	c17	ok	ok	ok	ok	inside	
+20030718-1.c	c17	ok	ok	ok	ok	inside	
+20030811-1.c	extension	-	-	-	-	-	__builtin_return_address
+20030821-1.c	c17	ok	ok	ok	ok	inside	
+20030828-1.c	c17	ok	ok	ok	ok	inside	
+20030828-2.c	c17	ok	ok	ok	ok	inside	
+20030903-1.c	c17	ok	ok	ok	ok	inside	
+20030909-1.c	c17	ok	ok	ok	ok	inside	
+20030910-1.c	extension	-	-	-	-	-	__complex __real
+20030913-1.c	c17	ok	ok	ok	ok	inside	
+20030914-1.c	c17	ok	ok	ok	ok	inside	
+20030914-2.c	c17	ok	ok	ok	ok	inside	
+20030916-1.c	c17	ok	ok	ok	ok	inside	
+20030920-1.c	c17	ok	ok	ok	ok	inside	
+20030928-1.c	c17	ok	ok	ok	ok	inside	
+20031003-1.c	c17	ok	ok	exit 134	exit 134	inside	
+20031010-1.c	c17	ok	ok	ok	ok	inside	
+20031011-1.c	c17	ok	ok	ok	ok	inside	
+20031012-1.c	c17	ok	ok	ok	ok	inside	
+20031020-1.c	c17	ok	ok	ok	ok	inside	
+20031201-1.c	c17	ok	ok	ok	ok	inside	
+20031204-1.c	c17	ok	ok	ok	ok	inside	
+20031211-1.c	c17	ok	ok	ok	ok	inside	
+20031211-2.c	invalid	-	-	-	-	-	implicit declaration of function 'foo' [-Wimplicit-function-declaration]
+20031214-1.c	c17	ok	ok	ok	ok	inside	
+20031215-1.c	c17	ok	ok	ok	ok	inside	
+20031216-1.c	c17	ok	ok	ok	ok	inside	
+20040208-1.c	c17	ok	ok	ok	ok	inside	
+20040218-1.c	c17	ok	ok	ok	ok	inside	
+20040223-1.c	extension	-	-	-	-	-	alloca
+20040302-1.c	invalid	-	-	-	-	-	taking the address of a label is non-standard [-Wpedantic]
+20040307-1.c	c17	ok	ok	ok	ok	inside	
+20040308-1.c	extension	-	-	-	-	-	__attribute__
+20040309-1.c	c17	ok	ok	ok	ok	inside	
+20040311-1.c	c17	ok	ok	ok	ok	inside	
+20040313-1.c	c17	ok	ok	ok	ok	inside	
+20040319-1.c	c17	ok	ok	ok	ok	inside	
+20040331-1.c	c17	ok	ok	ok	ok	inside	
+20040409-1.c	c17	ok	ok	ok	ok	inside	
+20040409-1w.c	c17	ok	ok	ok	ok	inside	
+20040409-2.c	c17	ok	ok	ok	ok	inside	
+20040409-2w.c	c17	ok	ok	ok	ok	inside	
+20040409-3.c	c17	ok	ok	ok	ok	inside	
+20040409-3w.c	c17	ok	ok	ok	ok	inside	
+20040411-1.c	c17	ok	ok	rejected	rejected	elab:elab:0:line 26: in function 'sub1': the size of an array (variable length arrays are not supported) is not an integer constant expression (C17 6.6p6) | lunit0: decl:bl	safecc:  line 26: in function 'sub1': the size of an array (variable length arrays are not supported) is not an integer constant expression (C17 6.6p6)
+20040423-1.c	invalid	-	-	-	-	-	a member of a structure or union cannot have a variably modified type [-Wpedantic]
+20040520-1.c	invalid	-	-	-	-	-	ISO C forbids nested functions [-Wpedantic]
+20040625-1.c	extension	-	-	-	-	-	__attribute__
+20040629-1.c	c17	ok	ok	ok	ok	inside	
+20040703-1.c	c17	ok	ok	ok	ok	inside	
+20040704-1.c	c17	ok	ok	ok	ok	inside	
+20040705-1.c	c17	ok	ok	ok	ok	inside	
+20040705-2.c	c17	ok	ok	ok	ok	inside	
+20040706-1.c	c17	ok	ok	ok	ok	inside	
+20040707-1.c	c17	ok	ok	ok	ok	inside	
+20040709-1.c	extension	-	-	-	-	-	__builtin_classify_type
+20040709-2.c	extension	-	-	-	-	-	__attribute__ __builtin_classify_type
+20040709-3.c	extension	-	-	-	-	-	__attribute__ __builtin_classify_type
+20040805-1.c	c17	ok	ok	ok	ok	inside	
+20040811-1.c	c17	ok	ok	rejected	rejected	elab:elab:0:line 34: in function 'main': the size of an array (variable length arrays are not supported) is not an integer constant expression (C17 6.6p6) | lunit0: decl:ot	safecc:  line 34: in function 'main': the size of an array (variable length arrays are not supported) is not an integer constant expression (C17 6.6p6)
+20040820-1.c	c17	ok	ok	ok	ok	inside	
+20040823-1.c	c17	ok	ok	ok	ok	inside	
+20040831-1.c	c17	ok	ok	ok	ok	inside	
+20040917-1.c	c17	ok	ok	ok	ok	inside	
+20041011-1.c	c17	ok	ok	ok	ok	inside	
+20041019-1.c	invalid	-	-	-	-	-	return type defaults to 'int' [-Wimplicit-int]
+20041112-1.c	c17	ok	ok	ok	ok	inside	
+20041113-1.c	c17	ok	ok	ok	ok	inside	
+20041114-1.c	extension	-	-	-	-	-	__OPTIMIZE__
+20041124-1.c	invalid	-	-	-	-	-	ISO C does not support complex integer types [-Wpedantic]
+20041126-1.c	c17	ok	ok	ok	ok	inside	
+20041201-1.c	invalid	-	-	-	-	-	ISO C does not support complex integer types [-Wpedantic]
+20041210-1.c	c17	ok	ok	ok	ok	inside	
+20041212-1.c	invalid	-	-	-	-	-	ISO C forbids return between function pointer and 'void *' [-Wpedantic]
+20041213-2.c	c17	ok	ok	ok	ok	inside	
+20041214-1.c	extension	-	-	-	-	-	__builtin_va_arg __builtin_va_end __builtin_va_list __builtin_va_start
+20041218-1.c	c17	ok	ok	ok	ok	inside	
+20041218-2.c	extension	-	-	-	-	-	__attribute__
+20050104-1.c	c17	ok	ok	ok	ok	inside	
+20050106-1.c	invalid	-	-	-	-	-	ISO C does not allow extra ';' outside of a function [-Wpedantic]
+20050107-1.c	extension	-	-	-	-	-	__attribute__
+20050111-1.c	c17	ok	ok	ok	ok	inside	
+20050119-1.c	extension	-	-	-	-	-	__attribute__ __byte__
+20050119-2.c	extension	-	-	-	-	-	__attribute__ __byte__
+20050121-1.c	extension	-	-	-	-	-	__imag __real
+20050124-1.c	c17	ok	ok	ok	ok	inside	
+20050125-1.c	c17	ok	ok	ok	ok	inside	
+20050131-1.c	c17	ok	ok	ok	ok	inside	
+20050203-1.c	extension	-	-	-	-	-	asm
+20050215-1.c	extension	-	-	-	-	-	__ELF__ __attribute__
+20050218-1.c	c17	ok	ok	ok	ok	inside	
+20050224-1.c	c17	ok	ok	ok	ok	inside	
+20050316-1.c	extension	-	-	-	-	-	__attribute__
+20050316-2.c	extension	-	-	-	-	-	__attribute__
+20050316-3.c	extension	-	-	-	-	-	__attribute__
+20050410-1.c	c17	ok	ok	ok	ok	inside	
+20050502-1.c	c17	ok	ok	ok	ok	inside	
+20050502-2.c	invalid	-	-	-	-	-	conflicting types for 'memcmp'; have 'int(const void *, const void *, long unsigned int)'
+20050604-1.c	extension	-	-	-	-	-	__attribute__
+20050607-1.c	extension	-	-	-	-	-	__attribute__
+20050613-1.c	invalid	-	-	-	-	-	ISO C forbids zero-size array 'r' [-Wpedantic]
+20050713-1.c	c17	ok	ok	ok	ok	inside	
+20050826-1.c	c17	ok	ok	ok	ok	inside	
+20050826-2.c	c17	ok	ok	ok	ok	inside	
+20050929-1.c	c17	ok	ok	ok	ok	inside	
+20051012-1.c	c17	ok	ok	ok	ok	lunit:expr:call-arity:42:condition: foo(t) [foo]	
+20051021-1.c	c17	ok	ok	ok	ok	inside	
+20051104-1.c	c17	ok	ok	ok	ok	inside	
+20051110-1.c	c17	ok	ok	ok	ok	inside	
+20051110-2.c	c17	ok	ok	ok	ok	inside	
+20051113-1.c	extension	-	-	-	-	-	__attribute__
+20051215-1.c	c17	ok	ok	ok	ok	inside	
+20060102-1.c	c17	ok	ok	ok	ok	inside	
+20060110-1.c	invalid	-	-	-	-	-	initializer element is not a constant expression [-Wpedantic]
+20060110-2.c	invalid	-	-	-	-	-	initializer element is not a constant expression [-Wpedantic]
+20060127-1.c	c17	ok	ok	ok	ok	inside	
+20060412-1.c	c17	ok	ok	ok	ok	inside	
+20060420-1.c	extension	-	-	-	-	-	__attribute__
+20060905-1.c	c17	ok	ok	ok	ok	inside	
+20060910-1.c	c17	ok	ok	ok	ok	inside	
+20060929-1.c	c17	ok	ok	ok	ok	inside	
+20060930-1.c	c17	ok	ok	ok	ok	inside	
+20060930-2.c	c17	ok	ok	ok	ok	inside	
+20061031-1.c	extension	-	-	-	-	-	asm
+20061101-1.c	c17	ok	ok	ok	ok	inside	
+20061101-2.c	c17	ok	ok	ok	ok	inside	
+20061220-1.c	extension	-	-	-	-	-	asm
+20070201-1.c	c17	ok	ok	ok	ok	inside	
+20070212-1.c	c17	ok	ok	ok	ok	inside	
+20070212-2.c	c17	ok	ok	ok	ok	inside	
+20070212-3.c	c17	ok	ok	ok	ok	inside	
+20070424-1.c	c17	ok	ok	ok	ok	inside	
+20070517-1.c	c17	ok	ok	ok	ok	inside	
+20070614-1.c	invalid	-	-	-	-	-	ISO C does not support plain 'complex' meaning 'double complex' [-Wpedantic]
+20070623-1.c	c17	ok	ok	ok	ok	inside	
+20070724-1.c	c17	ok	ok	ok	ok	inside	
+20070824-1.c	extension	-	-	-	-	-	__builtin_alloca
+20070919-1.c	invalid	-	-	-	-	-	a member of a structure or union cannot have a variably modified type [-Wpedantic]
+20071011-1.c	c17	ok	ok	ok	ok	inside	
+20071018-1.c	c17	ok	ok	ok	ok	inside	
+20071029-1.c	c17	ok	ok	ok	ok	inside	
+20071030-1.c	c17	ok	ok	ok	ok	inside	
+20071108-1.c	c17	ok	ok	ok	ok	inside	
+20071120-1.c	invalid	-	-	-	-	-	struct has no members [-Wpedantic]
+20071202-1.c	c17	ok	ok	ok	ok	inside	
+20071205-1.c	c17	ok	ok	ok	ok	inside	
+20071210-1.c	invalid	-	-	-	-	-	taking the address of a label is non-standard [-Wpedantic]
+20071211-1.c	extension	-	-	-	-	-	__asm__
+20071213-1.c	c17	ok	ok	ok	ok	inside	
+20071216-1.c	c17	ok	ok	ok	ok	inside	
+20071219-1.c	c17	ok	ok	ok	ok	inside	
+20071220-1.c	extension	-	-	-	-	-	asm
+20071220-2.c	extension	-	-	-	-	-	asm
+20080117-1.c	c17	ok	ok	ok	ok	inside	
+20080122-1.c	extension	-	-	-	-	-	asm
+20080222-1.c	c17	ok	ok	ok	ok	inside	
+20080408-1.c	c17	ok	ok	ok	ok	inside	
+20080424-1.c	c17	ok	ok	ok	ok	inside	
+20080502-1.c	extension	-	-	-	-	-	__builtin_signbit
+20080506-1.c	c17	ok	ok	ok	ok	inside	
+20080506-2.c	c17	ok	ok	ok	ok	inside	
+20080519-1.c	c17	ok	ok	ok	ok	inside	
+20080522-1.c	c17	ok	ok	ok	ok	inside	
+20080529-1.c	c17	ok	ok	ok	ok	inside	
+20080604-1.c	c17	ok	ok	ok	ok	inside	
+20080719-1.c	c17	ok	ok	ok	ok	inside	
+20080813-1.c	c17	ok	ok	ok	ok	inside	
+20081103-1.c	c17	ok	ok	ok	ok	inside	
+20081112-1.c	c17	ok	ok	ok	ok	inside	
+20081117-1.c	c17	ok	ok	ok	ok	inside	
+20081218-1.c	c17	ok	ok	ok	ok	inside	
+20090113-1.c	c17	ok	ok	ok	ok	inside	
+20090113-2.c	invalid	-	-	-	-	-	struct has no members [-Wpedantic]
+20090113-3.c	invalid	-	-	-	-	-	struct has no members [-Wpedantic]
+20090207-1.c	c17	ok	ok	ok	ok	inside	
+20090219-1.c	invalid	-	-	-	-	-	ISO C forbids nested functions [-Wpedantic]
+20090527-1.c	c17	ok	ok	ok	ok	inside	
+20090623-1.c	c17	ok	ok	ok	ok	inside	
+20090711-1.c	c17	ok	ok	ok	ok	inside	
+20090814-1.c	c17	ok	ok	ok	ok	inside	
+20091229-1.c	c17	ok	ok	ok	ok	inside	
+20100209-1.c	c17	ok	ok	ok	ok	inside	
+20100316-1.c	c17	ok	ok	ok	ok	inside	
+20100416-1.c	c17	ok	ok	ok	ok	inside	
+20100430-1.c	extension	-	-	-	-	-	__attribute__
+20100708-1.c	c17	ok	ok	ok	ok	inside	
+20100805-1.c	c17	ok	ok	ok	ok	inside	
+20100827-1.c	c17	ok	ok	ok	ok	inside	
+20101011-1.c	extension	-	-	-	-	-	__ARM_ARCH_EXT_IDIV__ __ARM_EABI__ __CRIS__ __H8300H__ __H8300SX__ __H8300S__ __MICROBLAZE__ __MMIX__ __MSP430__ __POWERPC__ __PPC__ __RL78__ __RX__ __TMS320C6X__ __VISIUM__ __aarch64__ __aeabi_idiv0 __arc__ __arm__ __csky__ __epiphany__ __linux__ __m68k__ __mips16 __mips__ __moxie__ __nios2__ __nvptx__ __or1k__ __powerpc__ __ppc __ppc__ __pru__ __riscv __sh__ __v850__
+20101013-1.c	c17	ok	ok	ok	ok	inside	
+20101025-1.c	c17	ok	ok	ok	ok	inside	
+20110418-1.c	c17	ok	ok	ok	ok	inside	
+20111208-1.c	extension	-	-	-	-	-	__dest __n __s __src
+20111212-1.c	extension	-	-	-	-	-	__attribute__
+20111227-1.c	c17	ok	ok	ok	ok	inside	
+20120105-1.c	extension	-	-	-	-	-	__attribute__
+20120111-1.c	c17	ok	ok	ok	ok	inside	
+20120207-1.c	c17	ok	ok	ok	ok	inside	
+20120427-1.c	invalid	-	-	-	-	-	return type defaults to 'int' [-Wimplicit-int]
+20120427-2.c	invalid	-	-	-	-	-	return type defaults to 'int' [-Wimplicit-int]
+20120615-1.c	c17	ok	ok	ok	ok	inside	
+20120808-1.c	c17	ok	ok	ok	ok	inside	
+20120817-1.c	c17	ok	ok	ok	ok	inside	
+20120919-1.c	c17	ok	ok	ok	ok	inside	
+20121108-1.c	invalid	-	-	-	-	-	assignment discards 'const' qualifier from pointer target type [-Wdiscarded-qualifiers]
+20131127-1.c	c17	ok	ok	ok	ok	inside	
+20140212-1.c	c17	ok	ok	ok	ok	inside	
+20140212-2.c	c17	ok	ok	ok	ok	inside	
+20140326-1.c	c17	ok	ok	ok	ok	inside	
+20140425-1.c	c17	ok	ok	ok	ok	inside	
+20140622-1.c	c17	ok	ok	ok	ok	inside	
+20140828-1.c	c17	ok	ok	ok	ok	inside	
+20141022-1.c	invalid	-	-	-	-	-	stray '#' in program
+20141107-1.c	invalid	-	-	-	-	-	stray '#' in program
+20141125-1.c	c17	ok	ok	ok	ok	inside	
+20150611-1.c	c17	ok	ok	ok	ok	inside	
+20170111-1.c	c17	ok	ok	ok	ok	inside	
+20170401-1.c	extension	-	-	-	-	-	__attribute__
+20170401-2.c	c17	ok	ok	ok	ok	lunit:fundef:old-style:47:	
+20170419-1.c	c17	ok	ok	ok	ok	inside	
+20171008-1.c	extension	-	-	-	-	-	__attribute__
+20180112-1.c	c17	ok	ok	ok	ok	inside	
+20180131-1.c	c17	ok	ok	ok	ok	inside	
+20180226-1.c	c17	ok	ok	ok	ok	inside	
+20180921-1.c	c17	ok	ok	ok	ok	lunit:file:static-object:35:struct a {..} static g	
+20181120-1.c	c17	ok	ok	ok	ok	inside	
+20190228-1.c	c17	ok	ok	ok	ok	inside	
+20190820-1.c	extension	-	-	-	-	-	__aligned__ __attribute__ __packed__ __s32 __s64 __u16 __u32 __u64
+20190901-1.c	extension	-	-	-	-	-	__UINT_LEAST32_TYPE__
+20191023-1.c	c17	ok	ok	ok	ok	inside	
+20210505-1.c	invalid	-	-	-	-	-	setjmp.h: No such file or directory
+20221006-1.c	invalid	-	-	-	-	-	implicit declaration of function 'atoi' [-Wimplicit-function-declaration]
+20230509-1.c	extension	-	-	-	-	-	__builtin_unreachable
+20230510-1.c	c17	ok	ok	ok	ok	inside	
+20230630-1.c	c17	ok	ok	ok	ok	inside	
+20230630-2.c	extension	-	-	-	-	-	__attribute__
+20230630-3.c	c17	ok	ok	ok	ok	inside	
+20230630-4.c	extension	-	-	-	-	-	__attribute__
+20230802-1.c	c17	ok	ok	ok	ok	inside	
+900409-1.c	c17	ok	ok	ok	ok	inside	
+920202-1.c	c17	ok	ok	ok	ok	inside	
+920302-1.c	invalid	-	-	-	-	-	taking the address of a label is non-standard [-Wpedantic]
+920409-1.c	invalid	-	-	-	-	-	return type defaults to 'int' [-Wimplicit-int]
+920410-1.c	c17	ok	ok	ok	ok	inside	
+920411-1.c	c17	ok	ok	ok	ok	inside	
+920415-1.c	extension	-	-	-	-	-	__label__
+920428-1.c	invalid	-	-	-	-	-	return type defaults to 'int' [-Wimplicit-int]
+920428-2.c	extension	-	-	-	-	-	__label__
+920429-1.c	invalid	-	-	-	-	-	pointer targets in initialization of 't *' {aka 'unsigned char *'} from 'char *' differ in signedness [-Wpointer-sign]
+920501-1.c	invalid	-	-	-	-	-	return type defaults to 'int' [-Wimplicit-int]
+920501-2.c	c17	ok	ok	ok	ok	lunit:expr:unary-.old:134:statement: .oldfacts [<type>*]	
+920501-3.c	invalid	-	-	-	-	-	taking the address of a label is non-standard [-Wpedantic]
+920501-4.c	invalid	-	-	-	-	-	taking the address of a label is non-standard [-Wpedantic]
+920501-5.c	invalid	-	-	-	-	-	taking the address of a label is non-standard [-Wpedantic]
+920501-6.c	c17	ok	ok	ok	ok	lunit:expr:unary-.old:109:statement: .oldplist [<type>*]	
+920501-7.c	extension	-	-	-	-	-	__label__
+920501-8.c	c17	ok	ok	ok	ok	inside	
+920501-9.c	invalid	-	-	-	-	-	return type defaults to 'int' [-Wimplicit-int]
+920506-1.c	c17	ok	ok	ok	ok	inside	
+920520-1.c	invalid	-	-	-	-	-	return type defaults to 'int' [-Wimplicit-int]
+920603-1.c	invalid	-	-	-	-	-	return type defaults to 'int' [-Wimplicit-int]
+920604-1.c	c17	ok	ok	ok	ok	inside	
+920612-1.c	c17	ok	ok	ok	ok	lunit:expr:unary-.old:27:condition: .oldf [<type>*]	
+920612-2.c	invalid	-	-	-	-	-	ISO C forbids nested functions [-Wpedantic]
+920618-1.c	c17	ok	ok	ok	ok	inside	
+920625-1.c	c17	ok	ok	ok	ok	lunit:expr:variadic-argument:59:statement: pts[0], pts[1], pts[2], pts[3] [pts[0] : struct .anon.b0]	
+920710-1.c	c17	ok	ok	ok	ok	inside	
+920711-1.c	c17	ok	ok	ok	ok	inside	
+920721-1.c	c17	ok	ok	ok	ok	inside	
+920721-2.c	invalid	-	-	-	-	-	return type defaults to 'int' [-Wimplicit-int]
+920721-3.c	invalid	-	-	-	-	-	return type defaults to 'int' [-Wimplicit-int]
+920721-4.c	extension	-	-	-	-	-	__label__
+920726-1.c	c17	ok	ok	ok	ok	inside	
+920728-1.c	invalid	-	-	-	-	-	ISO C forbids zero-size array 'dims' [-Wpedantic]
+920730-1.c	invalid	-	-	-	-	-	return type defaults to 'int' [-Wimplicit-int]
+920731-1.c	invalid	-	-	-	-	-	return type defaults to 'int' [-Wimplicit-int]
+920810-1.c	c17	ok	ok	ok	ok	inside	
+920812-1.c	invalid	-	-	-	-	-	return type defaults to 'int' [-Wimplicit-int]
+920829-1.c	c17	ok	ok	ok	ok	inside	
+920908-1.c	c17	ok	ok	ok	ok	inside	
+920908-2.c	invalid	-	-	-	-	-	return type defaults to 'int' [-Wimplicit-int]
+920909-1.c	invalid	-	-	-	-	-	return type defaults to 'int' [-Wimplicit-int]
+920922-1.c	c17	ok	ok	ok	ok	inside	
+920929-1.c	c17	ok	ok	rejected	rejected	elab:elab:0:line 28: in function 'f': the size of an array (variable length arrays are not supported) is not an integer constant expression (C17 6.6p6) | lunit0: decl:other	safecc:  line 28: in function 'f': the size of an array (variable length arrays are not supported) is not an integer constant expression (C17 6.6p6)
+921006-1.c	c17	ok	ok	ok	ok	inside	
+921007-1.c	c17	ok	ok	ok	ok	lunit:expr:call-arity:28:condition: strcmp("…", "…") [strcmp]	
+921013-1.c	invalid	-	-	-	-	-	return type defaults to 'int' [-Wimplicit-int]
+921016-1.c	c17	ok	ok	ok	ok	inside	
+921017-1.c	invalid	-	-	-	-	-	return type defaults to 'int' [-Wimplicit-int]
+921019-1.c	c17	ok	ok	ok	ok	inside	
+921019-2.c	c17	ok	ok	ok	ok	inside	
+921029-1.c	c17	ok	ok	ok	ok	inside	
+921104-1.c	c17	ok	ok	ok	ok	inside	
+921110-1.c	c17	ok	ok	ok	ok	inside	
+921112-1.c	c17	ok	ok	ok	ok	inside	
+921113-1.c	c17	ok	ok	ok	ok	inside	
+921117-1.c	c17	ok	ok	ok	ok	inside	
+921123-1.c	invalid	-	-	-	-	-	return type defaults to 'int' [-Wimplicit-int]
+921123-2.c	c17	ok	ok	ok	ok	inside	
+921124-1.c	invalid	-	-	-	-	-	return type defaults to 'int' [-Wimplicit-int]
+921202-1.c	invalid	-	-	-	-	-	implicit declaration of function 'mpn_random2' [-Wimplicit-function-declaration]
+921202-2.c	c17	ok	ok	ok	ok	inside	
+921204-1.c	c17	ok	ok	ok	ok	inside	
+921207-1.c	invalid	-	-	-	-	-	return type defaults to 'int' [-Wimplicit-int]
+921208-1.c	c17	ok	ok	ok	ok	inside	
+921208-2.c	invalid	-	-	-	-	-	return type defaults to 'int' [-Wimplicit-int]
+921215-1.c	invalid	-	-	-	-	-	ISO C forbids nested functions [-Wpedantic]
+921218-1.c	invalid	-	-	-	-	-	return type defaults to 'int' [-Wimplicit-int]
+921218-2.c	invalid	-	-	-	-	-	return type defaults to 'int' [-Wimplicit-int]
+930106-1.c	invalid	-	-	-	-	-	return type defaults to 'int' [-Wimplicit-int]
+930111-1.c	invalid	-	-	-	-	-	implicit declaration of function 'wwrite' [-Wimplicit-function-declaration]
+930123-1.c	c17	ok	ok	ok	ok	inside	
+930126-1.c	c17	ok	ok	ok	ok	inside	
+930208-1.c	invalid	-	-	-	-	-	return type defaults to 'int' [-Wimplicit-int]
+930406-1.c	extension	-	-	-	-	-	__label__
+930408-1.c	invalid	-	-	-	-	-	ISO C forbids forward references to 'enum' types [-Wpedantic]
+930429-1.c	c17	ok	ok	ok	ok	inside	
+930429-2.c	invalid	-	-	-	-	-	type of 'b' defaults to 'int' [-Wimplicit-int]
+930513-1.c	invalid	-	-	-	-	-	return type defaults to 'int' [-Wimplicit-int]
+930513-2.c	invalid	-	-	-	-	-	return type defaults to 'int' [-Wimplicit-int]
+930518-1.c	invalid	-	-	-	-	-	return type defaults to 'int' [-Wimplicit-int]
+930526-1.c	c17	rejected	rejected	rejected	rejected	elab:elab:0:the function 'f' is used and has no external definition, only an inline definition (C17 6.7.4p7, 6.9p5) | lunit0: file:prototype line 23	undefined reference to `f'
+930527-1.c	invalid	-	-	-	-	-	return type defaults to 'int' [-Wimplicit-int]
+930529-1.c	c17	ok	ok	ok	ok	inside	
+930603-1.c	invalid	-	-	-	-	-	implicit declaration of function 'f'; did you mean 'fx'? [-Wimplicit-function-declaration]
+930603-2.c	c17	ok	ok	ok	ok	inside	
+930603-3.c	invalid	-	-	-	-	-	return type defaults to 'int' [-Wimplicit-int]
+930608-1.c	c17	ok	ok	ok	ok	inside	
+930614-1.c	c17	ok	ok	ok	ok	inside	
+930614-2.c	c17	ok	ok	ok	ok	inside	
+930621-1.c	invalid	-	-	-	-	-	return type defaults to 'int' [-Wimplicit-int]
+930622-1.c	invalid	-	-	-	-	-	return type defaults to 'int' [-Wimplicit-int]
+930622-2.c	c17	ok	ok	ok	ok	inside	
+930628-1.c	c17	ok	ok	ok	ok	inside	
+930630-1.c	invalid	-	-	-	-	-	return type defaults to 'int' [-Wimplicit-int]
+930702-1.c	invalid	-	-	-	-	-	return type defaults to 'int' [-Wimplicit-int]
+930713-1.c	c17	ok	ok	ok	ok	inside	
+930718-1.c	c17	ok	ok	ok	ok	inside	
+930719-1.c	invalid	-	-	-	-	-	type of 'foo' defaults to 'int' [-Wimplicit-int]
+930725-1.c	c17	ok	ok	ok	ok	inside	
+930818-1.c	invalid	-	-	-	-	-	return type defaults to 'int' [-Wimplicit-int]
+930916-1.c	invalid	-	-	-	-	-	return type defaults to 'int' [-Wimplicit-int]
+930921-1.c	invalid	-	-	-	-	-	return type defaults to 'int' [-Wimplicit-int]
+930929-1.c	invalid	-	-	-	-	-	return type defaults to 'int' [-Wimplicit-int]
+930930-1.c	invalid	-	-	-	-	-	return type defaults to 'int' [-Wimplicit-int]
+930930-2.c	c17	ok	ok	ok	ok	inside	
+931002-1.c	invalid	-	-	-	-	-	ISO C forbids nested functions [-Wpedantic]
+931004-1.c	c17	ok	ok	ok	ok	inside	
+931004-10.c	c17	ok	ok	ok	ok	inside	
+931004-11.c	c17	ok	ok	ok	ok	inside	
+931004-12.c	c17	ok	ok	ok	ok	inside	
+931004-13.c	c17	ok	ok	ok	ok	inside	
+931004-14.c	c17	ok	ok	ok	ok	inside	
+931004-2.c	c17	ok	ok	ok	ok	inside	
+931004-3.c	c17	ok	ok	ok	ok	inside	
+931004-4.c	c17	ok	ok	ok	ok	inside	
+931004-5.c	c17	ok	ok	ok	ok	inside	
+931004-6.c	c17	ok	ok	ok	ok	inside	
+931004-7.c	c17	ok	ok	ok	ok	inside	
+931004-8.c	c17	ok	ok	ok	ok	inside	
+931004-9.c	c17	ok	ok	ok	ok	inside	
+931005-1.c	c17	ok	ok	ok	ok	inside	
+931009-1.c	invalid	-	-	-	-	-	implicit declaration of function 'f' [-Wimplicit-function-declaration]
+931012-1.c	invalid	-	-	-	-	-	return type defaults to 'int' [-Wimplicit-int]
+931017-1.c	invalid	-	-	-	-	-	implicit declaration of function 'f' [-Wimplicit-function-declaration]
+931018-1.c	invalid	-	-	-	-	-	implicit declaration of function 'f' [-Wimplicit-function-declaration]
+931031-1.c	invalid	-	-	-	-	-	return type defaults to 'int' [-Wimplicit-int]
+931102-1.c	invalid	-	-	-	-	-	return type defaults to 'int' [-Wimplicit-int]
+931102-2.c	invalid	-	-	-	-	-	return type defaults to 'int' [-Wimplicit-int]
+931110-1.c	c17	ok	ok	ok	ok	inside	
+931110-2.c	c17	ok	ok	ok	ok	inside	
+931208-1.c	invalid	-	-	-	-	-	return type defaults to 'int' [-Wimplicit-int]
+931228-1.c	invalid	-	-	-	-	-	return type defaults to 'int' [-Wimplicit-int]
+940115-1.c	invalid	-	-	-	-	-	return type defaults to 'int' [-Wimplicit-int]
+940122-1.c	invalid	-	-	-	-	-	return type defaults to 'int' [-Wimplicit-int]
+941014-1.c	c17	ok	ok	ok	ok	inside	
+941014-2.c	c17	ok	ok	ok	ok	inside	
+941015-1.c	c17	ok	ok	ok	ok	lunit:expr:unary-.old:54:statement: .oldfoo1 [<type>*]	
+941021-1.c	c17	ok	ok	ok	ok	lunit:expr:unary-.old:40:statement: .oldf [<type>*]	
+941025-1.c	c17	ok	ok	ok	ok	inside	
+941031-1.c	c17	ok	ok	ok	ok	inside	
+941101-1.c	invalid	-	-	-	-	-	return type defaults to 'int' [-Wimplicit-int]
+941110-1.c	invalid	-	-	-	-	-	return type defaults to 'int' [-Wimplicit-int]
+941202-1.c	extension	-	-	-	-	-	alloca
+950221-1.c	c17	ok	ok	ok	ok	inside	
+950322-1.c	invalid	-	-	-	-	-	return type defaults to 'int' [-Wimplicit-int]
+950426-1.c	invalid	-	-	-	-	-	implicit declaration of function 'func1' [-Wimplicit-function-declaration]
+950426-2.c	c17	ok	ok	ok	ok	inside	
+950503-1.c	c17	ok	ok	ok	ok	inside	
+950511-1.c	c17	ok	ok	ok	ok	inside	
+950512-1.c	invalid	-	-	-	-	-	type of 'x' defaults to 'int' [-Wimplicit-int]
+950605-1.c	invalid	-	-	-	-	-	return type defaults to 'int' [-Wimplicit-int]
+950607-1.c	c17	ok	ok	ok	ok	inside	
+950607-2.c	c17	ok	ok	ok	ok	inside	
+950612-1.c	c17	ok	ok	ok	ok	inside	
+950621-1.c	invalid	-	-	-	-	-	return type defaults to 'int' [-Wimplicit-int]
+950628-1.c	c17	ok	ok	ok	ok	inside	
+950704-1.c	c17	ok	ok	ok	ok	inside	
+950706-1.c	c17	ok	ok	ok	ok	inside	
+950710-1.c	c17	ok	ok	ok	ok	inside	
+950714-1.c	c17	ok	ok	ok	ok	inside	
+950809-1.c	c17	ok	ok	ok	ok	inside	
+950906-1.c	invalid	-	-	-	-	-	ISO C forbids braced-groups within expressions [-Wpedantic]
+950915-1.c	c17	ok	ok	ok	ok	inside	
+950929-1.c	c17	ok	ok	ok	ok	inside	
+951003-1.c	c17	ok	ok	ok	ok	inside	
+951115-1.c	c17	ok	ok	ok	ok	inside	
+951204-1.c	c17	ok	ok	ok	ok	inside	
+960116-1.c	c17	ok	ok	ok	ok	inside	
+960117-1.c	extension	-	-	-	-	-	__attribute__
+960209-1.c	c17	ok	ok	ok	ok	inside	
+960215-1.c	c17	ok	ok	ok	ok	inside	
+960218-1.c	invalid	-	-	-	-	-	return type defaults to 'int' [-Wimplicit-int]
+960219-1.c	c17	ok	ok	ok	ok	inside	
+960301-1.c	c17	ok	ok	ok	ok	inside	
+960302-1.c	c17	ok	ok	ok	ok	inside	
+960311-1.c	c17	ok	ok	ok	ok	inside	
+960311-2.c	c17	ok	ok	ok	ok	inside	
+960311-3.c	c17	ok	ok	ok	ok	inside	
+960312-1.c	extension	-	-	-	-	-	asm
+960317-1.c	c17	ok	ok	ok	ok	inside	
+960321-1.c	c17	ok	ok	ok	ok	inside	
+960326-1.c	c17	ok	ok	ok	ok	inside	
+960327-1.c	c17	ok	ok	ok	ok	inside	
+960402-1.c	invalid	-	-	-	-	-	return type defaults to 'int' [-Wimplicit-int]
+960405-1.c	extension	-	-	-	-	-	__vax__
+960416-1.c	invalid	-	-	-	-	-	ISO C forbids casts to union type [-Wpedantic]
+960419-1.c	c17	ok	ok	ok	ok	inside	
+960419-2.c	c17	ok	ok	ok	ok	inside	
+960512-1.c	extension	-	-	-	-	-	__complex__
+960513-1.c	c17	ok	ok	ok	ok	inside	
+960521-1.c	c17	ok	ok	ok	ok	inside	
+960608-1.c	c17	ok	ok	ok	ok	inside	
+960801-1.c	c17	ok	ok	ok	ok	inside	
+960802-1.c	c17	ok	ok	ok	ok	inside	
+960830-1.c	extension	-	-	-	-	-	__asm__ __i386__
+960909-1.c	c17	ok	ok	ok	ok	inside	
+961004-1.c	c17	ok	ok	ok	ok	inside	
+961017-1.c	c17	ok	ok	ok	ok	inside	
+961017-2.c	c17	ok	ok	ok	ok	inside	
+961026-1.c	c17	ok	ok	ok	ok	inside	
+961112-1.c	invalid	-	-	-	-	-	return type defaults to 'int' [-Wimplicit-int]
+961122-1.c	c17	ok	ok	ok	ok	inside	
+961122-2.c	c17	ok	ok	ok	ok	inside	
+961125-1.c	c17	ok	ok	ok	ok	inside	
+961206-1.c	c17	ok	ok	ok	ok	inside	
+961213-1.c	c17	ok	ok	ok	ok	inside	
+961223-1.c	c17	rejected	rejected	rejected	rejected	elab:elab:0:the function 'sub' is used and has no external definition, only an inline definition (C17 6.7.4p7, 6.9p5) | lunit0: file:prototype line 23	undefined reference to `sub'
+970214-1.c	c17	ok	ok	ok	ok	inside	
+970214-2.c	c17	ok	ok	ok	ok	inside	
+970217-1.c	c17	ok	ok	rejected	rejected	elab:elab:0:line 23: the size of an array (variable length arrays are not supported) is not an integer constant expression (C17 6.6p6) | lunit0: fundef:return-or-param-type	safecc:  line 23: the size of an array (variable length arrays are not supported) is not an integer constant expression (C17 6.6p6)
+970923-1.c	c17	ok	ok	ok	ok	lunit:expr:unary-.old:47:condition: .oldtu [<type>*]	
+980205.c	c17	ok	ok	ok	ok	inside	
+980223.c	c17	ok	ok	ok	ok	inside	
+980424-1.c	c17	ok	ok	ok	ok	inside	
+980505-1.c	c17	ok	ok	ok	ok	inside	
+980505-2.c	c17	ok	ok	ok	ok	inside	
+980506-1.c	c17	ok	ok	ok	ok	inside	
+980506-2.c	c17	ok	ok	ok	ok	inside	
+980506-3.c	invalid	-	-	-	-	-	pointer targets in passing argument 1 of 'strlen' differ in signedness [-Wpointer-sign]
+980526-1.c	extension	-	-	-	-	-	__label__
+980526-2.c	c17	ok	ok	ok	ok	inside	
+980526-3.c	c17	ok	ok	ok	ok	lunit:expr:unary-.old:39:condition: .oldcompare [<type>*]	
+980602-1.c	c17	ok	ok	ok	ok	inside	
+980602-2.c	c17	ok	ok	ok	ok	inside	
+980604-1.c	c17	ok	ok	ok	ok	inside	
+980605-1.c	c17	ok	ok	ok	ok	inside	
+980608-1.c	c17	rejected	rejected	rejected	rejected	elab:elab:0:the function 'debug' is used and has no external definition, only an inline definition (C17 6.7.4p7, 6.9p5) | lunit0: file:prototype line 25	undefined reference to `debug'
+980612-1.c	c17	ok	ok	ok	ok	inside	
+980617-1.c	invalid	-	-	-	-	-	pointer targets in passing argument 1 of 'foo' differ in signedness [-Wpointer-sign]
+980618-1.c	c17	ok	ok	ok	ok	inside	
+980701-1.c	c17	ok	ok	ok	ok	inside	
+980707-1.c	invalid	-	-	-	-	-	'NULL' undeclared (first use in this function)
+980709-1.c	invalid	-	-	-	-	-	math.h: No such file or directory
+980716-1.c	c17	ok	ok	ok	ok	inside	
+980929-1.c	c17	ok	ok	ok	ok	inside	
+981001-1.c	c17	ok	ok	ok	ok	inside	
+981019-1.c	c17	ok	ok	ok	ok	inside	
+981130-1.c	c17	ok	ok	ok	ok	inside	
+981206-1.c	c17	ok	ok	ok	ok	inside	
+990106-1.c	invalid	-	-	-	-	-	return type defaults to 'int' [-Wimplicit-int]
+990106-2.c	c17	ok	ok	ok	ok	inside	
+990117-1.c	c17	ok	ok	ok	ok	inside	
+990127-1.c	c17	ok	ok	ok	ok	inside	
+990127-2.c	c17	ok	ok	ok	ok	inside	
+990128-1.c	c17	ok	ok	ok	ok	inside	
+990130-1.c	extension	-	-	-	-	-	asm
+990208-1.c	extension	-	-	-	-	-	__OPTIMIZE__
+990211-1.c	c17	ok	ok	ok	ok	inside	
+990222-1.c	c17	ok	ok	ok	ok	inside	
+990324-1.c	c17	ok	ok	ok	ok	inside	
+990326-1.c	extension	-	-	-	-	-	__attribute__
+990404-1.c	c17	ok	ok	ok	ok	inside	
+990413-2.c	extension	-	-	-	-	-	__asm __atan2l __d __i __result __sqrtl __value __x __y
+990513-1.c	c17	ok	ok	ok	ok	inside	
+990524-1.c	c17	ok	ok	ok	ok	inside	
+990525-1.c	c17	ok	ok	ok	ok	inside	
+990525-2.c	c17	ok	ok	ok	ok	inside	
+990527-1.c	c17	ok	ok	ok	ok	inside	
+990531-1.c	c17	ok	ok	ok	ok	inside	
+990604-1.c	c17	ok	ok	ok	ok	inside	
+990628-1.c	c17	ok	ok	ok	ok	inside	
+990804-1.c	c17	ok	ok	ok	ok	inside	
+990811-1.c	c17	ok	ok	ok	ok	inside	
+990826-0.c	invalid	-	-	-	-	-	math.h: No such file or directory
+990827-1.c	c17	ok	ok	ok	ok	inside	
+990829-1.c	c17	ok	ok	ok	ok	inside	
+990923-1.c	c17	ok	ok	ok	ok	inside	
+991014-1.c	c17	ok	ok	ok	ok	inside	
+991016-1.c	c17	ok	ok	ok	ok	inside	
+991019-1.c	c17	ok	ok	ok	ok	inside	
+991023-1.c	c17	ok	ok	ok	ok	inside	
+991030-1.c	c17	ok	ok	ok	ok	inside	
+991112-1.c	c17	ok	ok	ok	ok	inside	
+991118-1.c	c17	ok	ok	ok	ok	inside	
+991201-1.c	c17	ok	ok	ok	ok	inside	
+991202-1.c	c17	ok	ok	ok	ok	inside	
+991202-2.c	c17	ok	ok	ok	ok	inside	
+991202-3.c	c17	ok	ok	ok	ok	inside	
+991216-1.c	c17	ok	ok	ok	ok	inside	
+991216-2.c	c17	ok	ok	ok	ok	inside	
+991216-4.c	c17	ok	ok	ok	ok	inside	
+991221-1.c	c17	ok	ok	ok	ok	inside	
+991227-1.c	c17	ok	ok	ok	ok	inside	
+991228-1.c	invalid	-	-	-	-	-	obsolete use of designated initializer with ':' [-Wpedantic]
+alias-1.c	c17	ok	ok	ok	ok	inside	
+alias-2.c	extension	-	-	-	-	-	__attribute__
+alias-3.c	extension	-	-	-	-	-	__attribute__
+alias-4.c	extension	-	-	-	-	-	__attribute__
+alias-access-path-1.c	c17	ok	ok	ok	ok	inside	
+alias-access-path-2.c	c17	ok	ok	ok	ok	inside	
+align-1.c	extension	-	-	-	-	-	__attribute__
+align-2.c	c17	ok	ok	ok	ok	inside	
+align-3.c	extension	-	-	-	-	-	__attribute__
+align-nest.c	extension	-	-	-	-	-	__attribute__
+alloca-1.c	extension	-	-	-	-	-	__attribute__ __builtin_alloca
+anon-1.c	c17	ok	ok	ok	ok	inside	
+arith-1.c	c17	ok	ok	ok	ok	inside	
+arith-rand-ll.c	c17	ok	ok	ok	ok	inside	
+arith-rand.c	c17	ok	ok	ok	ok	inside	
+ashldi-1.c	c17	ok	ok	ok	ok	inside	
+ashrdi-1.c	c17	ok	ok	ok	ok	inside	
+bcp-1.c	extension	-	-	-	-	-	__OPTIMIZE__ __attribute__ __builtin_constant_p
+bf-layout-1.c	c17	ok	ok	ok	ok	inside	
+bf-pack-1.c	extension	-	-	-	-	-	__attribute__
+bf-sign-1.c	c17	ok	ok	ok	ok	inside	
+bf-sign-2.c	c17	ok	ok	ok	ok	inside	
+bf64-1.c	c17	ok	ok	ok	ok	inside	
+bitfld-1.c	c17	ok	ok	ok	ok	inside	
+bitfld-10.c	c17	ok	ok	ok	ok	inside	
+bitfld-2.c	c17	ok	ok	ok	ok	inside	
+bitfld-3.c	c17	ok	ok	exit 134	exit 134	inside	
+bitfld-4.c	c17	ok	ok	ok	ok	inside	
+bitfld-5.c	extension	-	-	-	-	-	asm
+bitfld-6.c	c17	ok	ok	ok	ok	inside	
+bitfld-7.c	c17	ok	ok	ok	ok	inside	
+bitfld-8.c	c17	ok	ok	ok	ok	inside	
+bitfld-9.c	c17	ok	ok	ok	ok	inside	
+bitfld-signed1-1.c	c17	ok	ok	ok	ok	inside	
+bitops-1.c	c17	ok	ok	ok	ok	inside	
+bswap-1.c	extension	-	-	-	-	-	__builtin_bswap64
+bswap-2.c	c17	ok	ok	ok	ok	inside	
+bswap-3.c	extension	-	-	-	-	-	__builtin_bswap32
+built-in-setjmp.c	extension	-	-	-	-	-	__builtin_alloca __builtin_longjmp __builtin_setjmp
+builtin-bitops-1.c	extension	-	-	-	-	-	__builtin_clrsb __builtin_clrsbl __builtin_clrsbll __builtin_clz __builtin_clzl __builtin_clzll __builtin_ctz __builtin_ctzl __builtin_ctzll __builtin_ffs __builtin_ffsl __builtin_ffsll __builtin_parity __builtin_parityl __builtin_parityll __builtin_popcount __builtin_popcountl __builtin_popcountll
+builtin-constant.c	extension	-	-	-	-	-	__OPTIMIZE__ __builtin_constant_p
+builtin-prefetch-1.c	extension	-	-	-	-	-	__builtin_prefetch
+builtin-prefetch-2.c	extension	-	-	-	-	-	__builtin_prefetch
+builtin-prefetch-3.c	extension	-	-	-	-	-	__builtin_prefetch
+builtin-prefetch-4.c	extension	-	-	-	-	-	__builtin_prefetch
+builtin-prefetch-5.c	extension	-	-	-	-	-	__builtin_prefetch
+builtin-prefetch-6.c	extension	-	-	-	-	-	__builtin_prefetch
+builtin-types-compatible-p.c	extension	-	-	-	-	-	__builtin_types_compatible_p typeof
+call-trap-1.c	c17	ok	ok	ok	ok	inside	
+cbrt.c	extension	-	-	-	-	-	__attribute__ __vax__
+cmpdi-1.c	invalid	-	-	-	-	-	return type defaults to 'int' [-Wimplicit-int]
+cmpsf-1.c	invalid	-	-	-	-	-	return type defaults to 'int' [-Wimplicit-int]
+cmpsi-1.c	invalid	-	-	-	-	-	return type defaults to 'int' [-Wimplicit-int]
+cmpsi-2.c	invalid	-	-	-	-	-	return type defaults to 'int' [-Wimplicit-int]
+comp-goto-1.c	invalid	-	-	-	-	-	taking the address of a label is non-standard [-Wpedantic]
+comp-goto-2.c	extension	-	-	-	-	-	__label__
+compare-1.c	c17	ok	ok	ok	ok	inside	
+compare-2.c	c17	ok	ok	ok	ok	inside	
+compare-3.c	extension	-	-	-	-	-	__OPTIMIZE__
+complex-1.c	extension	-	-	-	-	-	__complex__ __imag__ __real__
+complex-2.c	extension	-	-	-	-	-	__complex__
+complex-3.c	c17	ok	ok	ok	ok	inside	
+complex-4.c	extension	-	-	-	-	-	__complex__
+complex-5.c	extension	-	-	-	-	-	__complex__
+complex-6.c	extension	-	-	-	-	-	__complex__
+complex-7.c	invalid	-	-	-	-	-	imaginary constants are a GCC extension
+compndlit-1.c	invalid	-	-	-	-	-	obsolete use of designated initializer with ':' [-Wpedantic]
+const-addr-expr-1.c	invalid	-	-	-	-	-	'NULL' undeclared here (not in a function)
+conversion.c	extension	-	-	-	-	-	__GNUC__ __HAVE_68881__
+cvt-1.c	c17	ok	ok	ok	ok	inside	
+dbra-1.c	invalid	-	-	-	-	-	return type defaults to 'int' [-Wimplicit-int]
+divcmp-1.c	c17	ok	ok	ok	ok	inside	
+divcmp-2.c	c17	ok	ok	ok	ok	inside	
+divcmp-3.c	c17	ok	ok	ok	ok	inside	
+divcmp-4.c	c17	ok	ok	ok	ok	inside	
+divcmp-5.c	c17	ok	ok	ok	ok	inside	
+divconst-1.c	c17	ok	ok	ok	ok	inside	
+divconst-2.c	c17	ok	ok	ok	ok	inside	
+divconst-3.c	c17	ok	ok	ok	ok	inside	
+divmod-1.c	invalid	-	-	-	-	-	return type defaults to 'int' [-Wimplicit-int]
+doloop-1.c	c17	ok	ok	ok	ok	inside	
+doloop-2.c	c17	ok	ok	ok	ok	inside	
+eeprof-1.c	extension	-	-	-	-	-	__attribute__ __cyg_profile_func_enter __cyg_profile_func_exit
+enum-1.c	c17	ok	ok	ok	ok	inside	
+enum-2.c	c17	ok	ok	ok	ok	inside	
+enum-3.c	c17	ok	ok	ok	ok	inside	
+extzvsi.c	c17	ok	ok	ok	ok	inside	
+ffs-1.c	extension	-	-	-	-	-	__builtin_ffs
+ffs-2.c	extension	-	-	-	-	-	__builtin_ffs
+float-floor.c	c17	rejected	rejected	rejected	rejected	elab:elab:0:the function 'floor' is used but not defined | lunit0: file:prototype-not-defined line 28	undefined reference to `floor'
+floatunsisf-1.c	c17	ok	ok	ok	ok	inside	
+fprintf-1.c	invalid	-	-	-	-	-	ISO C does not permit named variadic macros [-Wvariadic-macros]
+fprintf-2.c	invalid	-	-	-	-	-	implicit declaration of function 'tmpnam'; did you mean 'gcc_tmpnam'? [-Wimplicit-function-declaration]
+fprintf-chk-1.c	extension	-	-	-	-	-	__OPTIMIZE__ __fprintf_chk
+frame-address.c	extension	-	-	-	-	-	__builtin_alloca __builtin_frame_address
+func-ptr-1.c	c17	ok	ok	ok	ok	inside	
+gofast.c	invalid	-	-	-	-	-	implicit declaration of function 'fprintf' [-Wimplicit-function-declaration]
+ifcvt-onecmpl-abs-1.c	c17	ok	ok	ok	ok	inside	
+index-1.c	c17	ok	ok	ok	ok	inside	
+inst-check.c	invalid	-	-	-	-	-	return type defaults to 'int' [-Wimplicit-int]
+int-compare.c	invalid	-	-	-	-	-	return type defaults to 'int' [-Wimplicit-int]
+ipa-sra-1.c	c17	ok	ok	ok	ok	inside	
+ipa-sra-2.c	c17	ok	ok	ok	ok	inside	
+longlong.c	c17	ok	ok	ok	ok	inside	
+loop-1.c	c17	ok	ok	ok	ok	inside	
+loop-10.c	c17	ok	ok	ok	ok	inside	
+loop-11.c	c17	ok	ok	ok	ok	inside	
+loop-12.c	c17	ok	ok	ok	ok	inside	
+loop-13.c	c17	ok	ok	ok	ok	inside	
+loop-14.c	c17	ok	ok	ok	ok	inside	
+loop-15.c	c17	ok	ok	ok	ok	inside	
+loop-2.c	invalid	-	-	-	-	-	return type defaults to 'int' [-Wimplicit-int]
+loop-2b.c	c17	ok	ok	ok	ok	inside	
+loop-2c.c	c17	rejected	rejected	rejected	rejected	elab:elab:0:the function 'f' is used and has no external definition, only an inline definition (C17 6.7.4p7, 6.9p5) | lunit0: file:prototype line 23	undefined reference to `f'
+loop-2d.c	invalid	-	-	-	-	-	return type defaults to 'int' [-Wimplicit-int]
+loop-2e.c	c17	ok	ok	ok	ok	inside	
+loop-2f.c	invalid	-	-	-	-	-	sys/types.h: No such file or directory
+loop-2g.c	invalid	-	-	-	-	-	sys/types.h: No such file or directory
+loop-3.c	invalid	-	-	-	-	-	return type defaults to 'int' [-Wimplicit-int]
+loop-3b.c	invalid	-	-	-	-	-	return type defaults to 'int' [-Wimplicit-int]
+loop-3c.c	invalid	-	-	-	-	-	return type defaults to 'int' [-Wimplicit-int]
+loop-4.c	c17	ok	ok	ok	ok	inside	
+loop-4b.c	c17	ok	ok	ok	ok	inside	
+loop-5.c	c17	ok	ok	ok	ok	inside	
+loop-6.c	c17	ok	ok	ok	ok	inside	
+loop-7.c	c17	ok	ok	ok	ok	inside	
+loop-8.c	c17	ok	ok	ok	ok	inside	
+loop-9.c	c17	ok	ok	ok	ok	inside	
+loop-ivopts-1.c	c17	ok	ok	ok	ok	inside	
+loop-ivopts-2.c	c17	ok	ok	ok	ok	inside	
+lshrdi-1.c	c17	ok	ok	ok	ok	inside	
+lto-tbaa-1.c	c17	ok	ok	ok	ok	inside	
+mayalias-1.c	extension	-	-	-	-	-	__attribute__ __may_alias__
+mayalias-2.c	extension	-	-	-	-	-	__attribute__ __may_alias__
+mayalias-3.c	extension	-	-	-	-	-	__attribute__ __may_alias__
+medce-1.c	c17	ok	ok	rejected	rejected	elab:elab:0:the function 'link_error' is used but not defined | lunit0: file:prototype-not-defined line 23	safecc:  the function 'link_error' is used but not defined
+memchr-1.c	extension	-	-	-	-	-	__WCHAR_TYPE__ __WCHAR_WIDTH__
+memcpy-1.c	c17	ok	ok	ok	ok	inside	
+memcpy-2.c	c17	ok	ok	ok	ok	inside	
+memcpy-bi.c	extension	-	-	-	-	-	__attribute__
+memset-1.c	c17	ok	ok	ok	ok	inside	
+memset-2.c	c17	ok	ok	ok	ok	inside	
+memset-3.c	c17	ok	ok	ok	ok	inside	
+memset-4.c	c17	ok	ok	ok	ok	inside	
+minmaxcmp-1.c	invalid	-	-	-	-	-	stray '#' in program
+mod-1.c	invalid	-	-	-	-	-	return type defaults to 'int' [-Wimplicit-int]
+mode-dependent-address.c	c17	ok	ok	ok	ok	inside	
+mul-sext.c	c17	ok	ok	ok	ok	inside	
+multdi-1.c	c17	ok	ok	ok	ok	inside	
+multi-ix.c	c17	ok	ok	ok	ok	inside	
+nest-align-1.c	extension	-	-	-	-	-	__attribute__
+nest-stdar-1.c	invalid	-	-	-	-	-	ISO C forbids nested functions [-Wpedantic]
+nestfunc-1.c	invalid	-	-	-	-	-	ISO C forbids nested functions [-Wpedantic]
+nestfunc-2.c	invalid	-	-	-	-	-	ISO C forbids nested functions [-Wpedantic]
+nestfunc-3.c	invalid	-	-	-	-	-	ISO C forbids nested functions [-Wpedantic]
+nestfunc-4.c	c17	ok	ok	ok	ok	inside	
+nestfunc-5.c	extension	-	-	-	-	-	__label__
+nestfunc-6.c	extension	-	-	-	-	-	__label__
+nestfunc-7.c	invalid	-	-	-	-	-	ISO C forbids nested functions [-Wpedantic]
+p18298.c	c17	rejected	rejected	rejected	rejected	elab:elab:0:the function 'foo' is used and has no external definition, only an inline definition (C17 6.7.4p7, 6.9p5) | lunit0: file:prototype line 25	undefined reference to `foo'
+packed-1.c	extension	-	-	-	-	-	__attribute__
+packed-2.c	extension	-	-	-	-	-	__attribute__
+packed-aligned.c	extension	-	-	-	-	-	__attribute
+pending-4.c	c17	ok	ok	ok	ok	inside	
+postmod-1.c	c17	ok	ok	ok	ok	inside	
+pr100453.c	c17	ok	ok	ok	ok	inside	
+pr101188.c	c17	ok	ok	ok	ok	inside	
+pr101335.c	c17	ok	ok	ok	ok	inside	
+pr102134.c	c17	ok	ok	ok	ok	inside	
+pr103052.c	c17	ok	ok	ok	ok	inside	
+pr103209.c	invalid	-	-	-	-	-	ISO C forbids empty initializer braces before C23 [-Wpedantic]
+pr103255.c	extension	-	-	-	-	-	__builtin_offsetof
+pr103376.c	extension	-	-	-	-	-	asm
+pr103405.c	invalid	-	-	-	-	-	ISO C forbids nested functions [-Wpedantic]
+pr103417.c	c17	ok	ok	ok	ok	inside	
+pr10352-1.c	c17	ok	ok	ok	ok	inside	
+pr104196.c	c17	ok	ok	ok	ok	inside	
+pr104604.c	invalid	-	-	-	-	-	ISO C does not support complex integer types [-Wpedantic]
+pr104814.c	c17	ok	ok	ok	ok	inside	
+pr104839.c	c17	ok	ok	ok	ok	inside	
+pr105613.c	extension	-	-	-	-	-	__attribute__ __int128 __vector_size__
+pr105777.c	extension	-	-	-	-	-	__builtin_mul_overflow_p
+pr105984.c	extension	-	-	-	-	-	__builtin_mul_overflow_p
+pr106032.c	c17	ok	ok	ok	ok	inside	
+pr106523.c	c17	ok	ok	ok	ok	inside	
+pr107131.c	c17	ok	ok	ok	ok	inside	
+pr107879.c	c17	ok	ok	ok	ok	inside	
+pr107881-1.c	invalid	-	-	-	-	-	stray '#' in program
+pr108064.c	extension	-	-	-	-	-	__attribute__
+pr108292.c	extension	-	-	-	-	-	__attribute__ __builtin_sub_overflow __vector_size__
+pr108498-1.c	extension	-	-	-	-	-	asm
+pr108498-2.c	invalid	-	-	-	-	-	ISO C forbids empty initializer braces before C23 [-Wpedantic]
+pr108789.c	extension	-	-	-	-	-	__builtin_add_overflow __builtin_mul_overflow
+pr109040.c	extension	-	-	-	-	-	__attribute__ __vector_size__
+pr109778.c	c17	ok	ok	ok	ok	inside	
+pr109925.c	c17	ok	ok	ok	ok	inside	
+pr109938.c	extension	-	-	-	-	-	__attribute__
+pr109986.c	extension	-	-	-	-	-	__attribute__
+pr110115.c	c17	ok	ok	ok	ok	inside	
+pr110165-1.c	c17	ok	ok	ok	ok	inside	
+pr110166-1.c	c17	ok	ok	ok	ok	inside	
+pr110252-1.c	c17	ok	ok	ok	ok	inside	
+pr110252-2.c	extension	-	-	-	-	-	asm
+pr110252-3.c	c17	ok	ok	ok	ok	inside	
+pr110252-4.c	c17	ok	ok	ok	ok	inside	
+pr110666-1.c	c17	ok	ok	ok	ok	inside	
+pr110817-1.c	extension	-	-	-	-	-	__attribute__ __vector_size__
+pr110817-2.c	extension	-	-	-	-	-	__attribute__ __vector_size__
+pr110817-3.c	extension	-	-	-	-	-	__attribute__ __vector_size__
+pr110914.c	c17	ok	ok	ok	ok	inside	
+pr110954-1.c	c17	ok	ok	ok	ok	inside	
+pr111151.c	c17	ok	ok	ok	ok	inside	
+pr111331-1.c	c17	ok	ok	ok	ok	inside	
+pr111331-2.c	c17	ok	ok	ok	ok	inside	
+pr111331-3.c	c17	ok	ok	ok	ok	inside	
+pr111408.c	c17	ok	ok	ok	ok	inside	
+pr111422.c	c17	ok	ok	ok	ok	inside	
+pr111431-1.c	c17	ok	ok	ok	ok	inside	
+pr111469-1.c	c17	ok	ok	ok	ok	inside	
+pr111863-1.c	c17	ok	ok	ok	ok	inside	
+pr112581-1.c	c17	ok	ok	ok	ok	inside	
+pr112758.c	c17	ok	ok	ok	ok	inside	
+pr113010.c	c17	ok	ok	ok	ok	inside	
+pr113787.c	c17	ok	ok	ok	ok	inside	
+pr114207.c	c17	ok	ok	ok	ok	inside	
+pr114396.c	c17	ok	ok	ok	ok	inside	
+pr114552.c	extension	-	-	-	-	-	__attribute__ asm
+pr114965.c	c17	ok	ok	ok	ok	inside	
+pr115033.c	extension	-	-	-	-	-	__builtin_trap
+pr15262-1.c	c17	ok	ok	ok	ok	inside	
+pr15262-2.c	c17	ok	ok	ok	ok	inside	
+pr15262.c	c17	ok	ok	ok	ok	inside	
+pr15296.c	c17	ok	ok	ok	ok	inside	
+pr16790-1.c	c17	ok	ok	ok	ok	inside	
+pr17078-1.c	c17	ok	ok	ok	ok	inside	
+pr17133.c	invalid	-	-	-	-	-	pointer of type 'void *' used in arithmetic [-Wpointer-arith]
+pr17252.c	c17	ok	ok	ok	ok	inside	
+pr17377.c	extension	-	-	-	-	-	__builtin_return_address
+pr19005.c	c17	ok	ok	ok	ok	inside	
+pr19449.c	extension	-	-	-	-	-	__builtin_choose_expr __builtin_constant_p
+pr19515.c	c17	ok	ok	ok	ok	inside	
+pr19606.c	c17	ok	ok	ok	ok	inside	
+pr19687.c	invalid	-	-	-	-	-	ISO C forbids empty initializer braces before C23 [-Wpedantic]
+pr19689.c	c17	ok	ok	ok	ok	inside	
+pr20100-1.c	c17	ok	ok	ok	ok	inside	
+pr20187-1.c	c17	ok	ok	ok	ok	inside	
+pr20466-1.c	c17	ok	ok	ok	ok	inside	
+pr20527-1.c	c17	ok	ok	ok	ok	inside	
+pr20601-1.c	c17	ok	ok	ok	ok	inside	
+pr20621-1.c	c17	ok	ok	ok	ok	inside	
+pr21173.c	invalid	-	-	-	-	-	pointer of type 'void *' used in arithmetic [-Wpointer-arith]
+pr21331.c	c17	ok	ok	ok	ok	inside	
+pr21964-1.c	c17	ok	ok	ok	ok	inside	
+pr22061-1.c	extension	-	-	-	-	-	alloca
+pr22061-2.c	c17	ok	ok	rejected	rejected	elab:elab:0:line 23: the size of an array (variable length arrays are not supported) is not an integer constant expression (C17 6.6p6) | lunit0: fundef:return-or-param-type	safecc:  line 23: the size of an array (variable length arrays are not supported) is not an integer constant expression (C17 6.6p6)
+pr22061-3.c	invalid	-	-	-	-	-	ISO C forbids nested functions [-Wpedantic]
+pr22061-4.c	invalid	-	-	-	-	-	ISO C forbids nested functions [-Wpedantic]
+pr22098-1.c	c17	ok	ok	ok	ok	inside	
+pr22098-2.c	c17	ok	ok	ok	ok	inside	
+pr22098-3.c	c17	ok	ok	ok	ok	inside	
+pr22141-1.c	c17	ok	ok	ok	ok	inside	
+pr22141-2.c	extension	-	-	-	-	-	__attribute__
+pr22348.c	c17	ok	ok	ok	ok	inside	
+pr22429.c	c17	ok	ok	ok	ok	inside	
+pr22493-1.c	c17	ok	ok	ok	ok	inside	
+pr22630.c	c17	ok	ok	ok	ok	inside	
+pr23047.c	c17	ok	ok	ok	ok	inside	
+pr23135.c	extension	-	-	-	-	-	__attribute__
+pr23324.c	invalid	-	-	-	-	-	union has no members [-Wpedantic]
+pr23467.c	extension	-	-	-	-	-	__attribute__
+pr23604.c	c17	ok	ok	ok	ok	inside	
+pr23941.c	c17	ok	ok	ok	ok	inside	
+pr24135.c	extension	-	-	-	-	-	__label__
+pr24141.c	c17	ok	ok	ok	ok	inside	
+pr24142.c	c17	ok	ok	ok	ok	inside	
+pr24716.c	c17	ok	ok	ok	ok	inside	
+pr24851.c	c17	ok	ok	ok	ok	inside	
+pr25125.c	c17	ok	ok	ok	ok	inside	
+pr25737.c	c17	ok	ok	ok	ok	inside	
+pr27073.c	c17	ok	ok	ok	ok	inside	
+pr27260.c	c17	ok	ok	ok	ok	inside	
+pr27285.c	c17	ok	ok	ok	ok	inside	
+pr27364.c	c17	ok	ok	ok	ok	inside	
+pr27671-1.c	c17	ok	ok	ok	ok	inside	
+pr28289.c	c17	ok	ok	ok	ok	inside	
+pr28403.c	c17	ok	ok	ok	ok	inside	
+pr28651.c	c17	ok	ok	ok	ok	inside	
+pr28778.c	c17	ok	ok	ok	ok	inside	
+pr28865.c	invalid	-	-	-	-	-	initialization of a flexible array member [-Wpedantic]
+pr28982a.c	c17	ok	ok	ok	ok	inside	
+pr28982b.c	invalid	-	-	-	-	-	ISO C forbids empty initializer braces before C23 [-Wpedantic]
+pr29006.c	extension	-	-	-	-	-	__attribute__ __packed__
+pr29156.c	c17	ok	ok	ok	ok	inside	
+pr29695-1.c	c17	ok	ok	ok	ok	inside	
+pr29695-2.c	c17	ok	ok	ok	ok	inside	
+pr29797-1.c	c17	ok	ok	ok	ok	inside	
+pr29797-2.c	c17	ok	ok	ok	ok	inside	
+pr29798.c	c17	ok	ok	ok	ok	inside	
+pr30185.c	c17	ok	ok	ok	ok	inside	
+pr30314.c	extension	-	-	-	-	-	__builtin_mul_overflow_p
+pr30778.c	extension	-	-	-	-	-	__builtin_offsetof
+pr31072.c	c17	ok	ok	ok	ok	inside	
+pr31136.c	c17	ok	ok	ok	ok	inside	
+pr31169.c	c17	ok	ok	ok	ok	inside	
+pr31448-2.c	c17	ok	ok	ok	ok	lunit:decl:block-static:33:const static int constreg	
+pr31448.c	c17	ok	ok	ok	ok	lunit:decl:block-static:34:const static int constreg	
+pr31605.c	c17	ok	ok	ok	ok	inside	
+pr32244-1.c	c17	ok	ok	exit 134	exit 134	inside	
+pr32500.c	c17	ok	ok	ok	ok	inside	
+pr33142.c	c17	ok	ok	ok	ok	inside	
+pr33382.c	invalid	-	-	-	-	-	initialization of a flexible array member [-Wpedantic]
+pr33631.c	extension	-	-	-	-	-	__lock
+pr33669.c	c17	ok	ok	ok	ok	inside	
+pr33779-1.c	c17	ok	ok	ok	ok	inside	
+pr33779-2.c	c17	ok	ok	ok	ok	inside	
+pr33870-1.c	c17	ok	ok	ok	ok	inside	
+pr33870.c	c17	ok	ok	ok	ok	inside	
+pr33992.c	c17	ok	ok	ok	ok	inside	
+pr34070-1.c	c17	ok	ok	ok	ok	inside	
+pr34070-2.c	c17	ok	ok	ok	ok	inside	
+pr34099-2.c	c17	ok	ok	ok	ok	inside	
+pr34099.c	c17	ok	ok	ok	ok	inside	
+pr34130.c	c17	ok	ok	ok	ok	inside	
+pr34154.c	invalid	-	-	-	-	-	range expressions in switch statements are non-standard [-Wpedantic]
+pr34176.c	c17	ok	ok	ok	ok	inside	
+pr34415.c	c17	ok	ok	ok	ok	inside	
+pr34456.c	invalid	-	-	-	-	-	implicit declaration of function 'qsort' [-Wimplicit-function-declaration]
+pr34768-1.c	c17	ok	ok	ok	ok	inside	
+pr34768-2.c	c17	ok	ok	ok	ok	inside	
+pr34971.c	c17	ok	ok	exit 134	exit 134	inside	
+pr34982.c	c17	ok	ok	ok	ok	inside	
+pr35163.c	c17	ok	ok	ok	ok	inside	
+pr35231.c	c17	ok	ok	ok	ok	inside	
+pr35390.c	c17	ok	ok	ok	ok	inside	
+pr35456.c	extension	-	-	-	-	-	__builtin_signbit
+pr35472.c	c17	ok	ok	ok	ok	inside	
+pr35800.c	c17	ok	ok	ok	ok	inside	
+pr36034-1.c	c17	ok	ok	ok	ok	inside	
+pr36034-2.c	c17	ok	ok	ok	ok	inside	
+pr36038.c	c17	ok	ok	ok	ok	inside	
+pr36077.c	c17	ok	ok	ok	ok	inside	
+pr36321.c	extension	-	-	-	-	-	__builtin_alloca
+pr36339.c	c17	ok	ok	ok	ok	inside	
+pr36343.c	c17	ok	ok	ok	ok	inside	
+pr36691.c	c17	ok	ok	ok	ok	inside	
+pr36765.c	c17	ok	ok	ok	ok	inside	
+pr37102.c	c17	ok	ok	ok	ok	inside	
+pr37125.c	c17	ok	ok	ok	ok	inside	
+pr37573.c	invalid	-	-	-	-	-	ISO C does not allow extra ';' outside of a function [-Wpedantic]
+pr37780.c	extension	-	-	-	-	-	__builtin_clz __builtin_ctz
+pr37882.c	c17	ok	ok	ok	ok	inside	
+pr37924.c	c17	ok	ok	ok	ok	inside	
+pr37931.c	c17	ok	ok	ok	ok	inside	
+pr38048-1.c	c17	ok	ok	ok	ok	inside	
+pr38048-2.c	c17	ok	ok	ok	ok	inside	
+pr38051.c	c17	ok	ok	ok	ok	inside	
+pr38151.c	extension	-	-	-	-	-	__attribute__ __builtin_va_arg __builtin_va_end __builtin_va_list __builtin_va_start
+pr38212.c	c17	ok	ok	ok	ok	inside	
+pr38236.c	c17	ok	ok	ok	ok	inside	
+pr38422.c	c17	ok	ok	ok	ok	inside	
+pr38533.c	extension	-	-	-	-	-	asm
+pr38819.c	c17	ok	ok	ok	ok	inside	
+pr38969.c	extension	-	-	-	-	-	__complex__ __imag__ __real__
+pr39100.c	c17	ok	ok	ok	ok	inside	
+pr39120.c	c17	ok	ok	ok	ok	inside	
+pr39228.c	extension	-	-	-	-	-	__builtin_isinf __builtin_isinff __builtin_isinfl
+pr39233.c	c17	ok	ok	ok	ok	inside	
+pr39240.c	c17	ok	ok	ok	ok	inside	
+pr39339.c	c17	ok	ok	ok	ok	inside	
+pr39501.c	c17	ok	ok	ok	ok	inside	
+pr40022.c	extension	-	-	-	-	-	asm
+pr40057.c	c17	ok	ok	ok	ok	inside	
+pr40386.c	c17	ok	ok	ok	ok	inside	
+pr40404.c	c17	ok	ok	ok	ok	inside	
+pr40493.c	c17	ok	ok	ok	ok	inside	
+pr40579.c	c17	ok	ok	ok	ok	inside	
+pr40657.c	extension	-	-	-	-	-	asm
+pr40668.c	invalid	-	-	-	-	-	stray '#' in program
+pr40747.c	c17	ok	ok	ok	ok	inside	
+pr41239.c	extension	-	-	-	-	-	__attribute__ asm
+pr41317.c	c17	ok	ok	ok	ok	inside	
+pr41395-1.c	c17	ok	ok	ok	ok	inside	
+pr41395-2.c	c17	ok	ok	ok	ok	inside	
+pr41463.c	c17	ok	ok	ok	ok	inside	
+pr41750.c	c17	ok	ok	ok	ok	inside	
+pr41917.c	c17	ok	ok	ok	ok	inside	
+pr41919.c	c17	ok	ok	ok	ok	inside	
+pr41935.c	extension	-	-	-	-	-	__builtin_offsetof
+pr42006.c	c17	ok	ok	ok	ok	inside	
+pr42142.c	c17	ok	ok	ok	ok	inside	
+pr42154.c	c17	ok	ok	ok	ok	inside	
+pr42231.c	c17	ok	ok	ok	ok	inside	
+pr42248.c	c17	ok	ok	rejected	rejected	elab:elab:0:line 21: complex types are not supported | lunit0: file:typedef-struct-definition line 21	safecc:  line 21: complex types are not supported
+pr42269-2.c	c17	ok	ok	ok	ok	inside	
+pr42512.c	c17	ok	ok	ok	ok	inside	
+pr42544.c	c17	ok	ok	ok	ok	inside	
+pr42570.c	invalid	-	-	-	-	-	ISO C forbids zero-size array 'foo' [-Wpedantic]
+pr42614.c	c17	ok	ok	ok	ok	inside	
+pr42691.c	c17	ok	ok	ok	ok	inside	
+pr42721.c	c17	ok	ok	ok	ok	inside	
+pr42833.c	extension	-	-	-	-	-	__INT_LEAST8_TYPE__ __UINT_LEAST32_TYPE__
+pr43008.c	c17	ok	ok	ok	ok	inside	
+pr43220.c	c17	ok	ok	rejected	rejected	elab:elab:0:line 32: in function 'main': the size of an array (variable length arrays are not supported) is not an integer constant expression (C17 6.6p6) | lunit0: decl:ot	safecc:  line 32: in function 'main': the size of an array (variable length arrays are not supported) is not an integer constant expression (C17 6.6p6)
+pr43236.c	c17	ok	ok	ok	ok	inside	
+pr43269.c	c17	ok	ok	ok	ok	inside	
+pr43385.c	extension	-	-	-	-	-	__builtin_expect asm
+pr43438.c	c17	ok	ok	ok	ok	inside	
+pr43560.c	extension	-	-	-	-	-	asm
+pr43629.c	c17	ok	ok	ok	ok	inside	
+pr43784.c	c17	ok	ok	ok	ok	inside	
+pr43835.c	c17	ok	ok	ok	ok	inside	
+pr43987.c	extension	-	-	-	-	-	__attribute__
+pr44164.c	invalid	-	-	-	-	-	ISO C forbids empty initializer braces before C23 [-Wpedantic]
+pr44202-1.c	c17	ok	ok	ok	ok	inside	
+pr44468.c	c17	ok	ok	ok	ok	inside	
+pr44555.c	c17	ok	ok	ok	ok	inside	
+pr44575.c	c17	ok	ok	ok	ok	lunit:expr:variadic-argument:67:statement: a[2], a[2] [a[2] : struct S]	
+pr44683.c	extension	-	-	-	-	-	__builtin_copysign
+pr44828.c	c17	ok	ok	ok	ok	inside	
+pr44852.c	extension	-	-	-	-	-	asm
+pr44858.c	c17	ok	ok	ok	ok	inside	
+pr44942.c	c17	ok	ok	ok	ok	lunit:fun:more-than-8-params:25:	
+pr45034.c	c17	ok	ok	ok	ok	inside	
+pr45070.c	extension	-	-	-	-	-	__attribute__
+pr45262.c	c17	ok	ok	ok	ok	inside	
+pr45695.c	extension	-	-	-	-	-	asm
+pr46019.c	c17	ok	ok	ok	ok	inside	
+pr46309.c	extension	-	-	-	-	-	asm
+pr46316.c	c17	ok	ok	ok	ok	inside	
+pr46909-1.c	c17	ok	ok	ok	ok	inside	
+pr46909-2.c	c17	ok	ok	ok	ok	inside	
+pr47148.c	c17	ok	ok	ok	ok	inside	
+pr47155.c	c17	ok	ok	ok	ok	inside	
+pr47237.c	extension	-	-	-	-	-	__builtin_apply __builtin_apply_args
+pr47299.c	c17	ok	ok	ok	ok	inside	
+pr47337.c	c17	ok	ok	ok	ok	inside	
+pr47538.c	c17	ok	ok	ok	ok	inside	
+pr47925.c	extension	-	-	-	-	-	asm
+pr48197.c	c17	ok	ok	ok	ok	inside	
+pr48571-1.c	invalid	-	-	-	-	-	pointer of type 'void *' used in arithmetic [-Wpointer-arith]
+pr48717.c	c17	ok	ok	ok	ok	inside	
+pr48809.c	c17	ok	ok	ok	ok	inside	
+pr48814-1.c	c17	ok	ok	ok	ok	inside	
+pr48814-2.c	c17	ok	ok	ok	ok	inside	
+pr48973-1.c	c17	ok	ok	ok	ok	inside	
+pr48973-2.c	c17	ok	ok	ok	ok	inside	
+pr49039.c	c17	ok	ok	ok	ok	inside	
+pr49073.c	c17	ok	ok	ok	ok	inside	
+pr49123.c	c17	ok	ok	ok	ok	inside	
+pr49161.c	c17	ok	ok	ok	ok	inside	
+pr49186.c	c17	ok	ok	ok	ok	inside	
+pr49218.c	extension	-	-	-	-	-	__int128 asm
+pr49279.c	extension	-	-	-	-	-	asm
+pr49281.c	c17	ok	ok	ok	ok	inside	
+pr49390.c	extension	-	-	-	-	-	__builtin_offsetof asm
+pr49419.c	c17	ok	ok	ok	ok	inside	
+pr49644.c	invalid	-	-	-	-	-	imaginary constants are a GCC extension
+pr49712.c	c17	ok	ok	ok	ok	inside	
+pr49768.c	c17	ok	ok	ok	ok	inside	
+pr49886.c	c17	ok	ok	ok	ok	inside	
+pr50865.c	c17	ok	ok	ok	ok	inside	
+pr51023.c	c17	ok	ok	ok	ok	inside	
+pr51323.c	c17	ok	ok	ok	ok	inside	
+pr51447.c	extension	-	-	-	-	-	__label__ __x86_64__ asm
+pr51466.c	c17	ok	ok	ok	ok	inside	
+pr51581-1.c	extension	-	-	-	-	-	asm
+pr51581-2.c	extension	-	-	-	-	-	asm
+pr51877.c	extension	-	-	-	-	-	asm
+pr51933.c	extension	-	-	-	-	-	__s390__ __zarch__ asm
+pr52129.c	c17	ok	ok	ok	ok	inside	
+pr52209.c	c17	ok	ok	ok	ok	inside	
+pr52286.c	extension	-	-	-	-	-	asm
+pr52760.c	c17	ok	ok	ok	ok	inside	
+pr52979-1.c	extension	-	-	-	-	-	__attribute__
+pr52979-2.c	extension	-	-	-	-	-	__attribute__
+pr53084.c	c17	ok	ok	ok	ok	inside	
+pr53160.c	c17	ok	ok	ok	ok	inside	
+pr53465.c	c17	ok	ok	ok	ok	inside	
+pr53645-2.c	extension	-	-	-	-	-	__attribute__ asm
+pr53645.c	extension	-	-	-	-	-	__attribute__ asm
+pr53688.c	c17	ok	ok	ok	ok	inside	
+pr54471.c	extension	-	-	-	-	-	__int128
+pr54937.c	c17	ok	ok	ok	ok	inside	
+pr54985.c	c17	ok	ok	ok	ok	inside	
+pr55137.c	c17	ok	ok	ok	ok	inside	
+pr55750.c	c17	ok	ok	ok	ok	inside	
+pr55875.c	invalid	-	-	-	-	-	return type defaults to 'int' [-Wimplicit-int]
+pr56051.c	c17	ok	ok	ok	ok	inside	
+pr56205.c	extension	-	-	-	-	-	asm
+pr56250.c	c17	ok	ok	ok	ok	inside	
+pr56799.c	c17	ok	ok	ok	ok	inside	
+pr56837.c	invalid	-	-	-	-	-	ISO C does not support complex integer types [-Wpedantic]
+pr56866.c	extension	-	-	-	-	-	asm
+pr56899.c	c17	ok	ok	ok	ok	inside	
+pr56962.c	c17	ok	ok	ok	ok	inside	
+pr56982.c	extension	-	-	-	-	-	__asm__
+pr57124.c	c17	ok	ok	ok	ok	inside	
+pr57130.c	c17	ok	ok	ok	ok	inside	
+pr57131.c	c17	ok	ok	ok	ok	inside	
+pr57144.c	c17	ok	ok	ok	ok	inside	
+pr57281.c	c17	ok	ok	ok	ok	inside	
+pr57321.c	c17	ok	ok	ok	ok	inside	
+pr57344-1.c	extension	-	-	-	-	-	__attribute__ asm
+pr57344-2.c	extension	-	-	-	-	-	__attribute__ asm
+pr57344-3.c	extension	-	-	-	-	-	__attribute__ asm
+pr57344-4.c	extension	-	-	-	-	-	__attribute__ asm
+pr57568.c	invalid	-	-	-	-	-	ISO C forbids empty initializer braces before C23 [-Wpedantic]
+pr57829.c	c17	ok	ok	ok	ok	inside	
+pr57860.c	c17	ok	ok	ok	ok	inside	
+pr57861.c	c17	ok	ok	ok	ok	inside	
+pr57875.c	c17	ok	ok	ok	ok	inside	
+pr57876.c	c17	ok	ok	ok	ok	inside	
+pr57877.c	c17	ok	ok	ok	ok	inside	
+pr58209.c	c17	ok	ok	ok	ok	inside	
+pr58277-1.c	extension	-	-	-	-	-	asm
+pr58277-2.c	invalid	-	-	-	-	-	ISO C forbids empty initializer braces before C23 [-Wpedantic]
+pr58364.c	c17	ok	ok	ok	ok	inside	
+pr58365.c	c17	ok	ok	ok	ok	inside	
+pr58385.c	c17	ok	ok	ok	ok	inside	
+pr58387.c	c17	ok	ok	ok	ok	inside	
+pr58419.c	extension	-	-	-	-	-	asm
+pr58431.c	c17	ok	ok	ok	ok	inside	
+pr58564.c	c17	ok	ok	ok	ok	inside	
+pr58570.c	c17	ok	ok	ok	ok	inside	
+pr58574.c	extension	-	-	-	-	-	__asm __s390x__ asm
+pr58640-2.c	c17	ok	ok	ok	ok	inside	
+pr58640.c	c17	ok	ok	ok	ok	inside	
+pr58662.c	c17	ok	ok	ok	ok	inside	
+pr58726.c	c17	ok	ok	ok	ok	inside	
+pr58831.c	invalid	-	-	-	-	-	assert.h: No such file or directory
+pr58943.c	c17	ok	ok	ok	ok	inside	
+pr58984.c	c17	ok	ok	ok	ok	inside	
+pr59014-2.c	c17	ok	ok	ok	ok	inside	
+pr59014.c	c17	ok	ok	ok	ok	inside	
+pr59101.c	c17	ok	ok	ok	ok	inside	
+pr59221.c	c17	ok	ok	ok	ok	inside	
+pr59229.c	c17	ok	ok	ok	ok	inside	
+pr59358.c	c17	ok	ok	ok	ok	inside	
+pr59387.c	c17	ok	ok	ok	ok	inside	
+pr59388.c	c17	ok	ok	ok	ok	inside	
+pr59413.c	c17	ok	ok	ok	ok	inside	
+pr59643.c	c17	ok	ok	ok	ok	inside	
+pr59747.c	c17	ok	ok	ok	ok	inside	
+pr60003.c	extension	-	-	-	-	-	__builtin_longjmp __builtin_setjmp
+pr60017.c	c17	ok	ok	ok	ok	inside	
+pr60062.c	c17	ok	ok	ok	ok	inside	
+pr60072.c	c17	ok	ok	ok	ok	inside	
+pr60454.c	extension	-	-	-	-	-	__fake_const_swab32
+pr60822.c	c17	ok	ok	ok	ok	inside	
+pr60960.c	extension	-	-	-	-	-	__attribute__
+pr61306-1.c	extension	-	-	-	-	-	__fake_const_swab32
+pr61306-2.c	extension	-	-	-	-	-	__fake_const_swab32
+pr61306-3.c	c17	ok	ok	ok	ok	inside	
+pr61375.c	extension	-	-	-	-	-	__int128
+pr61517.c	c17	ok	ok	ok	ok	inside	
+pr61673.c	c17	ok	ok	ok	ok	inside	
+pr61682.c	c17	ok	ok	ok	ok	inside	
+pr61725.c	extension	-	-	-	-	-	__builtin_ffs
+pr62151.c	c17	ok	ok	ok	ok	inside	
+pr63209.c	c17	ok	ok	ok	ok	inside	
+pr63302.c	extension	-	-	-	-	-	__int128
+pr63641.c	extension	-	-	-	-	-	asm
+pr63659.c	c17	ok	ok	ok	ok	inside	
+pr63843.c	c17	ok	ok	ok	ok	inside	
+pr64006.c	extension	-	-	-	-	-	__builtin_mul_overflow
+pr64242.c	extension	-	-	-	-	-	__builtin_alloca __builtin_longjmp __builtin_setjmp
+pr64255.c	c17	ok	ok	ok	ok	inside	
+pr64260.c	c17	ok	ok	ok	ok	inside	
+pr64682.c	c17	ok	ok	ok	ok	inside	
+pr64718.c	c17	ok	ok	ok	ok	inside	
+pr64756.c	c17	ok	ok	ok	ok	inside	
+pr64957.c	c17	ok	ok	ok	ok	inside	
+pr64979.c	c17	ok	ok	ok	ok	inside	
+pr65053-1.c	extension	-	-	-	-	-	asm
+pr65053-2.c	extension	-	-	-	-	-	asm
+pr65170.c	extension	-	-	-	-	-	__int128
+pr65215-1.c	c17	ok	ok	ok	ok	inside	
+pr65215-2.c	c17	ok	ok	ok	ok	inside	
+pr65215-3.c	c17	ok	ok	ok	ok	inside	
+pr65215-4.c	c17	ok	ok	ok	ok	inside	
+pr65215-5.c	c17	ok	ok	ok	ok	inside	
+pr65216.c	c17	ok	ok	ok	ok	inside	
+pr65369.c	extension	-	-	-	-	-	__attribute__
+pr65401.c	c17	ok	ok	ok	ok	inside	
+pr65418-1.c	c17	ok	ok	ok	ok	inside	
+pr65418-2.c	c17	ok	ok	ok	ok	inside	
+pr65427.c	extension	-	-	-	-	-	__attribute__
+pr65648.c	extension	-	-	-	-	-	asm
+pr65956.c	extension	-	-	-	-	-	asm
+pr66187.c	c17	ok	ok	ok	ok	inside	
+pr66233.c	c17	ok	ok	ok	ok	inside	
+pr66556.c	c17	ok	ok	ok	ok	inside	
+pr66757.c	c17	ok	ok	ok	ok	inside	
+pr66940.c	c17	ok	ok	ok	ok	inside	
+pr67037.c	c17	ok	ok	ok	ok	inside	
+pr67226.c	c17	ok	ok	ok	ok	inside	
+pr67714.c	c17	ok	ok	ok	ok	inside	
+pr67781.c	c17	ok	ok	ok	ok	inside	
+pr67929_1.c	c17	ok	ok	ok	ok	inside	
+pr68143_1.c	invalid	-	-	-	-	-	stray '#' in program
+pr68185.c	c17	ok	ok	ok	ok	inside	
+pr68249.c	invalid	-	-	-	-	-	ISO C forbids omitting the middle term of a '?:' expression [-Wpedantic]
+pr68250.c	c17	ok	ok	ok	ok	inside	
+pr68321.c	c17	ok	ok	ok	ok	inside	
+pr68328.c	extension	-	-	-	-	-	asm
+pr68376-1.c	c17	ok	ok	ok	ok	inside	
+pr68376-2.c	c17	ok	ok	ok	ok	inside	
+pr68381.c	extension	-	-	-	-	-	__builtin_mul_overflow
+pr68390.c	c17	ok	ok	ok	ok	lunit:fundef:return-or-param-type:31:double broken	
+pr68506.c	c17	ok	ok	ok	ok	inside	
+pr68532.c	c17	ok	ok	ok	ok	inside	
+pr68624.c	c17	ok	ok	ok	ok	inside	
+pr68648.c	c17	ok	ok	ok	ok	inside	
+pr68841.c	c17	ok	ok	ok	ok	inside	
+pr68911.c	c17	ok	ok	ok	ok	inside	
+pr69097-1.c	c17	ok	ok	ok	ok	inside	
+pr69097-2.c	c17	ok	ok	ok	ok	inside	
+pr69320-1.c	c17	ok	ok	ok	ok	inside	
+pr69320-2.c	extension	-	-	-	-	-	asm
+pr69320-3.c	c17	ok	ok	ok	ok	inside	
+pr69320-4.c	c17	ok	ok	ok	ok	inside	
+pr69403.c	c17	ok	ok	ok	ok	inside	
+pr69447.c	c17	ok	ok	ok	ok	inside	
+pr69691.c	extension	-	-	-	-	-	asm
+pr70005.c	c17	ok	ok	ok	ok	inside	
+pr70127.c	c17	ok	ok	ok	ok	inside	
+pr70222-1.c	c17	ok	ok	ok	ok	inside	
+pr70222-2.c	c17	ok	ok	ok	ok	inside	
+pr70429.c	c17	ok	ok	ok	ok	inside	
+pr70460.c	invalid	-	-	-	-	-	taking the address of a label is non-standard [-Wpedantic]
+pr70566.c	c17	ok	ok	ok	ok	inside	
+pr70586.c	c17	ok	ok	ok	ok	inside	
+pr70602.c	extension	-	-	-	-	-	__attribute__
+pr70903.c	extension	-	-	-	-	-	__attribute__
+pr71083.c	extension	-	-	-	-	-	__attribute__
+pr71335.c	c17	ok	ok	ok	ok	inside	
+pr71494.c	invalid	-	-	-	-	-	taking the address of a label is non-standard [-Wpedantic]
+pr71550.c	c17	ok	ok	ok	ok	inside	
+pr71554.c	extension	-	-	-	-	-	__builtin_mul_overflow
+pr71626-1.c	extension	-	-	-	-	-	__attribute__ __vector_size__
+pr71626-2.c	extension	-	-	-	-	-	__attribute__ __vector_size__
+pr71631.c	c17	ok	ok	ok	ok	inside	
+pr71700.c	c17	ok	ok	ok	ok	inside	
+pr7284-1.c	c17	ok	ok	ok	ok	inside	
+pr77718.c	extension	-	-	-	-	-	__attribute__
+pr77766.c	c17	ok	ok	ok	ok	inside	
+pr77767.c	c17	ok	ok	rejected	rejected	elab:elab:0:line 23: the size of an array (variable length arrays are not supported) is not an integer constant expression (C17 6.6p6) | lunit0: fundef:return-or-param-type	safecc:  line 23: the size of an array (variable length arrays are not supported) is not an integer constant expression (C17 6.6p6)
+pr78170.c	c17	ok	ok	ok	ok	inside	
+pr78378.c	c17	ok	ok	ok	ok	inside	
+pr78436.c	c17	ok	ok	ok	ok	inside	
+pr78438.c	extension	-	-	-	-	-	asm
+pr78477.c	c17	ok	ok	ok	ok	inside	
+pr78559.c	c17	ok	ok	ok	ok	inside	
+pr78586.c	c17	ok	ok	ok	ok	inside	
+pr78617.c	c17	ok	ok	ok	ok	inside	
+pr78622.c	extension	-	-	-	-	-	__builtin_snprintf
+pr78675.c	c17	ok	ok	ok	ok	inside	
+pr78720.c	c17	ok	ok	ok	ok	inside	
+pr78726.c	extension	-	-	-	-	-	asm
+pr78791.c	c17	ok	ok	ok	ok	inside	
+pr78856.c	c17	ok	ok	ok	ok	inside	
+pr79043.c	c17	ok	ok	ok	ok	inside	
+pr79121.c	c17	ok	ok	ok	ok	inside	
+pr79286.c	invalid	-	-	-	-	-	ISO C forbids empty initializer braces before C23 [-Wpedantic]
+pr79327.c	c17	exit 134	exit 134	exit 134	exit 134	inside	
+pr79354.c	extension	-	-	-	-	-	asm
+pr79388.c	c17	ok	ok	ok	ok	inside	
+pr79450.c	c17	ok	ok	ok	ok	inside	
+pr79737-1.c	c17	ok	ok	ok	ok	inside	
+pr79737-2.c	extension	-	-	-	-	-	asm
+pr80153.c	c17	ok	ok	ok	ok	inside	
+pr80421.c	extension	-	-	-	-	-	asm
+pr80501.c	c17	ok	ok	ok	ok	inside	
+pr80692.c	invalid	-	-	-	-	-	decimal floating-point not supported for this target
+pr81281.c	extension	-	-	-	-	-	__builtin_unreachable
+pr81423.c	c17	ok	ok	ok	ok	inside	
+pr81503.c	c17	ok	ok	ok	ok	inside	
+pr81555.c	c17	ok	ok	ok	ok	inside	
+pr81556.c	c17	ok	ok	ok	ok	inside	
+pr81588.c	extension	-	-	-	-	-	__asm
+pr81913.c	c17	ok	ok	ok	ok	inside	
+pr82192.c	c17	ok	ok	ok	ok	inside	
+pr82210.c	extension	-	-	-	-	-	__attribute__
+pr82387.c	c17	ok	ok	ok	ok	inside	
+pr82388.c	c17	ok	ok	ok	ok	inside	
+pr82524.c	c17	ok	ok	ok	ok	inside	
+pr82954.c	extension	-	-	-	-	-	asm
+pr83269.c	c17	ok	ok	ok	ok	inside	
+pr83298.c	c17	ok	ok	ok	ok	inside	
+pr83362.c	c17	ok	ok	ok	ok	inside	
+pr83383.c	c17	ok	ok	ok	ok	inside	
+pr83477.c	c17	ok	ok	ok	ok	inside	
+pr84169.c	extension	-	-	-	-	-	__builtin_mul_overflow __int128
+pr84339.c	c17	ok	ok	ok	ok	inside	
+pr84478.c	extension	-	-	-	-	-	asm
+pr84521.c	extension	-	-	-	-	-	__builtin_alloca __builtin_longjmp __builtin_setjmp
+pr84524.c	extension	-	-	-	-	-	asm
+pr84748.c	extension	-	-	-	-	-	__int128
+pr85095.c	extension	-	-	-	-	-	__builtin_add_overflow
+pr85156.c	extension	-	-	-	-	-	__builtin_expect asm
+pr85169.c	extension	-	-	-	-	-	__attribute__
+pr85331.c	extension	-	-	-	-	-	__attribute__ __builtin_shuffle
+pr85529-1.c	c17	ok	ok	ok	ok	inside	
+pr85529-2.c	c17	ok	ok	ok	ok	inside	
+pr85582-1.c	c17	ok	ok	ok	ok	inside	
+pr85582-2.c	extension	-	-	-	-	-	__int128
+pr85582-3.c	extension	-	-	-	-	-	__int128
+pr85756.c	extension	-	-	-	-	-	asm
+pr86231.c	c17	ok	ok	ok	ok	inside	
+pr86492.c	c17	ok	ok	ok	ok	inside	
+pr86528.c	extension	-	-	-	-	-	__builtin_alloca
+pr86659-1.c	extension	-	-	-	-	-	__attribute
+pr86659-2.c	extension	-	-	-	-	-	__attribute
+pr86714.c	invalid	-	-	-	-	-	initializer-string for array of 'char' is too long
+pr86844.c	c17	ok	ok	ok	ok	inside	
+pr87053.c	c17	ok	ok	ok	ok	inside	
+pr87290.c	c17	ok	ok	ok	ok	inside	
+pr87623.c	extension	-	-	-	-	-	__attribute__
+pr88693.c	c17	ok	ok	ok	ok	inside	
+pr88714.c	c17	ok	ok	ok	ok	inside	
+pr88739.c	c17	ok	ok	ok	ok	inside	
+pr88904.c	extension	-	-	-	-	-	asm
+pr89195.c	c17	ok	ok	ok	ok	inside	
+pr89369.c	c17	ok	ok	ok	ok	inside	
+pr89434.c	extension	-	-	-	-	-	__builtin_mul_overflow
+pr89634.c	c17	ok	ok	ok	ok	inside	
+pr89826.c	c17	ok	ok	ok	ok	inside	
+pr90025.c	extension	-	-	-	-	-	__builtin_bswap32
+pr90311.c	extension	-	-	-	-	-	__builtin_add_overflow
+pr90348.c	c17	ok	ok	ok	ok	inside	
+pr90949.c	invalid	-	-	-	-	-	ISO C forbids empty initializer braces before C23 [-Wpedantic]
+pr91137.c	c17	ok	ok	ok	ok	inside	
+pr91450-1.c	extension	-	-	-	-	-	__builtin_mul_overflow
+pr91450-2.c	extension	-	-	-	-	-	__builtin_mul_overflow
+pr91597.c	extension	-	-	-	-	-	__attribute__ __builtin_expect
+pr91632.c	c17	ok	ok	ok	ok	inside	
+pr91635.c	extension	-	-	-	-	-	__builtin_add_overflow
+pr92140.c	c17	ok	ok	ok	ok	inside	
+pr92618.c	extension	-	-	-	-	-	__attribute__ __m128d __m128i __may_alias__ __vector_size__
+pr92904.c	extension	-	-	-	-	-	__attribute__ __int128
+pr93213.c	extension	-	-	-	-	-	__builtin_mul_overflow __int128
+pr93249.c	c17	ok	ok	ok	ok	inside	
+pr93402.c	c17	ok	ok	ok	ok	inside	
+pr93434.c	c17	ok	ok	ok	ok	inside	
+pr93494.c	extension	-	-	-	-	-	__builtin_add_overflow
+pr93582.c	c17	ok	ok	ok	ok	inside	
+pr93744-1.c	c17	ok	ok	ok	ok	inside	
+pr93744-2.c	c17	ok	ok	ok	ok	inside	
+pr93744-3.c	c17	ok	ok	ok	ok	inside	
+pr93908.c	c17	ok	ok	ok	ok	inside	
+pr93945.c	extension	-	-	-	-	-	asm
+pr94130.c	extension	-	-	-	-	-	asm
+pr94134.c	c17	ok	ok	ok	ok	inside	
+pr94412.c	extension	-	-	-	-	-	__attribute__ __vector_size__
+pr94524-1.c	extension	-	-	-	-	-	__attribute__ __vector_size__
+pr94524-2.c	extension	-	-	-	-	-	__attribute__ __vector_size__
+pr94567.c	c17	ok	ok	ok	ok	inside	
+pr94591.c	extension	-	-	-	-	-	__attribute__ __builtin_shuffle __vector_size__
+pr94724.c	c17	ok	ok	ok	ok	inside	
+pr94734.c	c17	ok	ok	ok	ok	inside	
+pr94809.c	c17	ok	ok	ok	ok	inside	
+pr95731.c	c17	ok	ok	ok	ok	inside	
+pr96549.c	c17	ok	ok	ok	ok	inside	
+pr97073.c	c17	ok	ok	ok	ok	inside	
+pr97325.c	extension	-	-	-	-	-	__builtin_ffs
+pr97386-1.c	extension	-	-	-	-	-	__builtin_bswap16
+pr97386-2.c	c17	ok	ok	ok	ok	inside	
+pr97404.c	c17	ok	ok	ok	ok	inside	
+pr97421-1.c	c17	ok	ok	ok	ok	inside	
+pr97421-2.c	c17	ok	ok	ok	ok	inside	
+pr97421-3.c	c17	ok	ok	ok	ok	inside	
+pr97695.c	c17	ok	ok	ok	ok	inside	
+pr97764.c	invalid	-	-	-	-	-	ISO C forbids empty initializer braces before C23 [-Wpedantic]
+pr97836.c	c17	ok	ok	ok	ok	inside	
+pr97888-1.c	extension	-	-	-	-	-	__builtin_unreachable
+pr97888-2.c	c17	ok	ok	ok	ok	inside	
+pr98304-2.c	c17	ok	ok	ok	ok	inside	
+pr98366.c	invalid	-	-	-	-	-	implicit declaration of function 'memcmp' [-Wimplicit-function-declaration]
+pr98474.c	extension	-	-	-	-	-	__uint128_t
+pr98681.c	c17	ok	ok	ok	ok	inside	
+pr98727.c	c17	ok	ok	ok	ok	inside	
+pr98736.c	c17	ok	ok	ok	ok	inside	
+pr98853-1.c	c17	ok	ok	ok	ok	inside	
+pr98853-2.c	c17	ok	ok	ok	ok	inside	
+pr99079.c	c17	ok	ok	ok	ok	inside	
+pr99751.c	c17	ok	ok	ok	ok	inside	
+printf-1.c	invalid	-	-	-	-	-	ISO C does not permit named variadic macros [-Wvariadic-macros]
+printf-2.c	invalid	-	-	-	-	-	implicit declaration of function 'tmpnam'; did you mean 'gcc_tmpnam'? [-Wimplicit-function-declaration]
+printf-chk-1.c	extension	-	-	-	-	-	__OPTIMIZE__ __printf_chk
+pta-field-1.c	c17	ok	ok	ok	ok	inside	
+pta-field-2.c	c17	ok	ok	ok	ok	inside	
+ptr-arith-1.c	c17	ok	ok	ok	ok	inside	
+pure-1.c	extension	-	-	-	-	-	__OPTIMIZE__
+pushpop_macro.c	c17	ok	ok	exit 134	exit 134	inside	
+regstack-1.c	c17	ok	ok	ok	ok	inside	
+restrict-1.c	c17	rejected	rejected	rejected	rejected	elab:elab:0:the function 'foo' is used and has no external definition, only an inline definition (C17 6.7.4p7, 6.9p5) | lunit0: file:prototype line 27	undefined reference to `foo'
+return-addr.c	c17	exit 134	exit 134	exit 134	exit 134	inside	
+scal-to-vec1.c	extension	-	-	-	-	-	__attribute__ __i
+scal-to-vec2.c	extension	-	-	-	-	-	__attribute__ __i
+scal-to-vec3.c	extension	-	-	-	-	-	__attribute__ __i
+scope-1.c	c17	ok	ok	ok	ok	inside	
+shiftdi-2.c	c17	ok	ok	ok	ok	inside	
+shiftdi.c	c17	ok	ok	ok	ok	inside	
+shiftopt-1.c	extension	-	-	-	-	-	__OPTIMIZE__
+signed1bitfield-1.c	c17	ok	ok	ok	ok	inside	
+simd-1.c	extension	-	-	-	-	-	__attribute__
+simd-2.c	extension	-	-	-	-	-	__attribute__
+simd-4.c	extension	-	-	-	-	-	__attribute__ __ev_convert_s64
+simd-5.c	extension	-	-	-	-	-	__attribute__
+simd-6.c	extension	-	-	-	-	-	__attribute__
+ssad-run.c	extension	-	-	-	-	-	__x
+stdarg-1.c	c17	ok	ok	ok	ok	lunit:expr:variadic-argument:169:statement: 14, <lit>, 17, <lit> [<lit> : long double]	
+stdarg-2.c	c17	ok	ok	ok	ok	lunit:expr:variadic-argument:196:statement: 2030, <lit> [<lit> : long double]	
+stdarg-3.c	c17	ok	ok	ok	ok	lunit:expr:variadic-argument:161:statement: a1, a3, a1 [a1 : struct S1]	
+stdarg-4.c	c17	rejected	rejected	rejected	rejected	elab:elab:0:the function 'f1i' is used and has no external definition, only an inline definition (C17 6.7.4p7, 6.9p5) | lunit0: file:prototype line 23	undefined reference to `f1i'
+stkalign.c	extension	-	-	-	-	-	__aligned__ __attribute__ asm
+strcmp-1.c	c17	ok	ok	ok	ok	inside	
+strcpy-1.c	c17	ok	ok	ok	ok	inside	
+strcpy-2.c	invalid	-	-	-	-	-	ISO C forbids empty initializer braces before C23 [-Wpedantic]
+strct-pack-1.c	extension	-	-	-	-	-	__attribute__
+strct-pack-2.c	extension	-	-	-	-	-	__attribute__
+strct-pack-3.c	extension	-	-	-	-	-	__attribute__
+strct-pack-4.c	extension	-	-	-	-	-	__attribute__
+strct-stdarg-1.c	c17	ok	ok	ok	ok	inside	
+strct-varg-1.c	c17	ok	ok	ok	ok	inside	
+string-opt-17.c	c17	ok	ok	ok	ok	inside	
+string-opt-18.c	c17	ok	ok	ok	ok	inside	
+string-opt-5.c	c17	ok	ok	ok	ok	inside	
+strlen-1.c	c17	ok	ok	ok	ok	inside	
+strlen-2.c	c17	ok	ok	ok	ok	inside	
+strlen-3.c	c17	ok	ok	ok	ok	inside	
+strlen-4.c	c17	ok	ok	ok	ok	inside	
+strlen-5.c	c17	ok	ok	ok	ok	inside	
+strlen-6.c	c17	ok	ok	ok	ok	inside	
+strlen-7.c	extension	-	-	-	-	-	__builtin_offsetof
+strncmp-1.c	c17	ok	ok	ok	ok	inside	
+struct-aliasing-1.c	c17	ok	ok	ok	ok	inside	
+struct-cpy-1.c	extension	-	-	-	-	-	__attribute__
+struct-ini-1.c	c17	ok	ok	ok	ok	inside	
+struct-ini-2.c	c17	ok	ok	ok	ok	inside	
+struct-ini-3.c	c17	ok	ok	ok	ok	inside	
+struct-ini-4.c	invalid	-	-	-	-	-	obsolete use of designated initializer with ':' [-Wpedantic]
+struct-ret-1.c	c17	ok	ok	ok	ok	inside	
+struct-ret-2.c	extension	-	-	-	-	-	__attribute__
+switch-1.c	c17	ok	ok	ok	ok	inside	
+tstdi-1.c	invalid	-	-	-	-	-	return type defaults to 'int' [-Wimplicit-int]
+unroll-1.c	c17	rejected	rejected	rejected	rejected	elab:elab:0:the function 'f' is used and has no external definition, only an inline definition (C17 6.7.4p7, 6.9p5) | lunit0: file:prototype line 23	undefined reference to `f'
+usad-run.c	extension	-	-	-	-	-	__x
+user-printf.c	extension	-	-	-	-	-	__attribute__
+usmul.c	c17	ok	ok	ok	ok	inside	
+va-arg-1.c	c17	ok	ok	ok	ok	lunit:fun:more-than-8-params:27:	
+va-arg-10.c	extension	-	-	-	-	-	__va_copy
+va-arg-11.c	c17	ok	ok	ok	ok	inside	
+va-arg-12.c	c17	ok	ok	ok	ok	lunit:fun:more-than-8-params:28:	
+va-arg-13.c	c17	ok	ok	ok	ok	inside	
+va-arg-14.c	c17	ok	ok	ok	ok	inside	
+va-arg-15.c	c17	ok	ok	ok	ok	inside	
+va-arg-16.c	c17	ok	ok	ok	ok	inside	
+va-arg-17.c	c17	ok	ok	ok	ok	inside	
+va-arg-18.c	c17	ok	ok	ok	ok	lunit:fun:more-than-8-params:27:	
+va-arg-19.c	c17	ok	ok	ok	ok	inside	
+va-arg-2.c	c17	ok	ok	ok	ok	lunit:fun:more-than-8-params:143:	
+va-arg-20.c	c17	ok	ok	ok	ok	inside	
+va-arg-21.c	extension	-	-	-	-	-	__GNUC__ __attribute__ __format__ __printf__
+va-arg-22.c	extension	-	-	-	-	-	typeof
+va-arg-23.c	c17	ok	ok	ok	ok	inside	
+va-arg-24.c	c17	ok	ok	ok	ok	lunit:fun:more-than-8-params:96:	
+va-arg-26.c	c17	ok	ok	ok	ok	inside	
+va-arg-4.c	c17	ok	ok	ok	ok	inside	
+va-arg-5.c	c17	ok	ok	ok	ok	lunit:expr:variadic-argument:68:statement: <lit>, <lit>, <lit>, <lit> [<lit> : long double]	
+va-arg-6.c	c17	ok	ok	ok	ok	lunit:expr:variadic-argument:58:statement: 10, 10000000000, 11, <lit>, 12, 13, 20000000000, 14, <lit> [<lit> : long double]	
+va-arg-7.c	c17	rejected	rejected	rejected	rejected	elab:elab:0:the function 'debug' is used and has no external definition, only an inline definition (C17 6.7.4p7, 6.9p5) | lunit0: file:prototype line 24	undefined reference to `debug'
+va-arg-8.c	c17	rejected	rejected	rejected	rejected	elab:elab:0:the function 'debug' is used and has no external definition, only an inline definition (C17 6.7.4p7, 6.9p5) | lunit0: file:prototype line 24	undefined reference to `debug'
+va-arg-9.c	c17	ok	ok	ok	ok	lunit:fun:more-than-8-params:123:	
+va-arg-pack-1.c	extension	-	-	-	-	-	__attribute__ __builtin_va_arg_pack
+va-arg-trap-1.c	c17	ok	ok	ok	ok	inside	
+vfprintf-1.c	invalid	-	-	-	-	-	implicit declaration of function 'vfprintf' [-Wimplicit-function-declaration]
+vfprintf-chk-1.c	extension	-	-	-	-	-	__OPTIMIZE__ __vfprintf_chk
+vla-dealloc-1.c	c17	ok	ok	rejected	rejected	elab:elab:0:line 41: in function 'main': the size of an array (variable length arrays are not supported) is not an integer constant expression (C17 6.6p6) | lunit0: decl:ot	safecc:  line 41: in function 'main': the size of an array (variable length arrays are not supported) is not an integer constant expression (C17 6.6p6)
+vprintf-1.c	invalid	-	-	-	-	-	implicit declaration of function 'vprintf' [-Wimplicit-function-declaration]
+vprintf-chk-1.c	extension	-	-	-	-	-	__OPTIMIZE__ __vprintf_chk
+vrp-1.c	c17	ok	ok	ok	ok	inside	
+vrp-2.c	c17	ok	ok	ok	ok	inside	
+vrp-3.c	c17	ok	ok	ok	ok	inside	
+vrp-4.c	c17	ok	ok	ok	ok	inside	
+vrp-5.c	c17	ok	ok	ok	ok	inside	
+vrp-6.c	c17	ok	ok	ok	ok	inside	
+vrp-7.c	c17	ok	ok	ok	ok	inside	
+wchar_t-1.c	extension	-	-	-	-	-	__WCHAR_TYPE__
+widechar-1.c	c17	ok	ok	ok	ok	inside	
+widechar-2.c	c17	ok	ok	ok	ok	inside	
+widechar-3.c	c17	ok	ok	ok	ok	lunit:expr:string-literal:31:return: "…"	
+zero-struct-1.c	invalid	-	-	-	-	-	struct has no members [-Wpedantic]
+zero-struct-2.c	invalid	-	-	-	-	-	struct has no members [-Wpedantic]
+zerolen-1.c	invalid	-	-	-	-	-	ISO C forbids zero-size array 'name' [-Wpedantic]
+zerolen-2.c	extension	-	-	-	-	-	__attribute__
+ieee/20000320-1.c	extension	-	-	-	-	-	__ARMEB__ __VFP_FP__ __arm__ __thumb__
+ieee/20001122-1.c	c17	ok	ok	ok	ok	inside	
+ieee/20010114-2.c	extension	-	-	-	-	-	__builtin_fabs
+ieee/20010226-1.c	c17	ok	ok	ok	ok	inside	
+ieee/20011123-1.c	c17	ok	ok	ok	ok	inside	
+ieee/20030331-1.c	extension	-	-	-	-	-	__builtin_fabs
+ieee/20041213-1.c	extension	-	-	-	-	-	__AVR__ __asm
+ieee/920518-1.c	c17	ok	ok	ok	ok	inside	
+ieee/920810-1.c	c17	exit 134	exit 134	exit 134	exit 134	inside	
+ieee/930529-1.c	extension	-	-	-	-	-	__arm__ __thumb__
+ieee/980619-1.c	c17	ok	ok	ok	ok	inside	
+ieee/acc1.c	c17	ok	ok	ok	ok	inside	
+ieee/acc2.c	c17	ok	ok	ok	ok	inside	
+ieee/builtin-nan-1.c	extension	-	-	-	-	-	__builtin_nan
+ieee/cdivchkd.c	extension	-	-	-	-	-	__builtin_fabs __builtin_fmax __imag__ __real__
+ieee/cdivchkf.c	extension	-	-	-	-	-	__builtin_fabsf __builtin_fmax __imag__ __real__
+ieee/cdivchkld.c	extension	-	-	-	-	-	__builtin_fabsl __builtin_fmaxl __imag__ __real__
+ieee/compare-fp-1.c	extension	-	-	-	-	-	__builtin_inf __builtin_islessgreater __builtin_isunordered __builtin_nan
+ieee/compare-fp-2.c	c17	ok	ok	ok	ok	inside	
+ieee/compare-fp-3.c	extension	-	-	-	-	-	__OPTIMIZE__ __builtin_isunordered
+ieee/compare-fp-4.c	extension	-	-	-	-	-	__builtin_inf __builtin_isunordered __builtin_nan
+ieee/copysign1.c	extension	-	-	-	-	-	__builtin_copysign __builtin_inf __builtin_nan __i386__ __ia64__ __x86_64__
+ieee/copysign2.c	extension	-	-	-	-	-	__builtin_copysign __builtin_inf __builtin_nan __i386__ __ia64__ __x86_64__
+ieee/fp-cmp-1.c	extension	-	-	-	-	-	__vax__
+ieee/fp-cmp-2.c	extension	-	-	-	-	-	__vax__
+ieee/fp-cmp-3.c	extension	-	-	-	-	-	__vax__
+ieee/fp-cmp-4.c	extension	-	-	-	-	-	__builtin_isgreater __builtin_isgreaterequal __builtin_isless __builtin_islessequal __builtin_islessgreater __builtin_isunordered
+ieee/fp-cmp-4e.c	extension	-	-	-	-	-	__builtin_isgreater __builtin_isgreaterequal __builtin_isless __builtin_islessequal __builtin_islessgreater __builtin_isunordered __float80 __hpux__ __ia64__
+ieee/fp-cmp-4f.c	extension	-	-	-	-	-	__builtin_isgreater __builtin_isgreaterequal __builtin_isless __builtin_islessequal __builtin_islessgreater __builtin_isunordered
+ieee/fp-cmp-4l.c	extension	-	-	-	-	-	__builtin_isgreater __builtin_isgreaterequal __builtin_isless __builtin_islessequal __builtin_islessgreater __builtin_isunordered
+ieee/fp-cmp-5.c	extension	-	-	-	-	-	__builtin_isgreater __builtin_isgreaterequal __builtin_isless __builtin_islessequal __builtin_islessgreater __builtin_isunordered
+ieee/fp-cmp-6.c	extension	-	-	-	-	-	__OPTIMIZE__ __vax__
+ieee/fp-cmp-7.c	extension	-	-	-	-	-	__builtin_inf
+ieee/fp-cmp-8.c	extension	-	-	-	-	-	__builtin_isgreater __builtin_isgreaterequal __builtin_isless __builtin_islessequal __builtin_islessgreater __builtin_isunordered
+ieee/fp-cmp-8e.c	extension	-	-	-	-	-	__builtin_isgreater __builtin_isgreaterequal __builtin_isless __builtin_islessequal __builtin_islessgreater __builtin_isunordered __float80 __hpux__ __ia64__
+ieee/fp-cmp-8f.c	extension	-	-	-	-	-	__builtin_isgreater __builtin_isgreaterequal __builtin_isless __builtin_islessequal __builtin_islessgreater __builtin_isunordered
+ieee/fp-cmp-8l.c	extension	-	-	-	-	-	__builtin_isgreater __builtin_isgreaterequal __builtin_isless __builtin_islessequal __builtin_islessgreater __builtin_isunordered
+ieee/fp-cmp-9.c	extension	-	-	-	-	-	__OPTIMIZE__ __vax__
+ieee/fp-cmp-cond-1.c	extension	-	-	-	-	-	__attribute__ __builtin_nan
+ieee/hugeval.c	invalid	-	-	-	-	-	math.h: No such file or directory
+ieee/inf-1.c	extension	-	-	-	-	-	__builtin_huge_val __builtin_huge_valf __builtin_huge_vall __builtin_inf __builtin_inff __builtin_infl
+ieee/inf-2.c	extension	-	-	-	-	-	__builtin_inf __builtin_inff __builtin_infl
+ieee/inf-3.c	extension	-	-	-	-	-	__builtin_huge_val __builtin_huge_valf __builtin_huge_vall
+ieee/inf-4.c	extension	-	-	-	-	-	__builtin_inf __builtin_isfinite __builtin_isnan
+ieee/minuszero.c	c17	ok	ok	ok	ok	inside	
+ieee/mul-subnormal-single-1.c	c17	ok	ok	ok	ok	inside	
+ieee/mzero2.c	c17	ok	ok	ok	ok	inside	
+ieee/mzero3.c	c17	ok	ok	ok	ok	inside	
+ieee/mzero4.c	c17	rejected	rejected	rejected	rejected	elab:elab:0:the function 'sin' is used but not defined | lunit0: file:prototype-not-defined line 37	undefined reference to `sin'
+ieee/mzero5.c	c17	ok	ok	ok	ok	inside	
+ieee/mzero6.c	extension	-	-	-	-	-	__builtin_copysign
+ieee/pr108540-1.c	extension	-	-	-	-	-	__builtin_isinf __builtin_isnan __builtin_signbit
+ieee/pr108540-2.c	c17	ok	ok	ok	ok	inside	
+ieee/pr109008.c	c17	ok	ok	ok	ok	inside	
+ieee/pr109386.c	extension	-	-	-	-	-	__builtin_fabsf __builtin_inff __builtin_isinf __builtin_nanf
+ieee/pr28634.c	c17	ok	ok	ok	ok	inside	
+ieee/pr29302-1.c	c17	ok	ok	ok	ok	inside	
+ieee/pr30704.c	c17	ok	ok	ok	ok	inside	
+ieee/pr36332.c	extension	-	-	-	-	-	__builtin_infl
+ieee/pr38016.c	extension	-	-	-	-	-	__builtin_isgreater __builtin_isgreaterequal __builtin_isless __builtin_islessequal __builtin_islessgreater __builtin_isunordered
+ieee/pr50310.c	extension	-	-	-	-	-	__builtin_isgreater __builtin_isgreaterequal __builtin_isless __builtin_islessequal __builtin_islessgreater __builtin_isunordered __builtin_nan asm
+ieee/pr67218.c	c17	ok	ok	ok	ok	inside	
+ieee/pr72824-2.c	extension	-	-	-	-	-	__attribute__ __builtin_copysignf
+ieee/pr72824.c	extension	-	-	-	-	-	__builtin_copysignf
+ieee/pr84235.c	c17	ok	ok	ok	ok	inside	
+ieee/rbug.c	extension	-	-	-	-	-	__FreeBSD__ __i386__
+ieee/unsafe-fp-assoc-1.c	extension	-	-	-	-	-	__builtin_expect
+ieee/unsafe-fp-assoc.c	c17	ok	ok	ok	ok	inside	

@@ -112,11 +112,13 @@ rewrite keeps the meaning is argued in prose
 (\lean{safecc/Front/NameLits.lean}), and it is part of the trusted base.
 The definitions of these rewrites are in the statement lock.
 
-\paragraph{Declarations written in another way.} Thirteen more steps of
+\paragraph{Declarations written in another way.} Fifteen more steps of
 \lean{unitDecls} write declarations in a way that the elaborator and the
 semantics already know (\lean{safecc/Front/Rewrite.lean} and
 \lean{NameLits.lean}):
 \begin{itemize}
+\item \lean{orderUnit} puts a storage-class specifier that stands behind another specifier first, as in
+  \lean{const static int k;} (§6.7.2p2, §6.11.5);
 \item \lean{parenUnit} leaves out parentheses around declarators that say nothing, as in
   \lean{int (max)(int a, int b)} (§6.7.6p6);
 \item \lean{threadUnit} leaves out \lean{_Thread_local}, as a program of
@@ -130,6 +132,8 @@ semantics already know (\lean{safecc/Front/Rewrite.lean} and
   in between names the pointer (§6.7.2.3p4);
 \item \lean{dimUnit} writes the size of an array at file scope in its first declaration, where \lean{extern int t[];} leaves it to a later
   one (§6.2.5p22), if nothing before that takes the size or the address of the array, the only uses that depend on it (§6.3.2.1p3);
+\item \lean{defUnit} writes a definition with an identifier list after a prototype, \lean{int f(int); int f(a) int a; \{...\}},
+  with that prototype, if the types of the parameters are their own promotions (§6.7.6.3p15);
 \item \lean{lateUnit} writes a prototype that the unit gives a function later, after \lean{int f();}, in the first
   declaration too, and has the calls in between go through the type that \lean{f} has there,
   \lean{((int (*)())f)(40, 2)}, whose arguments are promoted and not converted (§6.5.2.2p6), if \lean{f} is only called there;

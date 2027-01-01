@@ -1,0 +1,22 @@
+# The torture tests of GCC that are C17 (as GCC checks it) and give the expected result
+# with gcc -O0 and not with safecc, and why (scripts/difftest-gcc-torture.py). The groups:
+# invalid (undefined, or a use without a definition), optional (a feature that C17 6.10.8.3
+# lets an implementation leave out), choice (C17 leaves it to the implementation).
+# file	verdict	group	reason
+20000227-1.c	rejected	choice	a byte that is not UTF-8 in a string; the encoding of a file is the implementation's (5.1.1.2p1(1))
+20030714-1.c	exit 134	choice	an enumeration bit-field of 2 bits with the value 3: signed here, as the type is int (6.7.2.1p5, 6.7.2.2p4)
+20031003-1.c	exit 134	invalid	converts 2147483648.0f to int (6.3.1.4p1)
+20040411-1.c	rejected	optional	variable length arrays
+20040811-1.c	rejected	optional	variable length arrays
+920929-1.c	rejected	optional	variable length arrays
+970217-1.c	rejected	optional	variable length arrays
+bitfld-3.c	exit 134	choice	wants arithmetic in 33 to 41 bits for bit-fields wider than int; that they exist is the implementation's choice (6.7.2.1p5), and here they have their declared type, as in clang
+medce-1.c	rejected	invalid	calls a function without a definition in code that is not reached (6.9p5)
+pr22061-2.c	rejected	optional	variable length arrays
+pr32244-1.c	exit 134	choice	wants a shift in 40 bits, as bitfld-3.c
+pr34971.c	exit 134	choice	wants a shift in 40 bits, as bitfld-3.c
+pr42248.c	rejected	optional	complex types
+pr43220.c	rejected	optional	variable length arrays
+pr77767.c	rejected	optional	variable length arrays
+pushpop_macro.c	exit 134	choice	#pragma push_macro, which safecc does not know and ignores (6.10.6p1)
+vla-dealloc-1.c	rejected	optional	variable length arrays

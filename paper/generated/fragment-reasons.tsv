@@ -128,6 +128,7 @@ tests/Run/pointer_to_bool.c	inside	inside	0
 tests/Run/pointers.c	inside	inside	0	
 tests/Run/pragma_register.c	lunit	fundef:return-or-param-type	13	static int g
 tests/Run/predefined_sizes.c	inside	inside	0	
+tests/Run/prototype_old_definition.c	inside	inside	0	
 tests/Run/ptr_open.c	inside	inside	0	
 tests/Run/qualified_definition.c	inside	inside	0	
 tests/Run/reject/addr_rvalue.c	elab	elab	0	line 2: in function 'main': the operand of & is not an lvalue (C17 6.5.3.2p1) | lunit0: expr:unary-& line 2
@@ -297,7 +298,7 @@ tests/Run/reject/noproto_pointer.c	elab	elab	0	line 2: initialization: the point
 tests/Run/reject/noproto_variadic.c	elab	elab	0	line 2: 'f' is declared with the types int() and int(int, ...) (C17 6.7p4) | lunit0: fundef:redeclared line 2
 tests/Run/reject/noreturn_object.c	elab	elab	0	line 2: in function 'main': 'y' is declared with a function specifier and is not a function (C17 6.7.4p2) | lunit0: decl:other line 2
 tests/Run/reject/old_after_proto.c	parse	parse	0	line 2: syntax error at 'int': expected ';'
-tests/Run/reject/old_count.c	elab	elab	0	line 2: 'f' is declared with the types int(int) and int() (C17 6.7p4) | lunit0: fundef:old-style line 2
+tests/Run/reject/old_count.c	elab	elab	0	line 2: 'f' is declared with the types int(int) and int(int, int) (C17 6.7p4) | lunit0: fundef:redeclared line 2
 tests/Run/reject/old_empty_decls.c	parse	parse	0	line 2: syntax error at 'int': expected ';'
 tests/Run/reject/old_idents_decl.c	elab	elab	0	line 2: an identifier list in a function declarator that is not part of a definition (C17 6.7.6.3p3) | lunit0: file:prototype line 2
 tests/Run/reject/old_init.c	elab	elab	0	line 2: the declaration of a parameter has an initializer (C17 6.9.1p6) | lunit0: fundef:old-style line 2
@@ -738,6 +739,7 @@ tests/Run/scopes.c	lunit	file:object	10	static int table
 tests/Run/simplify_loops.c	inside	inside	0	
 tests/Run/simplify_shapes.c	inside	inside	0	
 tests/Run/sizeof_member.c	inside	inside	0	
+tests/Run/specifier_order.c	inside	inside	0	
 tests/Run/static_bits_wide.c	inside	inside	0	
 tests/Run/static_bits.c	inside	inside	0	
 tests/Run/static_function_cast.c	inside	inside	0	
@@ -854,6 +856,7 @@ tests/Run/value_member.c	lunit	expr:member-base-type	24	statement: (…->i = …
 tests/Run/varargs.c	lunit	expr:variadic-argument	23	initializer: x, x, x [x : struct big]
 tests/Run/varargs32.c	inside	inside	0	
 tests/Run/variadic_lists.c	inside	inside	0	
+tests/Run/variadic_pointer.c	inside	inside	0	
 tests/Run/variadic_small.c	inside	inside	0	
 tests/Run/void_expr.c	inside	inside	0	
 tests/Run/volatile_bitfield_neighbour.c	lunit	expr:assign-rvalue	21	statement: pr()->v += <lit> [safecc.C.IntKind.int += double]

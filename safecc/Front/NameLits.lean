@@ -111,7 +111,8 @@ the source names it, and only `<stdarg.h>` gives a pointer into it.
 
 It is done where the call names a function that a declaration of the unit
 declares with an ellipsis (`variadic?`), whose identifier is not
-declared again in the function that contains the call. For other calls, and
+declared again in the function that contains the call, or a pointer to such a function
+(`Rets.more`): an object, an element of an array, a member, or what a cast gives. For other calls, and
 where an argument needs more than one element, the elaborator allocates an
 object of the size that is needed.
 -/
@@ -126,12 +127,6 @@ completes an array of unknown size (§6.7.9p22) and initializes nothing
 def litDecl (l : Nat) (x : String) (specs : List Spec) (d : Declarator) (items : List InitItem)
     (c : Bool) : BlockItem :=
   .decl l (.decl specs [⟨d.fill x, some (.list items c)⟩])
-
-/-- The identifier that an expression is, in parentheses or not (§6.5.1p5). -/
-def Expr.id? : Expr → Option String
-  | .ident x => some x
-  | .paren e => e.id?
-  | _ => none
 
 /-- The type specifier for the object that keeps the value of the
 expression, if it is a call that `rets` has the return type of. -/
@@ -218,11 +213,11 @@ def keptDims (f : String) (c : Option Nat) : Option Nat :=
 
 /-- The arguments `as` of a call of the function that `f` is, with those
 after the arguments for the parameters put together as one
-(`Expr.trailing`), if `f` names a function that `rets` has with an ellipsis
+(`Expr.trailing`), if `f` designates or points to a function that `rets` has with an ellipsis (`Rets.more`)
 and there are enough of them (§6.5.2.2p2): in an object that is declared for
 them (`argsDecl`), if there are any. -/
 def nameTrailing (l : Nat) (f : Expr) (as : List Expr) : NameM (List Expr) :=
-  match f.id?.bind rets.variadic with
+  match rets.more f with
   | some k =>
     if as.length < k then return as
     else if as.length = k then return as ++ [.trailing "" []]
@@ -330,7 +325,7 @@ def nameD (l : Nat) (d : Decl) : NameM Decl := fun s =>
     match dr.name? with
     | some x =>
       if autoSpecs specs && (r.2.2.isEmpty || !definesTree treeFuel i.tree && r.2.2.all fun
-          | .decl _ d => !namesTree x treeFuel d.tree
+          | .decl _ d => !namesId x treeFuel d.tree
           | .stmt .. => false) then
         (.decl specs [⟨dr, some r.1⟩], (r.2.1, s.2 ++ r.2.2))
       else (d, s)
@@ -456,7 +451,7 @@ def statExts : Nat → TransUnit → TransUnit
     let r := (statI l i).run (n, [])
     if r.2.2.isEmpty || definesTree treeFuel (Decl.decl specs [⟨d, some i⟩]).tree ||
         r.2.2.any (fun
-          | .decl _ b => namesTree (d.name?.getD "") treeFuel b.tree
+          | .decl _ b => namesId (d.name?.getD "") treeFuel b.tree
           | .stmt .. => true) then
       .decl l (.decl specs [⟨d, some i⟩]) :: statExts n rest
     else
@@ -1067,7 +1062,7 @@ theorem keepUnit_single (tu : TransUnit) : (keepUnit tu).all extSingle = tu.all 
 /-- The external declarations the elaborator compiles and the surface
 semantics takes the meaning of, for a translation unit whose declarations
 have one declarator each (`Ast.splitUnit`): those of the unit, some of them
-written in another way (`parenUnit`, `volUnit`, `threadUnit`, `hoistUnit`, `idleUnit`, `laterUnit`, `dimUnit`, `lateUnit`, `typeUnit`, `oldUnit`, `storeUnit`, `packUnit`,
+written in another way (`orderUnit`, `parenUnit`, `volUnit`, `threadUnit`, `hoistUnit`, `idleUnit`, `laterUnit`, `dimUnit`, `defUnit`, `lateUnit`, `typeUnit`, `oldUnit`, `storeUnit`, `packUnit`,
 `protoUnit`), after the
 declarations of the tags that they declare by naming them (`fwdUnit`), with
 `__func__` declared in the functions that mention it (`funcUnit`), the objects
@@ -1078,22 +1073,22 @@ blocks (`nameUnit`), after the declarations of the arrays of its string
 literals (`strDecls`). `solo` says that the unit is the whole program, so that
 no other one calls its functions (`oldUnit`, `packUnit`). -/
 def unitDecls (tu : TransUnit) (solo : Bool := true) : TransUnit :=
-  strDecls tu ++ nameUnit (keepUnit (statUnit (protoUnit (packUnit solo (funcUnit (fwdUnit [] (storeUnit (oldUnit solo (typeUnit (lateUnit (dimUnit (laterUnit (idleUnit (hoistUnit (threadUnit (volUnit (parenUnit tu)))))))))))))))))
+  strDecls tu ++ nameUnit (keepUnit (statUnit (protoUnit (packUnit solo (funcUnit (fwdUnit [] (storeUnit (oldUnit solo (typeUnit (lateUnit (defUnit (dimUnit (laterUnit (idleUnit (hoistUnit (threadUnit (volUnit (parenUnit (orderUnit tu)))))))))))))))))))
 
 /-! ## Units that the rewritings leave as they are -/
 
-/-- Whether a unit has none of the constructs that `parenUnit`, `volUnit`, `threadUnit`, `hoistUnit`, `idleUnit`, `laterUnit`, `dimUnit`, `lateUnit`, `typeUnit`, `oldUnit`,
-`storeUnit`, `packUnit`, `protoUnit` and `statUnit` write in another way: no declarator with
+/-- Whether a unit has none of the constructs that `orderUnit`, `parenUnit`, `volUnit`, `threadUnit`, `hoistUnit`, `idleUnit`, `laterUnit`, `dimUnit`, `defUnit`, `lateUnit`, `typeUnit`, `oldUnit`,
+`storeUnit`, `packUnit`, `protoUnit` and `statUnit` write in another way: no storage-class specifier behind another specifier, no declarator with
 parentheses that may be left out, no function that is defined with an identifier list and called with as many
 arguments, no `_Thread_local`, no declaration with
 linkage in a block, no function that is declared and nowhere defined or used, no pointer at file scope to a structure that is completed later, no array at file scope
-that is first declared without a size and an initializer, no function that is first declared without a prototype and then with one that has parameters, no type name with a function or array declarator in an expression, no `register` or `auto` in a function, no type that a
+that is first declared without a size and an initializer, no function that is declared with a prototype and then defined with an identifier list, no function that is first declared without a prototype and then with one that has parameters, no type name with a function or array declarator in an expression, no `register` or `auto` in a function, no type that a
 function defines in a typedef, no function that is declared with `extern`, none
 that is defined with more than eight parameters, no prototype with a parameter
 that takes more than pointer declarators or one array declarator, and no
 compound literal at file scope. -/
 def plainUnit (tu : TransUnit) : Bool :=
-  !parenAny tu && !needsUnits tu && !threadAny tu && (unitLinks tu).isEmpty && (idleFns tu).isEmpty && (laterMoves 0 [] [] tu).isEmpty && (openArrays tu).isEmpty && (lateFns tu).isEmpty && !typeAny tu && (oldFns true tu).isEmpty && !storeAny tu && (manyParams tu).isEmpty && !tu.any ExtDecl.richPar && !litAny tu
+  !orderAny tu && !parenAny tu && !needsUnits tu && !threadAny tu && (unitLinks tu).isEmpty && (idleFns tu).isEmpty && (laterMoves 0 [] [] tu).isEmpty && (openArrays tu).isEmpty && (defFns tu).isEmpty && (lateFns tu).isEmpty && !typeAny tu && (oldFns true tu).isEmpty && !storeAny tu && (manyParams tu).isEmpty && !tu.any ExtDecl.richPar && !litAny tu
 
 theorem funcExt_fn (l : Nat) (ss : List Spec) (d : Declarator) (kr : List Decl) (body : List BlockItem) :
     ∃ b, funcExt (.fn l ss d kr body) = .fn l ss d kr b := by
@@ -1134,7 +1129,7 @@ depend on `safecc.Front.Rewrite`, nor on `statUnit`. -/
 theorem unitDecls_plain {tu : TransUnit} (h : plainUnit tu = true) :
     unitDecls tu = strDecls tu ++ nameUnit (keepUnit (funcUnit (fwdUnit [] tu))) := by
   simp only [plainUnit, Bool.and_eq_true, Bool.not_eq_true', List.isEmpty_iff] at h
-  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hp, hv⟩, h0⟩, h1⟩, hi⟩, hl⟩, hd⟩, hla⟩, ht⟩, ho⟩, h2⟩, h3⟩, h4⟩, h5⟩ := h
+  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hor, hp⟩, hv⟩, h0⟩, h1⟩, hi⟩, hl⟩, hd⟩, hdf⟩, hla⟩, ht⟩, ho⟩, h2⟩, h3⟩, h4⟩, h5⟩ := h
   have e3 : manyParams (funcUnit (fwdUnit [] tu)) = [] := by
     rw [← List.isEmpty_iff, manyParams_any, funcUnit_any, fwdUnit_any, ← manyParams_any, h3]; rfl
     · intro l u x; rfl
@@ -1164,6 +1159,6 @@ theorem unitDecls_plain {tu : TransUnit} (h : plainUnit tu = true) :
       | fn l ss d kr body =>
         obtain ⟨b, hb⟩ := funcExt_fn l ss d kr body
         rw [hb]
-  rw [unitDecls, parenUnit_same hp, volUnit_same hv, threadUnit_same h0, hoistUnit_same h1, idleUnit_same hi, laterUnit_same hl, dimUnit_same hd, lateUnit_same hla, typeUnit_same ht, oldUnit_same ho, storeUnit_same h2, packUnit_same e3, protoUnit_same e4, statUnit_same e5]
+  rw [unitDecls, orderUnit_same hor, parenUnit_same hp, volUnit_same hv, threadUnit_same h0, hoistUnit_same h1, idleUnit_same hi, laterUnit_same hl, dimUnit_same hd, defUnit_same hdf, lateUnit_same hla, typeUnit_same ht, oldUnit_same ho, storeUnit_same h2, packUnit_same e3, protoUnit_same e4, statUnit_same e5]
 
 end safecc.Front.Ast

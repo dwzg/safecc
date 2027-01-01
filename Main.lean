@@ -71,19 +71,26 @@ def printTargetInfo (t : Target) : IO Unit := do
   for k in C.IntKind.all do
     IO.println s!"  {k.cName}: size {dm.sizeOf k}, width {dm.width k}, range [{dm.minValue k}, {dm.maxValue k}]"
 
+/-- Read a source file. Its characters are encoded in UTF-8 (the mapping of §5.1.1.2p1(1), which the
+implementation defines). -/
+def readSource (path : String) : IO String := do
+  match String.fromUTF8? (← IO.FS.readBinFile path) with
+  | some s => return s
+  | none => throw (.userError s!"{path}: the file is not encoded in UTF-8 (C17 5.1.1.2p1(1))")
+
 /-- Read a file, if it exists. -/
 def readIfExists (path : String) : IO (Option String) := do
-  if ← System.FilePath.pathExists path then return some (← IO.FS.readFile path) else return none
+  if ← System.FilePath.pathExists path then return some (← readSource path) else return none
 
 /-- Preprocess a file and print the result (`-E`). -/
 def preprocessFile (t : Target) (file : String) : IO UInt32 := do
-  match ← Front.preprocess t readIfExists file (← IO.FS.readFile file) with
+  match ← Front.preprocess t readIfExists file (← readSource file) with
   | .ok ts => IO.print (Front.render ts); return 0
   | .error e => IO.eprintln s!"safecc: {file}: {e}"; return 1
 
 /-- Print the tokens of a file after translation phase 7 (`--tokens`). -/
 def tokensFile (t : Target) (file : String) : IO UInt32 := do
-  match ← Front.preprocess t readIfExists file (← IO.FS.readFile file) with
+  match ← Front.preprocess t readIfExists file (← readSource file) with
   | .ok pp =>
     match Front.tokens t.dataModel pp.toList with
     | .ok ts =>
@@ -95,7 +102,7 @@ def tokensFile (t : Target) (file : String) : IO UInt32 := do
 /-- Parse a file and print the derivation tree of each external
 declaration (`--parse`). -/
 def parseFile (t : Target) (file : String) : IO UInt32 := do
-  match ← Front.parseFile t readIfExists file (← IO.FS.readFile file) with
+  match ← Front.parseFile t readIfExists file (← readSource file) with
   | .ok tu =>
     for d in tu do IO.println d.tree.render
     return 0
@@ -114,7 +121,7 @@ def elabFiles (t : Target) (files : List String) (guard : Bool := false)
     (dev : Nat → Nat → Bool := fun _ _ => false) :
     IO (Except String (C.Program × List (String × String)) × String) := do
   let mut srcs : List (String × String) := []
-  for f in files do srcs := srcs ++ [(f, ← IO.FS.readFile f)]
+  for f in files do srcs := srcs ++ [(f, ← readSource f)]
   let label := match files with
     | [f] => s!"safecc: {f}: "
     | _ => "safecc: "
@@ -276,7 +283,7 @@ def runSurface (t : Target) (file : String) (ly : Compiler.Layout := {}) (trace 
   let fail (status : UInt32) (msg : String) : IO UInt32 := do
     IO.eprintln s!"safecc: {file}: {msg}"
     return status
-  match ← Front.parseFile t readIfExists file (← IO.FS.readFile file) with
+  match ← Front.parseFile t readIfExists file (← readSource file) with
   | .error e => fail 1 e
   | .ok tu =>
     let fuel := 1000000000
@@ -457,7 +464,7 @@ def withTarget (n : String) (f : Target → IO UInt32) : IO UInt32 :=
   | some t => f t
   | none => do IO.eprintln s!"safecc: unknown target '{n}'"; return 1
 
-def main (args : List String) : IO UInt32 := do
+def command (args : List String) : IO UInt32 := do
   match args with
   | ["--version"] =>
     IO.println s!"safecc {version}"
@@ -467,7 +474,7 @@ def main (args : List String) : IO UInt32 := do
     | some t => printTargetInfo t; return 0
     | none => IO.eprintln s!"safecc: unknown target '{n}'"; return 1
   | ["--lex", file] =>
-    let src ← IO.FS.readFile file
+    let src ← readSource file
     match Front.lexFile src.toList with
     | .ok items =>
       for i in items do
@@ -521,3 +528,8 @@ def main (args : List String) : IO UInt32 := do
         withTarget n (compileFiles · (f :: fs) out c sf b o.layout)
       | _ => IO.eprintln usage; return 2
     | _ => IO.eprintln usage; return 2
+
+/-- The command, and a file that cannot be read as a message. -/
+def main (args : List String) : IO UInt32 := do
+  try command args
+  catch e => IO.eprintln s!"safecc: {e}"; return 1

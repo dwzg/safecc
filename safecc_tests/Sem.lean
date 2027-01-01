@@ -4119,9 +4119,9 @@ def statPtr : String := "int *cell(int i) { static int c[3] = {1, 2, 3}; return 
 int main(void) { static struct p me = {4, &me}; *cell(1) += 5; int *q = cell(1); *q *= 2; me.self->self->a++; return *cell(1) * 10 + me.a + *cell(2); }"
 #guard lunitOf statPtr == some ["cell", "main"]
 #guard coreRun statPtr == some 148
--- `static` after a qualifier: outside, as at file scope (`lfileDecl`)
+-- `static` after a qualifier (§6.7.2p2, `Ast.orderUnit`)
 def statConst : String := "int days(int m) { static const int d[12] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31}; const static int off = 2; return d[m] + off; } int main(void) { return days(1); }"
-#guard lunitOf statConst == none
+#guard lunitOf statConst == some ["days", "main"]
 #guard coreRun statConst == some 30
 -- an initializer that is no constant expression (§6.7.9p4): the value of an
 -- object, or the address of one with automatic storage duration (§6.6p9),
@@ -4398,8 +4398,8 @@ int main(void) { int (*f)(int, int) = add; int (*const k)(void) = one; void (*s)
 #guard bothReject "int f(void) { return 1; } int main(void) { int (*const g)(void) = f; g = f; return 0; }"
 #guard bothReject "int f(void) { return 1; } int main(void) { int (*g)(int) = f; return 0; }"
 #guard bothReject "typedef int (*op)(int); int f(void) { return 1; } int main(void) { op g; g = f; return 0; }"
--- with `, ...`, the pointer is outside
-#guard lunitOf "int main(void) { int (*g)(int, ...) = 0; return !g; }" == none
+-- with `, ...` (§6.7.6.3p9)
+#guard (lunitOf "int main(void) { int (*g)(int, ...) = 0; return !g; }").isSome
 
 /-! ## Typedef names of function types (§6.7.8p3) -/
 
@@ -6358,13 +6358,15 @@ def alignIn : List (String × Int) := [
   "char a = 1; extern _Alignas(8) char a; int main(void) { return a; }",
   "_Alignas(8) char a; extern _Alignas(4) char a; int main(void) { return a; }",
   "_Alignas(8) char a; _Alignas(0) char a; int main(void) { return a; }"].all fun p => lunitOf p == none
--- outside: an automatic array whose size its initializer gives, a specifier before `static` in a block, a type
+-- outside: an automatic array whose size its initializer gives, a type
 -- defined in the declaration at file scope
 def alignOut : List (String × Int) := [
   ("int main(void) { _Alignas(8) char a[] = {3}; return a[0]; }", 3),
-  ("int main(void) { _Alignas(8) static char a = 3; return a; }", 3),
   ("_Alignas(8) struct s { char c; } a = {4}; int main(void) { return a.c; }", 4)]
 #guard alignOut.all fun p => lunitOf p.1 == none && coreRun p.1 == some p.2
+-- `static` behind it (§6.7.2p2, `Ast.orderUnit`)
+#guard let src := "int main(void) { _Alignas(8) static char a = 3; return a; }"
+  lunitOf src == some ["main"] && coreRun src == some 3
 -- an alignment that is none, or less than the type needs (§6.7.5p3, p4), a
 -- function, a typedef name, `register` (§6.7.5p2)
 #guard bothReject "_Alignas(3) char a; int main(void) { return 0; }"
@@ -6513,14 +6515,13 @@ def vaUb : List (String × Option Int) := [
   | (some (.error true), w) => w == p.2
   | _ => false
 
--- outside: arguments that take more than eight bytes, a call through a
--- pointer to a function with an ellipsis and a declarator of one, more than
--- seven parameters
+-- a call through a pointer to a function with an ellipsis, and a declarator of one
+#guard inRun "int f(int n, ...) { return n; } int main(void) { return (&f)(4, 1); }" 4
+#guard inRun "int f(int n, ...) { return n; } int main(void) { int (*p)(int, ...) = f; return p(4, 1); }" 4
+-- outside: arguments that take more than eight bytes, more than seven parameters
 def vaOut : List (String × Int) := [
   ("struct s { int a[3]; }; int f(int n, ...) { va_list ap; va_start(ap, n); return va_arg(ap, struct s).a[2]; } int main(void) { struct s x = {{1, 2, 3}}; return f(0, x); }", 3),
   ("int f(int n, ...) { return n; } int main(void) { return f(4, 1.0L); }", 4),
-  ("int f(int n, ...) { return n; } int main(void) { return (&f)(4, 1); }", 4),
-  ("int f(int n, ...) { return n; } int main(void) { int (*p)(int, ...) = f; return p(4, 1); }", 4),
   ("int f(int a, int b, int c, int d, int e, int g, int h, int i, ...) { va_list ap; va_start(ap, i); return va_arg(ap, int) + i; } int main(void) { return f(1, 2, 3, 4, 5, 6, 7, 8, 9); }", 17)]
 #guard vaOut.all fun p => lunitOf ("#include <stdarg.h>\n" ++ p.1) == none &&
   coreRunF ("#include <stdarg.h>\n" ++ p.1) == some p.2

@@ -661,8 +661,8 @@ def ldcl (sz : Ast.Expr → Option Int) (st : String → Option (CompositeKind �
 
 /-- `ldcl` for a direct declarator, from the outside in: an array of `sz` elements, more than none, or of an unknown number of
 them, which is the incomplete type `.array t 0` (§6.7.6.2p4), of a type that an array may have (`lelTy`, §6.7.6.2p1), whose qualifiers are those of the elements (§6.7.3p9); a function that returns neither an array nor a
-function (`retTy`, §6.7.6.3p1), with a parameter type list of the fragment and no ellipsis (`lprotoParams`) or an empty list, whose
-return type is unqualified (§6.7.6.3p5); a declarator in parentheses (§6.7.6p6); the identifier. -/
+function (`retTy`, §6.7.6.3p1), with a parameter type list of the fragment (`lprotoParams`), which may end in `, ...`
+(`lellipsis`, §6.7.6.3p9), or an empty list, whose return type is unqualified (§6.7.6.3p5); a declarator in parentheses (§6.7.6p6); the identifier. -/
 def ldclD (sz : Ast.Expr → Option Int) (st : String → Option (CompositeKind × String))
     (td : String → Option (CType × Qual)) : CType × Qual → Ast.DirectDecl → Option (String × CType × Qual)
   | tc, .ident x => some (x, tc)
@@ -674,8 +674,8 @@ def ldclD (sz : Ast.Expr → Option Int) (st : String → Option (CompositeKind 
   | tc, .array d [] none => if lelTy tc.1 then ldclD sz st td (.array tc.1 0, tc.2) d else none
   -- no information about the parameters (§6.7.6.3p14)
   | tc, .func d [] false => if retTy tc.1 then ldclD sz st td (.function tc.1 [] true, {}) d else none
-  | tc, .func d pps false =>
-    match lprotoParams st td pps with
+  | tc, .func d pps va =>
+    match (lprotoParams st td pps).bind (lellipsis va argsTy) with
     | some ts => if retTy tc.1 && decide (pps.filterMap paramIdent).Nodup then ldclD sz st td (.function tc.1 ts false, {}) d else none
     | none => none
   | _, _ => none

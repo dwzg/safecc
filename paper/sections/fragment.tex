@@ -42,13 +42,12 @@ Calls & Functions with prototypes, or defined with an empty list, or with an ide
   (§6.7.6.3p7, p8); declarators of any form, such as those of pointers to arrays and of functions that return pointers to functions;
   \lean{__counted_by} on pointer parameters, read as plain C (it has no
   meaning in C17).\\
-Variable arguments & Functions declared with \lean{, ...}, their calls
-  by name with the default argument promotions, and \lean{<stdarg.h>}:
+Variable arguments & Functions declared with \lean{, ...}, pointers to such functions, their calls
+  with the default argument promotions, and \lean{<stdarg.h>}:
   \lean{va_list} as a parameter, a member, copied or reached through a
   pointer. An argument past the last, or of a type whose bytes were not all
   passed, is undefined; what is not found is in \cref{sec:looser}. Outside:
-  arguments of more than eight bytes, calls through a pointer to such a
-  function, and more than seven named parameters.\\
+  arguments of more than eight bytes, and more than seven named parameters.\\
 Pointers to functions & A function's name and \lean{&} of it as values,
   also in constant initializers, and converted to another function type there, as in a table of
   interrupt vectors; \lean{*} of a pointer to a function;

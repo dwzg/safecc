@@ -29,6 +29,19 @@ def namesTree (x : String) : Nat → Tree → Bool
         | some (.leaf (.punct ".")) | some (.leaf (.punct "->")) => true
         | _ => false) && namesTree x n k
 
+/-- Whether an identifier of the tree `t` is `x` (`namesTree`) and no tag, which has a name space of its own
+(§6.2.3p1); `true` when the fuel runs out. -/
+def namesId (x : String) : Nat → Tree → Bool
+  | 0, _ => true
+  | _ + 1, .leaf (.ident y) => y == x
+  | _ + 1, .leaf _ => false
+  | n + 1, .node y kids =>
+    ((none :: kids.map some).zip kids).any fun (prev, k) =>
+      !(match prev, k with
+        | some (.leaf (.punct ".")), _ | some (.leaf (.punct "->")), _ => true
+        | _, .leaf (.ident _) => y == .structOrUnionSpecifier || y == .enumSpecifier
+        | _, _ => false) && namesId x n k
+
 /-- Whether the tree `t` defines a structure, union or enumeration type
 (§6.7.2.1, §6.7.2.2); `true` when the fuel runs out. -/
 def definesTree : Nat → Tree → Bool

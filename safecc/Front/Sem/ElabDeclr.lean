@@ -1226,10 +1226,11 @@ def DR (di : DeclInfo) (x : String) (t : CType) (c : Qual) : Prop :=
 /-- The elaborator on a function declarator (§6.7.6.3) around the direct declarator `d`: it goes on with `d` and the
 function type with a prototype, and adds the parameters if `d` is the identifier. -/
 theorem elabDirect_func {st : String → Option (CompositeKind × String)} {td : String → Option (CType × Qual)}
-    (hsh : TdShape td) {d : Ast.DirectDecl} {pps : List Ast.Param} {t : CType} {k v : Bool} {tys : List CType} {n : Nat}
-    {s s' : Elab.St} {di : DeclInfo} (hr : retTy t = true) (hps : lprotoParams st td pps = some tys) (ht : TagsOk st s)
-    (htd : TdOk td s.ids) (h : elabDirect (n + 1) { ty := t, const := k, volatile := v } (.func d pps false) s = .ok (di, s')) :
-    ∃ r s1, elabDirect n { ty := .function t tys false } d s = .ok (r, s1) ∧
+    (hsh : TdShape td) {d : Ast.DirectDecl} {pps : List Ast.Param} {t : CType} {k v va : Bool} {tys : List CType} {n : Nat}
+    {s s' : Elab.St} {di : DeclInfo} (hr : retTy t = true) (hps : lprotoParams st td pps = some tys) (hva : (va && tys.isEmpty) = false)
+    (ht : TagsOk st s)
+    (htd : TdOk td s.ids) (h : elabDirect (n + 1) { ty := t, const := k, volatile := v } (.func d pps va) s = .ok (di, s')) :
+    ∃ r s1, elabDirect n { ty := .function t (if va then tys ++ [argsTy] else tys) false } d s = .ok (r, s1) ∧
       (Parse.isJustName d = false → s' = s1 ∧ di = r) ∧
       (Parse.isJustName d = true → s' = s1 ∧ di.name = r.name ∧ di.ty = r.ty) := by
   obtain ⟨hid, hne, hnc, hbase⟩ := lprotoParams_props hsh hps
@@ -1259,6 +1260,7 @@ theorem elabDirect_func {st : String → Option (CompositeKind × String)} {td :
           have := hbase a (by simp)
           simp_all [baseTy]
       subst hp0
+      obtain rfl : va = false := by simpa using hva
       simp only [List.any_nil, Bool.false_and, Bool.false_eq_true, ↓reduceIte, bind, StateT.bind,
         Except.bind, List.map_nil] at h
       split at h
@@ -1285,10 +1287,14 @@ theorem elabDirect_func {st : String → Option (CompositeKind × String)} {td :
         · exact hv
         · exact (hn' rfl).elim
       subst hty
-      simp only [hv', Bool.false_and, Bool.false_eq_true, ↓reduceIte, bind, StateT.bind, Except.bind] at h
+      have hva' : (va && r.isEmpty) = false := by rw [← hva, List.isEmpty_map]
+      simp only [hv', hva', Bool.false_eq_true, ↓reduceIte, bind, StateT.bind, Except.bind] at h
       split at h
       · cases h
       rename_i v h2
+      have hl : List.map (fun x => x.2.ty) (if va = true then r ++ [(some argsName, ({ ty := argsTy } : QType))] else r) =
+          if va then r.map (·.2.ty) ++ [argsTy] else r.map (·.2.ty) := by cases va <;> simp
+      rw [hl] at h2
       refine ⟨v.1, v.2, h2, fun hj => ?_, fun hj => ?_⟩
       · simp only [hj, Bool.false_eq_true, ↓reduceIte, pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
         exact ⟨h.2.symm, h.1.symm⟩
@@ -1459,23 +1465,23 @@ theorem ldclD_elab {sz : Ast.Expr → Option Int} {st : String → Option (Compo
       have := ldclD_name d hj hd
       simp only [Prod.mk.injEq] at this
       exact ⟨rfl, e1.trans hn, e2.trans hty, fun hf => by rw [← this.1] at hf; cases hf⟩
-  | .func _ [] true, _, _ + 1, _, _, _, _, _, hd, _ => by simp [ldclD] at hd
+  | .func _ [] true, _, _ + 1, _, _, _, _, _, hd, _ => by simp [ldclD, lprotoParams] at hd
   | .func d (p :: pps) va, tc, n + 1, di, s', x, t, c, hd, h => by
-    obtain ⟨ts, rfl, hps, hr, hd⟩ : ∃ ts, va = false ∧ lprotoParams st td (p :: pps) = some ts ∧ retTy tc.1 = true ∧
-        ldclD sz st td (.function tc.1 ts false, {}) d = some (x, t, c) := by
-      cases va with
-      | true => simp [ldclD] at hd
-      | false =>
-        simp only [ldclD] at hd
+    obtain ⟨ts, hps, hva, hr, hd⟩ : ∃ ts, lprotoParams st td (p :: pps) = some ts ∧ (va && ts.isEmpty) = false ∧
+        retTy tc.1 = true ∧
+        ldclD sz st td (.function tc.1 (if va then ts ++ [argsTy] else ts) false, {}) d = some (x, t, c) := by
+      simp only [ldclD] at hd
+      split at hd
+      · rename_i ts' hps
+        obtain ⟨ts, hps, hl⟩ := Option.bind_eq_some_iff.1 hps
         split at hd
-        · rename_i ts hps
-          split at hd
-          · rename_i hr
-            exact ⟨ts, rfl, hps, (Bool.and_eq_true_iff.1 hr).1, hd⟩
-          · cases hd
+        · rename_i hr
+          exact ⟨ts, hps, lellipsis_ne hl, (Bool.and_eq_true_iff.1 hr).1, by rw [← lellipsis_some hl]; exact hd⟩
         · cases hd
-    obtain ⟨r, s1, h1, h2, h3⟩ := elabDirect_func hsh hr hps ht htd h
-    obtain ⟨rfl, hn, hty, ho⟩ := ldclD_elab hsh hsz ht htd d (.function tc.1 ts false, {}) n r s1 x t c hd h1
+      · cases hd
+    obtain ⟨r, s1, h1, h2, h3⟩ := elabDirect_func hsh hr hps hva ht htd h
+    obtain ⟨rfl, hn, hty, ho⟩ := ldclD_elab hsh hsz ht htd d (.function tc.1 (if va then ts ++ [argsTy] else ts) false, {}) n r s1
+      x t c hd h1
     cases hj : Parse.isJustName d with
     | false =>
       obtain ⟨rfl, rfl⟩ := h2 hj

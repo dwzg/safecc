@@ -20,12 +20,14 @@ has none of the constructs is its own rewriting (`hoistUnit_same`,
 `storeUnit_same`, `packUnit_same`, `protoUnit_same`, and all of them together,
 `unitDecls_plain`), so the meaning of such a unit does not depend on them.
 
+* `orderUnit`: storage-class specifiers behind other specifiers (§6.7.2p2, §6.11.5).
 * `parenUnit`: declarators in parentheses (§6.7.6p6).
 * `threadUnit`: `_Thread_local` (§6.7.1, §6.2.4p4).
 * `hoistUnit`: declarations with linkage in a block (§6.2.2p4, p5).
 * `idleUnit`: functions that are declared and neither defined nor used (§6.9p5).
 * `laterUnit`: pointers to a structure that is completed after them (§6.7.2.3p4).
 * `dimUnit`: arrays at file scope that are completed after a declaration without a size (§6.2.5p22).
+* `defUnit`: functions that are defined with an identifier list after a prototype (§6.7.6.3p15).
 * `typeUnit`: type names with function and array declarators in expressions (§6.7.7).
 * `oldUnit`: functions that are defined with an identifier list (§6.9.1p6).
 * `storeUnit`: storage-class specifiers that say nothing (§6.7.1), and types
@@ -1083,6 +1085,51 @@ theorem oldUnit_same {solo : Bool} {tu : TransUnit} (h : oldFns solo tu = []) : 
 theorem oldUnit_multi {solo : Bool} {tu : TransUnit} (h : tu.all extSingle = false) : oldUnit solo tu = tu := by
   unfold oldUnit; split <;> simp [h]
 
+/-- Whether declaration specifiers have `typedef`. -/
+def hasTypedef (ss : List Spec) : Bool := ss.any fun
+  | .storage k => k == "typedef"
+  | _ => false
+
+/-! ## Functions that are defined with an identifier list after a prototype
+
+`void f(short *); ... void f(p) short *p; {...}` declares a function with a prototype and defines it with an identifier
+list (§6.9.1p6). `defUnit` writes the definition with the parameters, `void f(short *p) {...}`. The function is the same
+(as for `oldUnit`), and its type has the prototype from the first declaration on (§6.2.7p3, p4), so that the calls say
+what they said. The two are compatible if the types of the parameters in the prototype are compatible with the promoted
+types of those in the definition (§6.7.6.3p15): with the types themselves, as `defUnit` asks that they are their own
+promotions. Another definition stays as it is. -/
+
+/-- The function that an external declaration, which is no definition, declares with a prototype that has parameters. -/
+def ExtDecl.protoFn : ExtDecl → Option String
+  | .decl _ (.decl ss [⟨.mk _ (.func (.ident f) (_ :: _) _), none⟩]) => if hasTypedef ss then none else some f
+  | _ => none
+
+/-- The functions whose definitions `defUnit` writes with a prototype. -/
+def defFns (tu : TransUnit) : List String :=
+  (tu.filterMap ExtDecl.oldDef).filterMap fun (f, ps) =>
+    let before := tu.takeWhile fun e => e.oldDef.map (·.1) != some f
+    if (tu.filterMap ExtDecl.oldDef).countP (·.1 == f) == 1 && before.any (·.protoFn == some f) &&
+      ps.all (Param.selfPromoted (promotedNames before)) then some f else none
+
+/-- The translation unit with prototypes in the definitions of its `defFns`, if it has one declarator in each declaration
+(`extSingle`) and is not too deep (`fitsUnit`). -/
+def defUnit (tu : TransUnit) : TransUnit :=
+  match defFns tu with
+  | [] => tu
+  | fs =>
+    if tu.all extSingle && fitsUnit tu then tu.map fun e =>
+      match e.oldDef, e with
+      | some (f, ps), .fn l ss d kr body => if fs.contains f then .fn l ss (d.withPars ps) [] body else .fn l ss d kr body
+      | _, e => e
+    else tu
+
+/-- A unit without such a function is its own `defUnit`. -/
+theorem defUnit_same {tu : TransUnit} (h : defFns tu = []) : defUnit tu = tu := by
+  rw [defUnit, h]
+
+theorem defUnit_multi {tu : TransUnit} (h : tu.all extSingle = false) : defUnit tu = tu := by
+  unfold defUnit; split <;> simp [h]
+
 /-! ## Functions that get a prototype later
 
 `int f(); ... f(40, 2) ... int f(int a, int b) {...}` declares a function without a prototype, calls it, and gives it a
@@ -1098,11 +1145,6 @@ has the calls before the later one go through the type that `f` has there, `((in
   parameters are declared before that, and have one meaning at file scope (§6.7p3). The types of the parameters are
   their own promotions, as the two declarations would not be compatible else (§6.7.6.3p15), which is an error.
 * *The type name* says the same in the functions with the calls: they declare nothing that it names (§6.2.1p4). -/
-
-/-- Whether declaration specifiers have `typedef`. -/
-def hasTypedef (ss : List Spec) : Bool := ss.any fun
-  | .storage k => k == "typedef"
-  | _ => false
 
 /-- The function that an external declaration declares or defines with a parameter type list that has parameters and no
 `...` (§6.7.6.3p14), and its parameters. -/
@@ -1232,6 +1274,54 @@ theorem threadUnit_same {tu : TransUnit} (h : threadAny tu = false) : threadUnit
 
 theorem threadUnit_multi {tu : TransUnit} (h : tu.all extSingle = false) : threadUnit tu = tu := by
   simp [threadUnit, h]
+
+/-! ## The order of declaration specifiers
+
+Declaration specifiers may stand in any order (§6.7p1, §6.7.2p2): `const static int k;` and
+`struct s { int a; } static g;` declare what they declare with `static` first, which the standard only calls
+obsolescent to place elsewhere (§6.11.5). `orderUnit` puts the storage-class specifiers first, in the order they
+have, and keeps that of the others: what a specifier defines, a structure or an enumeration, does
+not depend on a storage-class specifier before or after it. -/
+
+/-- Whether a specifier is a storage-class specifier (§6.7.1). -/
+def Spec.isStorage : Spec → Bool
+  | .storage _ => true
+  | _ => false
+
+/-- The declaration specifiers with the storage-class specifiers first. -/
+def storageFirst (ss : List Spec) : List Spec :=
+  ss.filter Spec.isStorage ++ ss.filter (!Spec.isStorage ·)
+
+/-- Whether a storage-class specifier of the declaration stands behind another specifier. -/
+def Decl.lateStorage : Decl → Bool
+  | .decl ss _ => (ss.dropWhile Spec.isStorage).any Spec.isStorage
+  | _ => false
+
+/-- The declaration with its storage-class specifiers first. -/
+def Decl.order (d : Decl) : Decl :=
+  match d with
+  | .decl ss ds => if d.lateStorage then .decl (storageFirst ss) ds else d
+  | d => d
+
+/-- `Decl.order` on the declaration, or on those in the blocks of the function. -/
+def ExtDecl.order : ExtDecl → ExtDecl
+  | .decl l d => .decl l d.order
+  | .fn l ss d kr body => .fn l ss d kr (BlockItem.mapD Decl.order body)
+
+/-- Whether a declaration of the unit has a storage-class specifier behind another specifier. -/
+def orderAny (tu : TransUnit) : Bool := tu.any fun e => e.allDecls.any (·.2.lateStorage)
+
+/-- The translation unit with the storage-class specifiers of its declarations first, if it has one
+declarator in each declaration (`extSingle`). -/
+def orderUnit (tu : TransUnit) : TransUnit :=
+  if orderAny tu && tu.all extSingle then tu.map ExtDecl.order else tu
+
+/-- A unit that has them first is its own `orderUnit`. -/
+theorem orderUnit_same {tu : TransUnit} (h : orderAny tu = false) : orderUnit tu = tu := by
+  simp [orderUnit, h]
+
+theorem orderUnit_multi {tu : TransUnit} (h : tu.all extSingle = false) : orderUnit tu = tu := by
+  simp [orderUnit, h]
 
 /-- An identifier with external linkage that one of the units declares with
 `_Thread_local` and another without it (§6.7.1p3), if there is one: the elaborator

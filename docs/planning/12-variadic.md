@@ -114,9 +114,12 @@ adds a declaration of a name that no program can write, and puts the
 arguments of the call under one node, without changing their order or number.
 
 It is done for a call that names a function which the unit declares with an
-ellipsis, and where the calling function does not declare the name again.
-Calls through a pointer keep their arguments as they are, and have no meaning
-in the semantics.
+ellipsis, and where the calling function does not declare the name again; and,
+since 2027-01-01, for a call through a pointer to such a function (`Rets.more`):
+an object, an element of an array, a member, or what a cast gives. The rewriting
+knows a member by its name only. Where two structures have members of one name that
+point to functions, with an ellipsis and without or with other numbers of parameters,
+the call keeps its arguments, and has no meaning in the semantics.
 
 ## What the elaborator does
 
@@ -177,11 +180,8 @@ they had; the units they speak of are more.
 * Arguments of more than eight bytes or aligned to more: `long double`, and
   larger structures and unions. The object would need a size that the
   rewriting, which has no types, does not know.
-* Calls through a pointer to a function with an ellipsis, and declarators of
-  such pointers (`int (*p)(const char *, ...)`), as parameters and typedef
-  names too. The type is there (`argsTy`); the declarators `lparam`,
-  `ldeclr` and `lfnTy` ask for a list without an ellipsis, and `nameUnit`
-  would need to know the type of the pointer.
+* Calls through what another call returns, or `?:` gives, a pointer to a function
+  with an ellipsis, and through members whose name does not say the type (above).
 * Functions that return a pointer to a function and have an ellipsis.
 * More than seven named parameters before the ellipsis.
 * Calls in the initializer of an object with static storage duration, which

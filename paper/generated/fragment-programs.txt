@@ -105,6 +105,7 @@ tests/Run/place_left.c
 tests/Run/pointer_to_bool.c
 tests/Run/pointers.c
 tests/Run/predefined_sizes.c
+tests/Run/prototype_old_definition.c
 tests/Run/ptr_open.c
 tests/Run/qualified_definition.c
 tests/Run/reject/reserved_enum.c
@@ -377,6 +378,7 @@ tests/Run/safe/zero/types.c
 tests/Run/simplify_loops.c
 tests/Run/simplify_shapes.c
 tests/Run/sizeof_member.c
+tests/Run/specifier_order.c
 tests/Run/static_bits_wide.c
 tests/Run/static_bits.c
 tests/Run/static_function_cast.c
@@ -475,6 +477,7 @@ tests/Run/untagged_declarators.c
 tests/Run/va_skipped.c
 tests/Run/varargs32.c
 tests/Run/variadic_lists.c
+tests/Run/variadic_pointer.c
 tests/Run/variadic_small.c
 tests/Run/void_expr.c
 tests/Run/volatile_bitfield_order.c
