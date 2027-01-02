@@ -1,7 +1,7 @@
 # scripts/difftest-gcc-torture.py: the torture tests of GCC 14.2.0, recorded from its output,
 # since they are not in this repository. Rerun before publication. Read by
 # scripts/paper-numbers.sh.
-#@ cd5c8216 2027-01-01
+#@ 6d8cba25 2027-01-02
 # file	kind	gcc rv64	gcc rv32	rv64	rv32	fragment	message
 20000112-1.c	c17	ok	ok	ok	ok	inside	
 20000113-1.c	c17	ok	ok	ok	ok	inside	
@@ -462,7 +462,7 @@
 20180112-1.c	c17	ok	ok	ok	ok	inside	
 20180131-1.c	c17	ok	ok	ok	ok	inside	
 20180226-1.c	c17	ok	ok	ok	ok	inside	
-20180921-1.c	c17	ok	ok	ok	ok	lunit:expr:variadic-argument:89:statement: g [g : struct a]	
+20180921-1.c	c17	ok	ok	ok	ok	inside	
 20181120-1.c	c17	ok	ok	ok	ok	inside	
 20190228-1.c	c17	ok	ok	ok	ok	inside	
 20190820-1.c	extension	-	-	-	-	-	__aligned__ __attribute__ __packed__ __s32 __s64 __u16 __u32 __u64
@@ -503,7 +503,7 @@
 920612-1.c	c17	ok	ok	ok	ok	lunit:expr:unary-.old:27:condition: .oldf [<type>*]	
 920612-2.c	invalid	-	-	-	-	-	ISO C forbids nested functions [-Wpedantic]
 920618-1.c	c17	ok	ok	ok	ok	inside	
-920625-1.c	c17	ok	ok	ok	ok	lunit:expr:variadic-argument:59:statement: pts[0], pts[1], pts[2], pts[3] [pts[0] : struct .anon.b0]	
+920625-1.c	c17	ok	ok	ok	ok	inside	
 920710-1.c	c17	ok	ok	ok	ok	inside	
 920711-1.c	c17	ok	ok	ok	ok	inside	
 920721-1.c	c17	ok	ok	ok	ok	inside	
@@ -1179,12 +1179,12 @@ pr44164.c	invalid	-	-	-	-	-	ISO C forbids empty initializer braces before C23 [-
 pr44202-1.c	c17	ok	ok	ok	ok	inside	
 pr44468.c	c17	ok	ok	ok	ok	inside	
 pr44555.c	c17	ok	ok	ok	ok	inside	
-pr44575.c	c17	ok	ok	ok	ok	lunit:expr:variadic-argument:67:statement: a[2], a[2] [a[2] : struct S]	
+pr44575.c	c17	ok	ok	ok	ok	inside	
 pr44683.c	extension	-	-	-	-	-	__builtin_copysign
 pr44828.c	c17	ok	ok	ok	ok	inside	
 pr44852.c	extension	-	-	-	-	-	asm
 pr44858.c	c17	ok	ok	ok	ok	inside	
-pr44942.c	c17	ok	ok	ok	ok	lunit:fun:more-than-8-params:25:	
+pr44942.c	c17	ok	ok	ok	ok	inside	
 pr45034.c	c17	ok	ok	ok	ok	inside	
 pr45070.c	extension	-	-	-	-	-	__attribute__
 pr45262.c	c17	ok	ok	ok	ok	inside	
@@ -1574,9 +1574,9 @@ simd-4.c	extension	-	-	-	-	-	__attribute__ __ev_convert_s64
 simd-5.c	extension	-	-	-	-	-	__attribute__
 simd-6.c	extension	-	-	-	-	-	__attribute__
 ssad-run.c	extension	-	-	-	-	-	__x
-stdarg-1.c	c17	ok	ok	ok	ok	lunit:expr:variadic-argument:169:statement: 14, <lit>, 17, <lit> [<lit> : long double]	
-stdarg-2.c	c17	ok	ok	ok	ok	lunit:expr:variadic-argument:196:statement: 2030, <lit> [<lit> : long double]	
-stdarg-3.c	c17	ok	ok	ok	ok	lunit:expr:variadic-argument:161:statement: a1, a3, a1 [a1 : struct S1]	
+stdarg-1.c	c17	ok	ok	ok	ok	inside	
+stdarg-2.c	c17	ok	ok	ok	ok	inside	
+stdarg-3.c	c17	ok	ok	ok	ok	inside	
 stdarg-4.c	c17	rejected	rejected	rejected	rejected	elab:elab:0:the function 'f1i' is used and has no external definition, only an inline definition (C17 6.7.4p7, 6.9p5) | lunit0: file:prototype line 23	undefined reference to `f1i'
 stkalign.c	extension	-	-	-	-	-	__aligned__ __attribute__ asm
 strcmp-1.c	c17	ok	ok	ok	ok	inside	
@@ -1613,30 +1613,30 @@ unroll-1.c	c17	rejected	rejected	rejected	rejected	elab:elab:0:the function 'f' 
 usad-run.c	extension	-	-	-	-	-	__x
 user-printf.c	extension	-	-	-	-	-	__attribute__
 usmul.c	c17	ok	ok	ok	ok	inside	
-va-arg-1.c	c17	ok	ok	ok	ok	lunit:fun:more-than-8-params:27:	
+va-arg-1.c	c17	ok	ok	ok	ok	inside	
 va-arg-10.c	extension	-	-	-	-	-	__va_copy
 va-arg-11.c	c17	ok	ok	ok	ok	inside	
-va-arg-12.c	c17	ok	ok	ok	ok	lunit:fun:more-than-8-params:28:	
+va-arg-12.c	c17	ok	ok	ok	ok	inside	
 va-arg-13.c	c17	ok	ok	ok	ok	inside	
 va-arg-14.c	c17	ok	ok	ok	ok	inside	
 va-arg-15.c	c17	ok	ok	ok	ok	inside	
 va-arg-16.c	c17	ok	ok	ok	ok	inside	
 va-arg-17.c	c17	ok	ok	ok	ok	inside	
-va-arg-18.c	c17	ok	ok	ok	ok	lunit:fun:more-than-8-params:27:	
+va-arg-18.c	c17	ok	ok	ok	ok	inside	
 va-arg-19.c	c17	ok	ok	ok	ok	inside	
-va-arg-2.c	c17	ok	ok	ok	ok	lunit:fun:more-than-8-params:143:	
+va-arg-2.c	c17	ok	ok	ok	ok	inside	
 va-arg-20.c	c17	ok	ok	ok	ok	inside	
 va-arg-21.c	extension	-	-	-	-	-	__GNUC__ __attribute__ __format__ __printf__
 va-arg-22.c	extension	-	-	-	-	-	typeof
 va-arg-23.c	c17	ok	ok	ok	ok	inside	
-va-arg-24.c	c17	ok	ok	ok	ok	lunit:fun:more-than-8-params:96:	
+va-arg-24.c	c17	ok	ok	ok	ok	inside	
 va-arg-26.c	c17	ok	ok	ok	ok	inside	
 va-arg-4.c	c17	ok	ok	ok	ok	inside	
-va-arg-5.c	c17	ok	ok	ok	ok	lunit:expr:variadic-argument:68:statement: <lit>, <lit>, <lit>, <lit> [<lit> : long double]	
-va-arg-6.c	c17	ok	ok	ok	ok	lunit:expr:variadic-argument:58:statement: 10, 10000000000, 11, <lit>, 12, 13, 20000000000, 14, <lit> [<lit> : long double]	
+va-arg-5.c	c17	ok	ok	ok	ok	inside	
+va-arg-6.c	c17	ok	ok	ok	ok	inside	
 va-arg-7.c	c17	rejected	rejected	rejected	rejected	elab:elab:0:the function 'debug' is used and has no external definition, only an inline definition (C17 6.7.4p7, 6.9p5) | lunit0: file:prototype line 24	undefined reference to `debug'
 va-arg-8.c	c17	rejected	rejected	rejected	rejected	elab:elab:0:the function 'debug' is used and has no external definition, only an inline definition (C17 6.7.4p7, 6.9p5) | lunit0: file:prototype line 24	undefined reference to `debug'
-va-arg-9.c	c17	ok	ok	ok	ok	lunit:fun:more-than-8-params:123:	
+va-arg-9.c	c17	ok	ok	ok	ok	inside	
 va-arg-pack-1.c	extension	-	-	-	-	-	__attribute__ __builtin_va_arg_pack
 va-arg-trap-1.c	c17	ok	ok	ok	ok	inside	
 vfprintf-1.c	invalid	-	-	-	-	-	implicit declaration of function 'vfprintf' [-Wimplicit-function-declaration]

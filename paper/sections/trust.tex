@@ -162,9 +162,10 @@ script & Meta code, unverified. Each has planted faults that it must
   which C17 makes optional, \gtWhyInvalid{} are undefined, and \gtWhyChoice{} want what C17 leaves to the
   implementation, such as arithmetic in exactly 40 bits for a bit-field of that width. We found no wrong code. In the first measurement
   (commit \texttt{\gtFirstCommit}), before we changed anything for these tests, \gtFirstInside{} of the \gtFirstGood{} were in the proved fragment. They showed four gaps, among
-  them \lean{const static}, with the storage class behind another specifier. With these closed it is \gtInside{}
-  (commit \texttt{\gtCommit}), which is no longer a blind measurement. Most of the \gtOutside{} outside call functions with a variable
-  number of arguments in ways that the proofs do not cover, or functions defined in the old style with arguments of another type.
+  them \lean{const static}, with the storage class behind another specifier. With these closed, and with proofs for more kinds of
+  arguments for an ellipsis, it is \gtInside{} (commit \texttt{\gtCommit}), which is no longer a blind measurement. Most of the
+  \gtOutside{} outside call a function that is defined in the old style with an argument of another type; the others use wide string
+  literals or pass more arguments than a definition has parameters.
 \item \emph{Differential tests of layout} (\lean{scripts/difftest-static.sh}):
   sizes, alignments and offsets against clang for both targets.
 \item \emph{Bare-metal runs}: the programs of \lean{tests/Device} write
@@ -339,7 +340,9 @@ before the prototype that converts its arguments as if the prototype were visibl
 the prototype too early where it is used as a value, §6.2.7p4), four in the steps that the torture tests of GCC led to
 (a storage class that is ignored behind another specifier, §6.7.1, an old-style definition accepted after a prototype with
 which it is not compatible, §6.7.6.3p15, a member that takes a variable number of arguments because a member of another
-structure with its name does, §6.2.3p1, and a compound literal that names the variable it initializes and gets the one outside, §6.2.1p7), the parameters of a function packed in one unit of a program with several,
+structure with its name does, §6.2.3p1, and a compound literal that names the variable it initializes and gets the one outside, §6.2.1p7), three in the
+arguments for an ellipsis (the first one lost when the parameters are packed in a structure, a \lean{long double} that is not
+aligned, §6.2.8p1, and an argument of more than eight bytes that shares memory with the next, §6.5.2.2p7), the parameters of a function packed in one unit of a program with several,
 which then does not link, a rewrite that forgets the object for the value of an
 assignment to a bit-field, two wrong choices of the object that keeps an address
 during an assignment, after which a valid program has no value, two bit-fields in one byte taken for one object, which

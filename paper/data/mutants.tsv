@@ -10,7 +10,7 @@
 # without a mutant too) and `random` (stopped at the time limit) among the suites that caught it. The
 # script now asks for a baseline and takes a time limit for no result. Rows recorded before may have
 # the same fault in this column; no row is known to have no true catch beside it.
-#@ cd5c8216	2027-01-02
+#@ 6d8cba25	2027-01-02
 # mutant	kind	proofs	where	proof s	tests	first	test s	changed
 sub-swap	elaborator	caught	safecc/Front/Sem/ElabInt.lean:elab_int	22	unit,run,random,heldout,surface	unit: safecc_tests/FpHelpers.lean:40	660	-
 conv-drop	elaborator	caught	safecc/Front/Sem/ElabAssign.lean:convertTo_int	70	unit,run,random,heldout,surface	unit: safecc_tests/Link.lean:177	505	-
@@ -201,3 +201,6 @@ spec-order-storage	spec	survived	-	777	unit,run	unit: safecc_tests/Surface.lean:
 spec-old-after-prototype	spec	survived	-	772	unit,run	unit: safecc_tests/Elab.lean:643	1243	-
 spec-member-ellipsis	spec	survived	-	773	unit	unit: safecc_tests/Surface.lean:356	1322	-
 spec-literal-own-name	spec	survived	-	768	unit	unit: safecc_tests/Surface.lean:372	1322	-
+spec-slot-align	spec	survived	-	960	unit,run	unit: safecc_tests/Elab.lean:557	723	-
+spec-slot-size	spec	survived	-	964	unit,run,surface	unit: safecc_tests/Elab.lean:557	723	-
+spec-pack-ellipsis	spec	survived	-	774	unit,run	unit: safecc_tests/Elab.lean:446	828	-

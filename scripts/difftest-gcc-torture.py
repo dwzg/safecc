@@ -238,7 +238,7 @@ def main():
             continue
         n += 1
         good += r[4:6] == ["ok", "ok"]
-        inside += r[6] == "inside"
+        inside += r[4:6] == ["ok", "ok"] and r[6] == "inside"
         verdict = r[4] if r[4] == r[5] else f"{r[4]}, {r[5]}"
         if verdict != known.pop(r[0], "ok"):
             print(f"gcc-torture FAIL {r[0]}: {verdict} {r[7]}")
@@ -247,7 +247,7 @@ def main():
         print("gcc-torture FAIL listed and not there:", *known)
         bad = True
     print(f"gcc-torture {len(rows)} programs, {n} of C17 that gcc runs as expected, "
-          f"{good} as expected with safecc on both targets, {inside} in the proved fragment")
+          f"{good} as expected with safecc on both targets, {inside} of these in the proved fragment")
     sys.exit(bad)
 
 
