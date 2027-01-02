@@ -4,7 +4,11 @@
    prefix have elements of other types. */
 typedef int wc;
 typedef unsigned short c16;
+#ifdef __CHAR32_TYPE__   /* unsigned long in a gcc for bare machines on RV32 */
+typedef __CHAR32_TYPE__ c32;
+#else
 typedef unsigned int c32;
+#endif
 static const wc *names[] = { L"zero", L"one", L"" };
 static const c16 *half = u"ab";
 static int len(const wc *s) { int n = 0; while (*s++) n++; return n; }
