@@ -7532,11 +7532,13 @@ kind: def
 universes: []
 axioms: propext
 type-digest: 2a4bdb93700cd21e660126549800283a4f6d392a3d8fcf9084b3e3e7cb15d438
-body-digest: f8d6d3cbc5954d09176ac2dac1f39f9c430ea158254e06f39134f7d2dbfce606
+body-digest: 9711a62b5f6cd6f853625880d95800b17c1affe687a7ad412bb217a4fbb51e61
 type:
     safecc.Front.Ast.TransUnit → safecc.Front.Ast.TransUnit
 body:
-    fun (tu : safecc.Front.Ast.TransUnit) => List.map safecc.Front.Ast.strDecl (safecc.Front.Ast.unitStrs tu)
+    fun (tu : safecc.Front.Ast.TransUnit) =>
+      List.map (fun (s : Prod safecc.C.IntKind (List Nat)) => safecc.Front.Ast.strDecl s.fst s.snd)
+        (safecc.Front.Ast.unitStrs tu)
 
 ## safecc.Front.Ast.nameUnit
 kind: def

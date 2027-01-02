@@ -825,9 +825,9 @@ integer or pointer (`testTy`), and the result an `int` (§6.5.3.3p1, p5,
 fragment that is not a bit-field, of the type of the expression, and
 `sizeof` and `_Alignof` of a type name of the fragment, of a complete
 type, are values of type `size_t` (§6.5.3.4p1, p2, p5, `szCl`). A
-character string literal designates the array of its characters
+string literal designates the array of its characters
 (§6.4.5p6) that the translation unit declares for it (`Ast.strDecls`,
-named `Elab.strName`), an lvalue of the type `char [N]`, not
+named `Elab.strName`), an lvalue of the type `char [N]`, or of the type of its prefix, not
 `const`-qualified (§6.4.5p6), though the array is: modifying it is
 undefined (§6.4.5p7), and the store fails. An identifier that denotes a
 function, a function designator, is converted to a value, the pointer
@@ -882,8 +882,8 @@ def qty : Ast.Expr → Option Cl
           some (.rv (.pointer {} (.function r ps v)))
         else none
       | _ => none
-  | .string (.str .char vs) =>
-    match σ.ids (Elab.strName vs) with
+  | .string (.str k vs) =>
+    match σ.ids (Elab.strName k vs) with
     | some (.obj t _ _) => if objTy σ.tags t then some (.lv t {}) else none
     | _ => none
   | .paren e => qty e
@@ -1333,12 +1333,11 @@ theorem qty_ident_lv {x : String} {t : CType} {q : Qual} (h : qty dm σ (.ident 
   | false => rfl
   | true => cases (qty_reserved dm σ hr h).1
 
-/-- A string literal of the fragment is a character string literal
-(§6.4.5p3, p6). -/
+/-- A string literal of the fragment has its elements (§6.4.5p3, p6). -/
 theorem qty_string {tk : Token} {c : Cl} (h : qty dm σ (.string tk) = some c) :
-    ∃ vs, tk = .str .char vs := by
+    ∃ k vs, tk = .str k vs := by
   cases tk with
-  | str k vs => cases k <;> first | exact ⟨vs, rfl⟩ | simp [qty] at h
+  | str k vs => exact ⟨k, vs, rfl⟩
   | _ => simp [qty] at h
 
 /-- The bit-field that `E.f` (`arrow` false) or `E->f` (`arrow` true)
@@ -1422,8 +1421,8 @@ def qrun (m : Mem) : Ast.Expr → Except Err (SV × Mem × BFoot)
       | some p => pure (.ptr p, m, {})
       | none => throw (.ub .notAFunction)
     | _ => pure (.int 0, m, {})
-  | .string (.str .char vs) =>
-    match σ.ids (Elab.strName vs) with
+  | .string (.str k vs) =>
+    match σ.ids (Elab.strName k vs) with
     | some (.obj _ _ p) => pure (.ptr p, m, {})
     | _ => pure (.int 0, m, {})
   | .paren e => qrun m e

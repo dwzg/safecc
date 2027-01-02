@@ -1717,11 +1717,11 @@ def lcrun (ptrs : String → Pointer) (tab : String → Option (Nat × Nat)) (σ
     -- a function designator: the pointer to the function (§6.3.2.1p4)
     | some (.fn g _ _ _) => some (.fn g)
     | _ => none
-  | .string (.str .char vs) =>
-    match σ.ids (Elab.strName vs) with
+  | .string (.str k vs) =>
+    match σ.ids (Elab.strName k vs) with
     | some (.obj _ _ p) =>
-      if p = ptrs (Elab.strName vs) ∧ (tab (Elab.strName vs)).isSome then
-        some (.obj (Elab.strName vs) 0)
+      if p = ptrs (Elab.strName k vs) ∧ (tab (Elab.strName k vs)).isSome then
+        some (.obj (Elab.strName k vs) 0)
       else none
     | _ => none
   | .paren e => lcrun ptrs tab σ e

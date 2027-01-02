@@ -4373,7 +4373,7 @@ theorem qty_wf : ∀ (e : Ast.Expr) {c : Cl}, qty dm σ e = some c → c.WFx σ.
     repeat' split at h
     all_goals first | (cases h; done) | (cases h; exact objTy_argsTy σ.tags)
   | .string tk, c, h => by
-    obtain ⟨vs, rfl⟩ := qty_string dm σ h
+    obtain ⟨k, vs, rfl⟩ := qty_string dm σ h
     simp only [qty] at h
     repeat' split at h
     all_goals first | (cases h; done) | (cases h; exact Cl.WF.x (c := .lv _ _) ⟨‹_›, rfl⟩)

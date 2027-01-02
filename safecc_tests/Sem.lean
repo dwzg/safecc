@@ -3998,8 +3998,11 @@ def bothReject (src : String) : Bool := lunitOf src == none && !elabOk src
   int main(void) { return names[1][0] + (names[0] == names[2]); }" == some 100
 #guard lunitOf "const char *g = \"abc\" + 1; int main(void) { return *g; }" == some ["main"]
 #guard coreRun "const char *g = \"abc\" + 1; int main(void) { return *g; }" == some 98
--- still outside: a wide string literal
-#guard lunitOf "int main(void) { return L\"ab\"[0]; }" == none
+-- string literals with a prefix: the element type is part of the name of the array, as one with the same
+-- characters and another prefix has other elements (§6.4.5p6)
+#guard coreRun "int main(void) { return L\"ab\"[0]; }" == some 97
+#guard lunitOf "int main(void) { return L\"ab\"[0]; }" == some ["main"]
+#guard coreRun "const int *g = L\"abc\" + 1; const char *h = \"abc\"; int main(void) { return *g + (u\"abc\"[2] - h[2]) + sizeof U\"abc\"; }" == some 114
 
 
 /-! ## Objects of blocks with static storage duration (§6.2.4p3, §6.7.1) -/
@@ -7023,6 +7026,7 @@ One construct in each program, which exits with 0. They were chosen to look for 
 what is covered. The first list is of the fragment. -/
 
 def everyday : List String := [
+  "#include <stddef.h>\nint main(void) { const wchar_t *s = L\"ab\"; return s[1] != 98; }",
   -- `long double` and large structures for `...`
   "#include <stdarg.h>\nstatic int f(int n, ...) { va_list a; va_start(a, n); int x = va_arg(a, int); va_end(a); return x; } struct p { int x[9]; }; int main(void) { struct p q = {{1, 2}}; return f(1, 0, q); }",
   "#include <stdarg.h>\nstatic int f(int n, ...) { va_list a; va_start(a, n); long double x = va_arg(a, long double); va_end(a); return (int)x; } int main(void) { return f(1, 2.0L) - 2; }",
@@ -7118,10 +7122,9 @@ def everydayOut : List (String × List String) := [
   ("tags defined in expressions", [
     "struct s { int a; } *p = &(struct s){ 9 }; int main(void) { return p->a - 9; }",
     "int main(void) { return (int)sizeof(struct s { int a; }) - 4; }"]),
-  ("a volatile `long double` with an initializer in a block, a volatile bit-field, and wide string literals", [
+  ("a volatile `long double` with an initializer in a block, and a volatile bit-field", [
     "struct s { volatile unsigned a : 3; }; int main(void) { struct s s = {0}; s.a += 1.5; return s.a - 1; }",
-    "int main(void) { volatile long double g = 1.5L; return g != 1.5L; }",
-    "#include <stddef.h>\nint main(void) { const wchar_t *s = L\"ab\"; return s[1] != 98; }"]),
+    "int main(void) { volatile long double g = 1.5L; return g != 1.5L; }"]),
   ("functions that get a prototype later and are more than called before", [
     "int f(); int g(void) { int (*p)() = f; return p(0); } int f(int x) { return x; } int main(void) { return g(); }",
     "int f(); int g(int f) { return f; } int f(int x) { return x; } int main(void) { return f(g(0)); }"])]

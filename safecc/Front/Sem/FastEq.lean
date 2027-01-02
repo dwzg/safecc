@@ -1303,13 +1303,10 @@ theorem qrun_eq (hc : CallsEq c σ.call) : ∀ (e : Ast.Expr) (m : FMem),
   | .string t, m => by
     cases t with
     | str k vs =>
-      cases k with
-      | char =>
-        simp only [qrun, Sem.qrun]
-        cases σ.ids (Elab.strName vs) with
-        | none => rfl
-        | some d => cases d <;> rfl
-      | _ => simp only [qrun, Sem.qrun] <;> rfl
+      simp only [qrun, Sem.qrun]
+      cases σ.ids (Elab.strName k vs) with
+      | none => rfl
+      | some d => cases d <;> rfl
     | _ => simp only [qrun, Sem.qrun] <;> rfl
   | .paren e, m => by simp only [qrun, Sem.qrun]; exact qrun_eq hc e m
   | .unary op e, m => by

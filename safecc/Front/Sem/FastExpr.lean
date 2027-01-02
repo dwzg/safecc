@@ -1111,8 +1111,8 @@ def qrun (m : FMem) : Ast.Expr → Except Err (SV × FMem × BFoot)
       | some p => pure (.ptr p, m, {})
       | none => throw (.ub .notAFunction)
     | _ => pure (.int 0, m, {})
-  | .string (.str .char vs) =>
-    match σ.ids (Elab.strName vs) with
+  | .string (.str k vs) =>
+    match σ.ids (Elab.strName k vs) with
     | some (.obj _ _ p) => pure (.ptr p, m, {})
     | _ => pure (.int 0, m, {})
   | .paren e => qrun m e

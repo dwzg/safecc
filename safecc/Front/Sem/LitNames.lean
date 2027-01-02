@@ -59,10 +59,10 @@ theorem isLitName_ident {x : String} (h : x.toList.head? ≠ some '.') : Elab.is
 
 /-- No array of a string literal (§6.4.5p6) has the name of the object of
 a compound literal: else a literal would designate the array. -/
-theorem strName_ne_litName (vs : List Nat) (n : Nat) : Elab.strName vs ≠ Elab.litName n := by
+theorem strName_ne_litName (k : safecc.C.IntKind) (vs : List Nat) (n : Nat) : Elab.strName k vs ≠ Elab.litName n := by
   intro h
   have h := congrArg String.toList h
-  rw [Elab.strName, String.toList_append, litName_toList] at h
+  rw [Elab.strName, String.toList_append, String.toList_append, litName_toList] at h
   have e1 : ".lit".toList = ['.', 'l', 'i', 't'] := by decide
   rw [e1] at h
   simp at h

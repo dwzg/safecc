@@ -244,13 +244,13 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
         · cases ht
       | tdef _ _ => simp [hσ] at ht
   | .string tk, n + 1, s, c, v, s', ha, ht, he => by
-    obtain ⟨vs, rfl⟩ := qty_string dm σ ht
+    obtain ⟨k, vs, rfl⟩ := qty_string dm σ ht
     refine Or.inl ?_
     simp only [qty] at ht
     rw [elabExpr] at he
     simp only [lookupId] at he
     el_simp at he
-    cases hσ : σ.ids (Elab.strName vs) with
+    cases hσ : σ.ids (Elab.strName k vs) with
     | none => simp [hσ] at ht
     | some d =>
       cases d with

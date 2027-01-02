@@ -743,7 +743,7 @@ tests/Run/specifier_order.c	inside	inside	0
 tests/Run/static_bits_wide.c	inside	inside	0	
 tests/Run/static_bits.c	inside	inside	0	
 tests/Run/static_function_cast.c	inside	inside	0	
-tests/Run/string_prefix.c	lunit	expr:string-literal	5	condition: "…"
+tests/Run/string_prefix.c	inside	inside	0	
 tests/Run/strings.c	inside	inside	0	
 tests/Run/struct_copies.c	inside	inside	0	
 tests/Run/struct_no_value.c	inside	inside	0	
@@ -848,6 +848,7 @@ tests/Run/ub/uninit.c	inside	inside	0
 tests/Run/ub/va_arg_end.c	inside	inside	0	
 tests/Run/ub/va_arg_none.c	inside	inside	0	
 tests/Run/ub/va_arg_type.c	inside	inside	0	
+tests/Run/ub/wide_literal_store.c	inside	inside	0	
 tests/Run/unassigned_paths.c	inside	inside	0	
 tests/Run/untagged_declarators.c	inside	inside	0	
 tests/Run/va_skipped.c	inside	inside	0	
@@ -879,6 +880,7 @@ tests/Run/volatile_wide.c	inside	inside	0
 tests/Run/volatile.c	inside	inside	0	
 tests/Run/wide_element_assign.c	inside	inside	0	
 tests/Run/wide_forms.c	inside	inside	0	
+tests/Run/wide_literals.c	inside	inside	0	
 tests/Run/wide_numbers.c	inside	inside	0	
 tests/Run/wide_once.c	inside	inside	0	
 tests/Run/wide_ops.c	inside	inside	0	

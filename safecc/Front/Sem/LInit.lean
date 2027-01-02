@@ -510,14 +510,14 @@ theorem lcrun_ok (hs : PSane dm) {m : Mem} (hm : LMemOk dm ptrs tab fns m) (hf :
       obtain ⟨p, hp⟩ := fnAtFrom_of 0 ha hk
       exact ⟨.ptr p, by simp only [qrun, hr, Bool.false_eq_true, ↓reduceIte, hx, fnAt, hp]; rfl, p, rfl⟩
   | .string tk, w, h => by
-    obtain ⟨vs, rfl⟩ : ∃ vs, tk = .str .char vs := by
+    obtain ⟨k, vs, rfl⟩ : ∃ k vs, tk = .str k vs := by
       cases tk with
-      | str k vs => cases k <;> first | exact ⟨vs, rfl⟩ | simp [lcrun] at h
+      | str k vs => exact ⟨k, vs, rfl⟩
       | _ => simp [lcrun] at h
     simp only [lcrun] at h
-    rcases hx : σ.ids (Elab.strName vs) with _ | ⟨t, c, p⟩ | v | _ | _ <;>
+    rcases hx : σ.ids (Elab.strName k vs) with _ | ⟨t, c, p⟩ | v | _ | _ <;>
       simp only [hx, reduceCtorEq] at h
-    by_cases hc : p = ptrs (Elab.strName vs) ∧ (tab (Elab.strName vs)).isSome = true
+    by_cases hc : p = ptrs (Elab.strName k vs) ∧ (tab (Elab.strName k vs)).isSome = true
     · simp only [hc, and_self, ↓reduceIte, Option.some.injEq] at h
       subst h
       obtain ⟨rfl, hs⟩ := hc

@@ -10,7 +10,7 @@
 # without a mutant too) and `random` (stopped at the time limit) among the suites that caught it. The
 # script now asks for a baseline and takes a time limit for no result. Rows recorded before may have
 # the same fault in this column; no row is known to have no true catch beside it.
-#@ 6d8cba25	2027-01-02
+#@ bff92467	2027-01-02
 # mutant	kind	proofs	where	proof s	tests	first	test s	changed
 sub-swap	elaborator	caught	safecc/Front/Sem/ElabInt.lean:elab_int	22	unit,run,random,heldout,surface	unit: safecc_tests/FpHelpers.lean:40	660	-
 conv-drop	elaborator	caught	safecc/Front/Sem/ElabAssign.lean:convertTo_int	70	unit,run,random,heldout,surface	unit: safecc_tests/Link.lean:177	505	-
@@ -155,7 +155,7 @@ spec-device-history	spec	caught	safecc/Front/Sem/ElabPEffBase.lean:volatileLoad_
 spec-device-write	spec	caught	safecc/Front/Sem/ElabVol.lean:volatileStore_ok	98	unit,run	unit: safecc_tests/Surface.lean:146	1577	-
 spec-region-end	spec	caught	safecc/C/Events.lean:Paged.off	14	unit,run	unit: safecc_tests/Surface.lean:179	1444	-
 spec-region-two	spec	caught	safecc/C/Memory.lean:oneRegion_page	3	unit	unit: safecc_tests/Surface.lean:179	1553	-
-spec-old-argument	spec	caught	safecc/Front/Sem/ElabPEffBase.lean:argsOf_qargsB	55	unit,surface	unit: safecc_tests/Sem.lean:5046	1593	-
+spec-old-argument	spec	caught	safecc/Front/Sem/ElabPEffBase.lean:argsOf_qargsB	56	unit,surface	unit: safecc_tests/Sem.lean:5063	1352	-
 spec-offset-past	spec	survived	-	855	unit	unit: safecc_tests/Sem.lean:5091	1594	-
 spec-idle-used	spec	survived	-	718	unit,run	unit: safecc_tests/FpHelpers.lean:193	1046	-
 spec-later-between	spec	survived	-	702	unit,run	unit: safecc_tests/Sem.lean:6522	1130	-
@@ -204,3 +204,4 @@ spec-literal-own-name	spec	survived	-	768	unit	unit: safecc_tests/Surface.lean:3
 spec-slot-align	spec	survived	-	960	unit,run	unit: safecc_tests/Elab.lean:557	723	-
 spec-slot-size	spec	survived	-	964	unit,run,surface	unit: safecc_tests/Elab.lean:557	723	-
 spec-pack-ellipsis	spec	survived	-	774	unit,run	unit: safecc_tests/Elab.lean:446	828	-
+spec-old-sign	spec	caught	safecc/Front/Sem/ElabPEffBase.lean:QRes.argSign	59	unit,surface	unit: safecc_tests/Sem.lean:6534	1352	-

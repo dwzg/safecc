@@ -921,6 +921,14 @@ edit safecc/Front/Sem/PBase.lean
 -  if o && Elab.oldSign t vt && !Elab.oldBoth dm t vt w.toInt then .error .callMismatch else .ok (argConv dm t w)
 +  .ok (argConv dm t w)
 
+mutant spec-string-kind
+kind spec
+what string literals with the same characters get one array, with the element type of one of them (§6.4.5p6)
+follow the elaborator and the semantics share `strName`
+edit safecc/Front/Elab/Basic.lean
+-  ".lit" ++ (if k == .char then "" else "." ++ String.join (kindSpecs k)) ++ String.join (vs.map fun v => "." ++ toString v)
++  ".lit" ++ (if k == .char then "" else "") ++ String.join (vs.map fun v => "." ++ toString v)
+
 mutant spec-offset-past
 kind spec
 what offsetof takes the element after the last one of an array (§7.19p3)

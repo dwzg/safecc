@@ -163,9 +163,11 @@ script & Meta code, unverified. Each has planted faults that it must
   implementation, such as arithmetic in exactly 40 bits for a bit-field of that width. We found no wrong code. In the first measurement
   (commit \texttt{\gtFirstCommit}), before we changed anything for these tests, \gtFirstInside{} of the \gtFirstGood{} were in the proved fragment. They showed four gaps, among
   them \lean{const static}, with the storage class behind another specifier. With these closed, and with proofs for more kinds of
-  arguments for an ellipsis, it is \gtInside{} (commit \texttt{\gtCommit}), which is no longer a blind measurement. Most of the
-  \gtOutside{} outside call a function that is defined in the old style with an argument of another type; the others use wide string
-  literals or pass more arguments than a definition has parameters.
+  arguments for an ellipsis, for arguments of functions without a prototype that differ from the parameter only in the sign, and for
+  string literals with a prefix, it is \gtInside{} (commit \texttt{\gtCommit}), which is no longer a blind measurement. The
+  \gtOutside{} outside call a function that is defined in the old style with a pointer to another type, or with more arguments than
+  it has parameters, which is undefined (§6.5.2.2p6). Nor is every program inside defined: at least three overflow
+  an \lean{int} or pass a value that the type of the parameter does not have, which the surface semantics reports.
 \item \emph{Differential tests of layout} (\lean{scripts/difftest-static.sh}):
   sizes, alignments and offsets against clang for both targets.
 \item \emph{Bare-metal runs}: the programs of \lean{tests/Device} write

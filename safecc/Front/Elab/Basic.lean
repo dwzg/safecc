@@ -458,14 +458,29 @@ def localNameFast (x : String) : E Ident := do
   unfold localName localNameFast
   simp only [St.freshLocal_eq]
 
-/-- The name of the array of the character string literal whose
-characters have the values `vs` (§6.4.5p6): the elaborator declares one
+/-- The type specifiers of the integer type `k` (§6.7.2p2). -/
+def kindSpecs : IntKind → List String
+  | .bool => ["_Bool"]
+  | .char => ["char"]
+  | .schar => ["signed", "char"]
+  | .uchar => ["unsigned", "char"]
+  | .short => ["short"]
+  | .ushort => ["unsigned", "short"]
+  | .int => ["int"]
+  | .uint => ["unsigned", "int"]
+  | .long => ["long"]
+  | .ulong => ["unsigned", "long"]
+  | .llong => ["long", "long"]
+  | .ullong => ["unsigned", "long", "long"]
+
+/-- The name of the array of the string literal whose elements have the type `k` and the
+values `vs` (§6.4.5p6), where the name of a character string literal does not say the type: the elaborator declares one
 such array for each literal of a translation unit before its
 declarations (`Ast.strDecls`), and a literal designates it. Identical
 literals designate the same array, which §6.4.5p7 permits. Its name has
 a `.`, so no identifier of the source is that name (§6.4.2.1). -/
-def strName (vs : List Nat) : String :=
-  ".lit" ++ String.join (vs.map fun v => "." ++ toString v)
+def strName (k : IntKind) (vs : List Nat) : String :=
+  ".lit" ++ (if k == .char then "" else "." ++ String.join (kindSpecs k)) ++ String.join (vs.map fun v => "." ++ toString v)
 
 /-- The name in the core program of the object with static storage
 duration that a block declares with the identifier `x` (§6.2.4p3,
