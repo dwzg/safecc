@@ -878,6 +878,7 @@ tests/Run/volatile_struct.c	inside	inside	0
 tests/Run/volatile_update.c	inside	inside	0	
 tests/Run/volatile_wide.c	inside	inside	0	
 tests/Run/volatile.c	inside	inside	0	
+tests/Run/wide_division_estimates.c	inside	inside	0	
 tests/Run/wide_element_assign.c	inside	inside	0	
 tests/Run/wide_forms.c	inside	inside	0	
 tests/Run/wide_literals.c	inside	inside	0	

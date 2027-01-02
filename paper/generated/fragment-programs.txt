@@ -503,6 +503,7 @@ tests/Run/volatile_struct.c
 tests/Run/volatile_update.c
 tests/Run/volatile_wide.c
 tests/Run/volatile.c
+tests/Run/wide_division_estimates.c
 tests/Run/wide_element_assign.c
 tests/Run/wide_forms.c
 tests/Run/wide_literals.c
