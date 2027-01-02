@@ -50,6 +50,7 @@ tests/Run/dim_address.c	lunit	fundef:declarator	5	static int whole
 tests/Run/dim_later.c	inside	inside	0	
 tests/Run/discarded_no_value.c	inside	inside	0	
 tests/Run/division_words.c	inside	inside	0	
+tests/Run/double_normal.c	inside	inside	0	
 tests/Run/else_nearest.c	inside	inside	0	
 tests/Run/empty_lists.c	inside	inside	0	
 tests/Run/empty_string_literals.c	inside	inside	0	
