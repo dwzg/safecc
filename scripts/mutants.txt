@@ -427,6 +427,13 @@ edit safecc/Front/Wide/Core.lean
 -        (.binop .shr .uint (.load (.int .uint) (.var "mid")) (.intConst .int 16))) (.binop .mul
 +        (.intConst .uint 0)) (.binop .mul
 
+mutant wide-div-estimate
+kind backend
+what the division of 64-bit integers on RV32 estimates with the high word of the divisor, without 1 more: too large
+edit safecc/Front/Wide/Core.lean
+-               "r1")) (.binop .add .uint (.load (.int .uint) (.var "y")) (.intConst .uint 1)))
++               "r1")) (.binop .add .uint (.load (.int .uint) (.var "y")) (.intConst .uint 0)))
+
 mutant wide-rsub
 kind backend
 what x -= y with a 64-bit x on RV32 computes y - x

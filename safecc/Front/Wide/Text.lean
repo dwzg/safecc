@@ -63,28 +63,33 @@ def helpers : List (String × String) := [
   ("les", "static int __safecc_ll_les(L a, L b) { return !__safecc_ll_lts(b, a); }"),
   ("gts", "static int __safecc_ll_gts(L a, L b) { return __safecc_ll_lts(b, a); }"),
   ("ges", "static int __safecc_ll_ges(L a, L b) { return !__safecc_ll_lts(a, b); }"),
-  -- the quotient: one division of the machine when both operands fit a
-  -- word, and otherwise one bit at a time, which moves from the low end
-  -- of the dividend `b:a` into its place as the dividend moves out to the
-  -- remainder `r1:r0`. If the high word of the dividend is below the
-  -- divisor, it is the remainder after 32 bits
+  -- the quotient `b:a`. While the remainder `r1:r0` is not below the divisor `y:x`, `e` times the divisor is taken
+  -- off it, where `e` is a quotient of the machine from the high words that is never too large: the divisor is below
+  -- `(y + 1) * 2^32`, and below `(x1 + 1) * 2^16` if `y` is 0. Then the high word of the quotient is a division of
+  -- words before the loop, and with a divisor below `2^16` the low one is two of them
   ("divu", "static L __safecc_ll_divu(L n, L d) {\n\
-     int z = d.hi || n.hi < d.lo;\n\
-     unsigned r0 = z ? n.hi : 0u, r1 = 0u, a = z ? 0u : n.lo, b = z ? n.lo : n.hi, x = d.lo, y = d.hi, c;\n\
-     int i = z ? 32 : 64;\n\
+     unsigned r0 = n.lo, r1 = n.hi, x = d.lo, y = d.hi, x0 = x & 0xffffu, x1 = x >> 16;\n\
+     unsigned a = 0u, b = 0u, e, e0, e1, s, t, u;\n\
      L q;\n\
-     if (n.hi == 0 && y == 0 && x != 0) { q.lo = n.lo / x; q.hi = 0; return q; }\n\
-     for (; i > 0; i--) {\n\
-       c = r1 >> 31;\n\
-       r1 = (r1 << 1) | (r0 >> 31);\n\
-       r0 = (r0 << 1) | (b >> 31);\n\
-       b = (b << 1) | (a >> 31);\n\
-       a = a << 1;\n\
-       if (c || r1 > y || (r1 == y && r0 >= x)) {\n\
-         r1 = r1 - y - (r0 < x);\n\
-         r0 = r0 - x;\n\
-         a = a | 1u;\n\
+     if (y == 0) {\n\
+       if (r1 == 0) { q.lo = r0 / x; q.hi = 0u; return q; }\n\
+       b = r1 / x;\n\
+       r1 = r1 % x;\n\
+       if (x1 == 0) {\n\
+         t = (r1 << 16) | (r0 >> 16);\n\
+         u = ((t % x) << 16) | (r0 & 0xffffu);\n\
+         q.lo = ((t / x) << 16) | (u / x); q.hi = b; return q;\n\
        }\n\
+     }\n\
+     for (; r1 > y || (r1 == y && r0 >= x); a += e) {\n\
+       if (y != 0) e = r1 > y ? r1 / (y + 1u) : 1u;\n\
+       else e = r1 == 0 ? r0 / x : r1 > x1 ? (r1 / (x1 + 1u)) << 16 : ((r1 << 16) | (r0 >> 16)) / (x1 + 1u);\n\
+       e0 = e & 0xffffu; e1 = e >> 16;\n\
+       s = e0 * x1; t = e1 * x0; u = (e0 * x0 >> 16) + (s & 0xffffu) + (t & 0xffffu);\n\
+       s = e1 * x1 + (s >> 16) + (t >> 16) + (u >> 16);\n\
+       t = e * x;\n\
+       r1 = r1 - s - e * y - (r0 < t);\n\
+       r0 = r0 - t;\n\
      }\n\
      q.lo = a; q.hi = b;\n\
      return q; }"),

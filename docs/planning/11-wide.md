@@ -212,6 +212,14 @@ The translation is a pure function on expressions.
 * **Volatile accesses** are calls of `vld(&e)` and `vst(&l, r)`.
 * **Division** has no pointer parameter any more: the remainder is
   `a - a / b * b`.
+  `divu` keeps `n = q * d + r` and takes `e * d` off the remainder, where
+  the estimate `e` is a quotient of two words that the machine computes and
+  that is never too large: the high word of `r` divided by the one of `d`
+  plus 1. So the proof needs `1 <= e` and `e * d <= r` only (`div_turn`,
+  `divu_ok`). A divisor of `double`'s 53 bits takes one or two turns, and a
+  divisor just above `2^32` up to 33 (measured). With a divisor of one word
+  the high word of the quotient is a division of the machine; the low one is
+  two of them below `2^16`, and estimates from `d >> 16` above.
 
 ## The lowering with checks at run time
 

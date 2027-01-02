@@ -538,150 +538,252 @@ theorem mul_ok : FnOk F Core.mul (binS S (fun _ _ => True) fun x y => pr (x * y 
 theorem F_sub : F "__safecc_ll_sub" = some (binS S (fun _ _ => True) fun x y =>
     pr ((x + 18446744073709551616 - y) % 18446744073709551616)) := rfl
 
-/-- The object of a number below `2^64`. -/
-def cp (x : Nat) : Cell := .l (some (x % 4294967296)) (some (x / 4294967296))
-
-/-- The remainder `R` and the quotient `Q / 2^k` of `x` by `y` when `k` bits
-of the dividend are left. -/
-def DivInv (x y k R Q : Nat) : Prop := R = x / 2 ^ k % y ∧ Q = x / 2 ^ k / y * 2 ^ k
-
-/-- What the loop of `divu` keeps then: the remainder, and in `N` the bits
-that are left, at the high end, and the quotient. -/
-def DivN (x y k R N : Nat) : Prop := R = x / 2 ^ k % y ∧ N = x % 2 ^ k * 2 ^ (64 - k) + x / 2 ^ k / y
-
-/-- The objects of `divu` then. -/
-def divSt (a b c d : Nat) (z : Int) (k R N : Nat) (o : Option Nat) : Store :=
-  [("q", .l none none), ("i", .i (some (k : Int))), ("c", .u o), ("y", .u (some d)), ("x", .u (some c)),
-   ("b", .u (some (N / 4294967296))), ("a", .u (some (N % 4294967296))), ("r1", .u (some (R / 4294967296))),
-   ("r0", .u (some (R % 4294967296))), ("z", .i (some z)), ("d", .l (some c) (some d)), ("n", .l (some a) (some b))]
-
-/-- One more bit `x / 2^j % 2` of the dividend. -/
-theorem div_step {x y j R Q : Nat} (hy : 0 < y) (h : DivInv x y (j + 1) R Q) :
-    R < y ∧ (y ≤ 2 * R + x / 2 ^ j % 2 → DivInv x y j (2 * R + x / 2 ^ j % 2 - y) (Q + 2 ^ j)) ∧
-      (2 * R + x / 2 ^ j % 2 < y → DivInv x y j (2 * R + x / 2 ^ j % 2) Q) := by
-  obtain ⟨rfl, rfl⟩ := h
-  have e : x / 2 ^ (j + 1) = x / 2 ^ j / 2 := by rw [Nat.pow_succ, Nat.div_div_eq_div_mul]
-  unfold DivInv
-  rw [e, Nat.pow_succ]
-  generalize x / 2 ^ j = X
-  generalize 2 ^ j = P
-  have h1 := Nat.div_add_mod (X / 2) y
-  have hlt := Nat.mod_lt (X / 2) hy
-  generalize X / 2 / y = q at *
-  generalize X / 2 % y = r at *
-  have hX : X = y * (2 * q) + (2 * r + X % 2) := by
-    rw [Nat.mul_left_comm]; omega
-  refine ⟨hlt, fun hle => ?_, fun hle => ?_⟩
-  · have hX' : X = (2 * r + X % 2 - y) + y * (2 * q + 1) := by
-      rw [Nat.mul_add, Nat.mul_one]; omega
-    have hl : 2 * r + X % 2 - y < y := by omega
-    generalize 2 * r + X % 2 - y = r' at *
-    refine ⟨?_, ?_⟩
-    · rw [hX', Nat.add_mul_mod_self_left, Nat.mod_eq_of_lt hl]
-    · rw [hX', Nat.add_mul_div_left _ _ hy, Nat.div_eq_of_lt hl, Nat.zero_add, Nat.add_mul, Nat.one_mul]
-      simp only [Nat.mul_comm, Nat.mul_left_comm]
-  · have hX' : X = (2 * r + X % 2) + y * (2 * q) := by omega
-    generalize 2 * r + X % 2 = r' at *
-    refine ⟨?_, ?_⟩
-    · rw [hX', Nat.add_mul_mod_self_left, Nat.mod_eq_of_lt hle]
-    · rw [hX', Nat.add_mul_div_left _ _ hy, Nat.div_eq_of_lt hle, Nat.zero_add]
-      simp only [Nat.mul_comm, Nat.mul_left_comm]
-
-/-- One turn of the loop of `divu`: the highest bit of `N` is the next one of
-the dividend. -/
-theorem divN_step {x y j R N : Nat} (hx : x < 18446744073709551616) (hj : j < 64) (hy : 0 < y)
-    (h : DivN x y (j + 1) R N) :
-    R < y ∧ N < 18446744073709551616 ∧
-      (y ≤ 2 * R + N / 9223372036854775808 →
-        DivN x y j (2 * R + N / 9223372036854775808 - y) (2 * N % 18446744073709551616 + 1)) ∧
-      (2 * R + N / 9223372036854775808 < y →
-        DivN x y j (2 * R + N / 9223372036854775808) (2 * N % 18446744073709551616)) := by
-  obtain ⟨hR, hN⟩ := h
-  obtain ⟨g1, g2, g3⟩ := div_step (x := x) hy ⟨hR, rfl⟩
-  have hP := Nat.two_pow_pos j
-  have hPM : 2 ^ j * 2 ^ (63 - j) = 9223372036854775808 := by
-    rw [← Nat.pow_add, show j + (63 - j) = 63 by omega]
-  have e1 : x % 2 ^ (j + 1) = x % 2 ^ j + 2 ^ j * (x / 2 ^ j % 2) := by rw [Nat.pow_succ, Nat.mod_mul]
-  have e2 : 64 - (j + 1) = 63 - j := by omega
-  have e3 : 2 ^ (64 - j) = 2 ^ (63 - j) * 2 := by rw [show 64 - j = (63 - j) + 1 by omega, Nat.pow_succ]
-  -- the quotient so far is below `2^(63 - j)`
-  have hq : x / 2 ^ (j + 1) / y < 2 ^ (63 - j) := by
-    refine Nat.lt_of_le_of_lt (Nat.div_le_self ..) (Nat.div_lt_of_lt_mul ?_)
-    rw [Nat.pow_succ, Nat.mul_right_comm, hPM]; omega
-  have hl : x % 2 ^ j * 2 ^ (63 - j) + 2 ^ (63 - j) ≤ 9223372036854775808 := by
-    rw [← hPM, ← Nat.succ_mul]; exact Nat.mul_le_mul_right _ (Nat.mod_lt _ hP)
-  have e4 : 2 ^ j * (x / 2 ^ j % 2) * 2 ^ (63 - j) = 9223372036854775808 * (x / 2 ^ j % 2) := by
-    rw [Nat.mul_right_comm, hPM]
-  rw [e1, e2, Nat.add_mul, e4] at hN
-  have hb : x / 2 ^ j % 2 < 2 := Nat.mod_lt _ (by decide)
-  unfold DivN
-  rw [e3, ← Nat.mul_assoc]
-  generalize x % 2 ^ j * 2 ^ (63 - j) = V at *
-  have ht : N / 9223372036854775808 = x / 2 ^ j % 2 := by
-    generalize x / 2 ^ j % 2 = T at *
-    generalize x / 2 ^ (j + 1) / y = q at *
-    generalize 2 ^ (63 - j) = M at *
+/-- The high word of a product of words, by parts of 16 bits as the function computes it. -/
+theorem mul_hi (e x : Nat) :
+    (e / 65536 * (x / 65536) + e % 65536 * (x / 65536) / 65536 + e / 65536 * (x % 65536) / 65536 +
+      (e % 65536 * (x % 65536) / 65536 + e % 65536 * (x / 65536) % 65536 + e / 65536 * (x % 65536) % 65536) / 65536)
+      = e * x / 4294967296 := by
+  have h : e * x = e % 65536 * (x % 65536) + 65536 * (e % 65536 * (x / 65536) + e / 65536 * (x % 65536)) +
+      4294967296 * (e / 65536 * (x / 65536)) := by
+    conv => lhs; rw [← Nat.mod_add_div e 65536, ← Nat.mod_add_div x 65536]
+    rw [Nat.add_mul, Nat.mul_add, Nat.mul_add, Nat.mul_left_comm (e % 65536), Nat.mul_assoc _ (e / 65536) (x % 65536),
+      Nat.mul_assoc _ (e / 65536), Nat.mul_left_comm (e / 65536), ← Nat.mul_assoc 65536 65536]
     omega
-  rw [ht]
-  -- the quotients of `div_step`
-  have hc : ∀ {u v : Nat}, u * 2 ^ j = v * 2 ^ j → u = v := fun h => Nat.eq_of_mul_eq_mul_right hP h
-  have e5 : x / 2 ^ (j + 1) / y * 2 ^ (j + 1) = 2 * (x / 2 ^ (j + 1) / y) * 2 ^ j := by
-    generalize x / 2 ^ (j + 1) / y = q
-    rw [Nat.pow_succ, Nat.mul_comm (2 ^ j), ← Nat.mul_assoc, Nat.mul_comm q]
-  refine ⟨g1, by omega, fun hle => ?_, fun hlt => ?_⟩
-  · obtain ⟨k1, k2⟩ := g2 hle
-    refine ⟨k1, ?_⟩
-    have := hc (u := 2 * (x / 2 ^ (j + 1) / y) + 1) (v := x / 2 ^ j / y)
-      (by rw [Nat.add_mul, Nat.one_mul, ← e5]; exact k2)
-    omega
-  · obtain ⟨k1, k2⟩ := g3 hlt
-    refine ⟨k1, ?_⟩
-    have := hc (u := 2 * (x / 2 ^ (j + 1) / y)) (v := x / 2 ^ j / y) (by rw [← e5]; exact k2)
-    omega
+  rw [h]
+  generalize e % 65536 * (x % 65536) = p
+  generalize e % 65536 * (x / 65536) = q
+  generalize e / 65536 * (x % 65536) = r
+  generalize e / 65536 * (x / 65536) = s
+  omega
 
-/-- A word shifted by one bit, with one bit more. -/
-theorem or_bit {R T : Nat} (hT : T < 2) : (R * 2 % 4294967296 ||| T) = R * 2 % 4294967296 + T := by
-  rw [show R * 2 % 4294967296 = R % 2147483648 * 2 ^ 1 by omega, or_add (by omega)]
+/-- The estimates of `divu` for a quotient are not too large, and not 0: with a divisor above `2^32`. -/
+theorem est_high {r0 r1 x y : Nat} (hx : x < 4294967296) (h : y < r1) :
+    1 ≤ r1 / (y + 1) ∧ r1 / (y + 1) * (x + 4294967296 * y) ≤ r0 + 4294967296 * r1 := by
+  refine ⟨(Nat.one_le_div_iff (by omega)).2 h, ?_⟩
+  have h1 : r1 / (y + 1) * (y + 1) ≤ r1 := Nat.div_mul_le_self ..
+  have h2 : r1 / (y + 1) * (x + 4294967296 * y) ≤ r1 / (y + 1) * ((y + 1) * 4294967296) :=
+    Nat.mul_le_mul_left _ (by omega)
+  rw [← Nat.mul_assoc] at h2
+  omega
 
-set_option maxHeartbeats 1000000 in
+/-- With a divisor that is one word, and a high word of the remainder that is larger than that of the divisor. -/
+theorem est_mid {r0 r1 x : Nat} (hr : r1 < x) (h : x / 65536 < r1) :
+    r1 / (x / 65536 + 1) < 65536 ∧ 1 ≤ r1 / (x / 65536 + 1) * 65536 ∧
+      r1 / (x / 65536 + 1) * 65536 * x ≤ r0 + 4294967296 * r1 := by
+  have h0 : 1 ≤ r1 / (x / 65536 + 1) := (Nat.one_le_div_iff (by omega)).2 h
+  have h1 : r1 / (x / 65536 + 1) * (x / 65536 + 1) ≤ r1 := Nat.div_mul_le_self ..
+  have h2 : r1 / (x / 65536 + 1) * x ≤ r1 / (x / 65536 + 1) * ((x / 65536 + 1) * 65536) :=
+    Nat.mul_le_mul_left _ (by omega)
+  refine ⟨Nat.div_lt_of_lt_mul (by omega), by omega, ?_⟩
+  rw [← Nat.mul_assoc] at h2
+  rw [Nat.mul_right_comm]
+  omega
+
+/-- With a smaller one. -/
+theorem est_low {r0 r1 x : Nat} (h0 : 0 < r1) (h : r1 ≤ x / 65536) (hx : x < 4294967296) :
+    1 ≤ (r1 * 65536 + r0 / 65536) / (x / 65536 + 1) ∧
+      (r1 * 65536 + r0 / 65536) / (x / 65536 + 1) * x ≤ r0 + 4294967296 * r1 := by
+  refine ⟨(Nat.one_le_div_iff (by omega)).2 (by omega), ?_⟩
+  have h1 : (r1 * 65536 + r0 / 65536) / (x / 65536 + 1) * (x / 65536 + 1) ≤ r1 * 65536 + r0 / 65536 :=
+    Nat.div_mul_le_self ..
+  have h2 : (r1 * 65536 + r0 / 65536) / (x / 65536 + 1) * x ≤
+      (r1 * 65536 + r0 / 65536) / (x / 65536 + 1) * ((x / 65536 + 1) * 65536) := Nat.mul_le_mul_left _ (by omega)
+  rw [← Nat.mul_assoc] at h2
+  omega
+
+/-- `e` times the divisor taken off the remainder, on words. -/
+theorem take_off {r0 r1 x y e : Nat} (h0 : r0 < 4294967296) (h1 : r1 < 4294967296)
+    (h : e * (x + 4294967296 * y) ≤ r0 + 4294967296 * r1) :
+    (r0 + 4294967296 - e * x % 4294967296) % 4294967296 +
+      4294967296 * ((((r1 + 4294967296 - e * x / 4294967296) % 4294967296 + 4294967296 - e * y % 4294967296) %
+        4294967296 + 4294967296 - if r0 < e * x % 4294967296 then 1 else 0) % 4294967296) =
+      r0 + 4294967296 * r1 - e * (x + 4294967296 * y) := by
+  rw [Nat.mul_add, Nat.mul_left_comm] at h ⊢
+  generalize e * x = p at *
+  generalize e * y = q at *
+  split <;> omega
+
+/-- Two digits of 16 bits. -/
+theorem digits {r0 r1 x : Nat} (h0 : r0 < 4294967296) (hx : x < 65536) (hr : r1 < x) :
+    (r1 * 65536 + r0 / 65536) / x * 65536 + ((r1 * 65536 + r0 / 65536) % x * 65536 + r0 % 65536) / x =
+      (r0 + 4294967296 * r1) / x ∧ (r1 * 65536 + r0 / 65536) / x < 65536 ∧
+      ((r1 * 65536 + r0 / 65536) % x * 65536 + r0 % 65536) / x < 65536 := by
+  have hp : 0 < x := by omega
+  have key : ∀ T a b : Nat, x * a + b = T → T * 65536 + r0 % 65536 = r0 + 4294967296 * r1 →
+      a * 65536 + (b * 65536 + r0 % 65536) / x = (r0 + 4294967296 * r1) / x := fun T a b h1 h2 => by
+    have e : r0 + 4294967296 * r1 = (b * 65536 + r0 % 65536) + x * (a * 65536) := by
+      rw [← Nat.mul_assoc]; omega
+    rw [e, Nat.add_mul_div_left _ _ hp, Nat.add_comm]
+  have h2 := Nat.mod_lt (r1 * 65536 + r0 / 65536) hp
+  exact ⟨key _ _ _ (Nat.div_add_mod ..) (by omega), Nat.div_lt_of_lt_mul (by omega), Nat.div_lt_of_lt_mul (by omega)⟩
+
+/-- The high word of the product, with the remainders of the words. -/
+theorem mul_hi' {e x : Nat} (he : e < 4294967296) (hx : x < 4294967296) :
+    (e / 65536 * (x / 65536) + e % 65536 * (x / 65536) % 4294967296 / 65536 +
+      e / 65536 * (x % 65536) % 4294967296 / 65536 +
+      (e % 65536 * (x % 65536) % 4294967296 / 65536 + e * (x / 65536) % 65536 + e / 65536 * x % 65536) %
+        4294967296 / 65536) % 4294967296 = e * x / 4294967296 := by
+  have h1 := mul_lt16 (Nat.mod_lt e (show 0 < 65536 by decide)) (Nat.mod_lt x (show 0 < 65536 by decide))
+  have h2 := mul_lt16 (Nat.mod_lt e (show 0 < 65536 by decide)) (show x / 65536 < 65536 by omega)
+  have h3 := mul_lt16 (show e / 65536 < 65536 by omega) (Nat.mod_lt x (show 0 < 65536 by decide))
+  have h4 : e * x / 4294967296 < 4294967296 := by
+    have : e * x ≤ 4294967295 * 4294967295 := Nat.mul_le_mul (by omega) (by omega)
+    omega
+  have e1 : e * (x / 65536) % 65536 = e % 65536 * (x / 65536) % 65536 := (Nat.mod_mul_mod ..).symm
+  have e2 : e / 65536 * x % 65536 = e / 65536 * (x % 65536) % 65536 := (Nat.mul_mod_mod ..).symm
+  have h := mul_hi e x
+  rw [e1, e2]
+  generalize e % 65536 * (x % 65536) = p at *
+  generalize e % 65536 * (x / 65536) = q at *
+  generalize e / 65536 * (x % 65536) = r at *
+  generalize e / 65536 * (x / 65536) = s at *
+  omega
+
+theorem toNat_one {p : Prop} [Decidable p] :
+    (((if p then (1 : Int) else 0) % 4294967296).toNat) = if p then 1 else 0 := by split <;> rfl
+
+/-- One turn of the loop of `divu`, with the estimate `E`. -/
+theorem div_turn {A R R0 c d k E : Nat} (hc : c < 4294967296) (hk : R ≤ k + 1)
+    (hR : A * (c + 4294967296 * d) + R = R0) (h1 : R0 < 4294967296 * (c + 4294967296 * d))
+    (h2 : R0 < 18446744073709551616) (hE : 1 ≤ E ∧ E * (c + 4294967296 * d) ≤ R) (hy : 0 < c + 4294967296 * d) :
+    ∃ A' R', R' ≤ k ∧ A' * (c + 4294967296 * d) + R' = R0 ∧ (A + E) % 4294967296 = A' ∧
+      (((R / 4294967296 + 4294967296 - (E / 65536 * (c / 65536) + E % 65536 * (c / 65536) % 4294967296 / 65536 +
+        E / 65536 * (c % 65536) % 4294967296 / 65536 +
+        (E % 65536 * (c % 65536) % 4294967296 / 65536 + E * (c / 65536) % 65536 + E / 65536 * c % 65536) %
+          4294967296 / 65536) % 4294967296) % 4294967296 + 4294967296 - E * d % 4294967296) % 4294967296 +
+        4294967296 - ((if R % 4294967296 < E * c % 4294967296 then (1 : Int) else 0) % 4294967296).toNat) %
+        4294967296 = R' / 4294967296 ∧
+      (R % 4294967296 + 4294967296 - E * c % 4294967296) % 4294967296 = R' % 4294967296 := by
+  have hA : (A + E) * (c + 4294967296 * d) ≤ R0 := by rw [Nat.add_mul]; omega
+  have hA' : A + E < 4294967296 := Nat.lt_of_mul_lt_mul_right (Nat.lt_of_le_of_lt hA h1)
+  have hD : c + 4294967296 * d ≤ E * (c + 4294967296 * d) := Nat.le_mul_of_pos_left _ hE.1
+  have h := take_off (r0 := R % 4294967296) (r1 := R / 4294967296) (x := c) (y := d) (e := E) (by omega) (by omega)
+    (by rw [Nat.mod_add_div]; exact hE.2)
+  rw [Nat.mod_add_div] at h
+  rw [mul_hi' (by omega) hc, toNat_one]
+  refine ⟨A + E, R - E * (c + 4294967296 * d), by omega, by rw [Nat.add_mul]; omega, Nat.mod_eq_of_lt hA', ?_, ?_⟩
+  all_goals
+    rw [← h]
+    have g1 : ∀ x, x % 4294967296 < 4294967296 := fun x => Nat.mod_lt _ (by decide)
+    have g2 := g1 (R % 4294967296 + 4294967296 - E * c % 4294967296)
+    generalize (R % 4294967296 + 4294967296 - E * c % 4294967296) % 4294967296 = u at *
+    first
+      | (rw [Nat.add_mul_div_left _ _ (by decide), Nat.div_eq_of_lt g2, Nat.zero_add])
+      | (rw [Nat.add_mul_mod_self_left, Nat.mod_eq_of_lt g2])
+
+/-- The objects of `divu` in its loop, with the quotient `b:A` and the remainder `R`. -/
+def divSt (a b c d B A R : Nat) (e e0 e1 s t u : Option Nat) : Store :=
+  [("q", .l none none), ("u", .u u), ("t", .u t), ("s", .u s), ("e1", .u e1), ("e0", .u e0), ("e", .u e),
+   ("b", .u (some B)), ("a", .u (some A)), ("x1", .u (some (c / 65536))), ("x0", .u (some (c % 65536))),
+   ("y", .u (some d)), ("x", .u (some c)), ("r1", .u (some (R / 4294967296))), ("r0", .u (some (R % 4294967296))),
+   ("d", .l (some c) (some d)), ("n", .l (some a) (some b))]
+
+/-- A statement without the first `n` of its parts. -/
+def restS : Nat → Stmt → Stmt
+  | n + 1, .seq _ b => restS n b
+  | n + 1, .block _ b => restS n b
+  | _, s => s
+
+/-- The loop of `divu`, and what follows it. -/
+def divLoop : Stmt := restS 17 Core.divu.body
+
+theorem divLoop_wp {a b c d B : Nat} (hc : c < 4294967296) (hd : d < 4294967296) (hy : 0 < c + 4294967296 * d)
+    {R0 : Nat} (h1 : R0 < 4294967296 * (c + 4294967296 * d)) (h2 : R0 < 18446744073709551616) :
+    wp F divLoop (divSt a b c d B 0 R0 none none none none none none) fun o _ =>
+      o = .ret (.l (R0 / (c + 4294967296 * d)) B) := by
+  have f1 : ∀ x : Nat, x &&& 65535 = x % 65536 := and_low
+  vc [divLoop, restS, Core.divu, f1]
+  refine ⟨fun k σ => ∃ A R, R ≤ k ∧ A * (c + 4294967296 * d) + R = R0 ∧
+    ∃ e e0 e1 s t u, σ = divSt a b c d B A R e e0 e1 s t u, ?_, ?_⟩
+  · exact ⟨R0, 0, R0, Nat.le_refl _, by omega, _, _, _, _, _, _, rfl⟩
+  · rintro k _ ⟨A, R, hk, hR, e, e0, e1, s, t, u, rfl⟩
+    vc [divSt, f1]
+    have hlt : d = 0 → R / 4294967296 < c := fun h => by
+      have := Nat.zero_le (A * (c + 4294967296 * d)); omega
+    refine ⟨fun h => ⟨k - 1, ?_, fun h0 => ⟨fun _ => ?_, ?_⟩, fun h0 => ⟨⟨fun _ => ?_, fun _ => ⟨fun _ => ?_, fun _ => ?_⟩⟩, ?_⟩⟩,
+      fun h h' => ?_⟩
+    · omega
+    · omega
+    · refine div_turn hc (by omega) hR h1 h2 ?_ hy
+      split
+      · next h3 =>
+        rw [Nat.mod_eq_of_lt (show d + 1 < 4294967296 by omega)]
+        have := est_high (r0 := R % 4294967296) hc h3
+        rwa [Nat.mod_add_div] at this
+      · omega
+    · omega
+    · omega
+    · omega
+    · refine div_turn hc (by omega) hR h1 h2 ?_ hy
+      subst h0
+      rw [Nat.mod_eq_of_lt (show c / 65536 + 1 < 4294967296 by omega), Nat.mul_zero, Nat.add_zero]
+      split
+      · next h3 =>
+        rw [Nat.mod_eq_of_lt h3]
+        exact ⟨(Nat.one_le_div_iff (by omega)).2 (by omega), Nat.div_mul_le_self ..⟩
+      · split
+        · next h3 =>
+          obtain ⟨g1, g2, g3⟩ := est_mid (r0 := R % 4294967296) (hlt rfl) h3
+          rw [Nat.mod_eq_of_lt (by omega)]
+          rw [Nat.mod_add_div] at g3
+          exact ⟨g2, g3⟩
+        · next h3 h4 =>
+          have g := est_low (r0 := R % 4294967296) (r1 := R / 4294967296) (by omega) (by omega) hc
+          rw [Nat.mod_add_div] at g
+          rw [Nat.mod_eq_of_lt (show R / 4294967296 * 65536 < 4294967296 by omega),
+            show R / 4294967296 * 65536 = R / 4294967296 * 2 ^ 16 by rfl, or_add (by omega)]
+          exact g
+    · have hR' : R < c + 4294967296 * d := by omega
+      rw [← hR, Nat.mul_comm, Nat.mul_add_div hy, Nat.div_eq_of_lt hR', Nat.add_zero]
+
+/-- The same from the words of the remainder. -/
+theorem divLoop_start {a b c d B r0 r1 : Nat} {v : HV} (hc : c < 4294967296) (hd : d < 4294967296)
+    (hy : 0 < c + 4294967296 * d) (h0 : r0 < 4294967296) (h1 : r1 < 4294967296) (h2 : d = 0 → r1 < c)
+    (hv : .l ((r0 + 4294967296 * r1) / (c + 4294967296 * d)) B = v) :
+    wp F divLoop [("q", .l none none), ("u", .u none), ("t", .u none), ("s", .u none), ("e1", .u none), ("e0", .u none),
+      ("e", .u none), ("b", .u (some B)), ("a", .u (some 0)), ("x1", .u (some (c / 65536))), ("x0", .u (some (c % 65536))),
+      ("y", .u (some d)), ("x", .u (some c)), ("r1", .u (some r1)), ("r0", .u (some r0)),
+      ("d", .l (some c) (some d)), ("n", .l (some a) (some b))] fun o _ => o = .ret v := by
+  subst hv
+  have h := divLoop_wp (a := a) (b := b) (B := B) hc hd hy (R0 := r0 + 4294967296 * r1) (by omega) (by omega)
+  rwa [divSt, show (r0 + 4294967296 * r1) / 4294967296 = r1 by omega,
+    show (r0 + 4294967296 * r1) % 4294967296 = r0 by omega] at h
+
 theorem divu_ok : FnOk F Core.divu (binS S (fun _ y => y ≠ 0) fun x y => pr (x / y)) :=
   bin_ok rfl (by decide) (by decide) rfl fun a b c d ha hb hc hd hy => ⟨rfl, by
-    vc [Core.divu]
-    refine ⟨fun h1 h2 h3 => ⟨h3, ?_⟩, fun _ => ⟨fun k σ => k ≤ 64 ∧ ∃ R N z o,
-      DivN (a + 4294967296 * b) (c + 4294967296 * d) k R N ∧ σ = divSt a b c d z k R N o, ?_, ?_⟩⟩
-    · subst h1 h2
-      have := Nat.div_le_self a c
-      exact pr_eq (by omega) (by simp)
-    · by_cases hz : d = 0 → b < c
-      · refine ⟨32, by omega, b, a * 4294967296, if ¬d = 0 ∨ b < c then 1 else 0, none, ⟨?_, ?_⟩, ?_⟩
-        · rw [show (a + 4294967296 * b) / 2 ^ 32 = b by omega, Nat.mod_eq_of_lt (by omega)]
-        · rw [show (a + 4294967296 * b) / 2 ^ 32 = b by omega, Nat.div_eq_of_lt (by omega)]; omega
-        · by_cases hd0 : d = 0
-          · simp [divSt, hd0, hz hd0]; omega
-          · simp [divSt, hd0]; omega
-      · refine ⟨64, by omega, 0, a + 4294967296 * b, if ¬d = 0 ∨ b < c then 1 else 0, none, ⟨?_, ?_⟩, ?_⟩
-        · rw [show (a + 4294967296 * b) / 2 ^ 64 = 0 by omega]; simp
-        · rw [show (a + 4294967296 * b) / 2 ^ 64 = 0 by omega]; simp; omega
-        · obtain ⟨z1, z2⟩ : d = 0 ∧ ¬ b < c := by omega
-          simp [divSt, z1, z2]; omega
-    · rintro k _ ⟨hk, R, N, z, o, hI, rfl⟩
-      cases k with
-      | zero =>
-        vc [divSt]
-        obtain ⟨-, rfl⟩ := hI
-        have := Nat.div_le_self (a + 4294967296 * b) (c + 4294967296 * d)
-        simp only [Nat.pow_zero, Nat.div_one, Nat.mod_one, Nat.zero_mul, Nat.zero_add]; rfl
-      | succ j =>
-        obtain ⟨g1, g2, g3, g4⟩ := divN_step (by omega) (by omega) (by omega) hI
-        have t1 : R % 4294967296 / 2147483648 < 2 := by omega
-        have t2 : N / 4294967296 / 2147483648 < 2 := by omega
-        have t3 : N % 4294967296 / 2147483648 < 2 := by omega
-        vc [divSt, or_bit t1, or_bit t2, or_bit t3, or_bit (R := N) (T := 1) (by decide)]
-        refine ⟨fun h => ?_, fun h h' h'' => ?_⟩
-        · have hle : c + 4294967296 * d ≤ 2 * R + N / 9223372036854775808 := by omega
-          refine ⟨by omega, by omega, _, _, g3 hle, by omega, by omega, ?_, by omega⟩
-          split <;> omega
-        · exact ⟨by omega, by omega, _, _, g4 (by omega), by omega, by omega, by omega, by omega⟩⟩
+    have f1 : ∀ x : Nat, x &&& 65535 = x % 65536 := and_low
+    have hdiv := Nat.div_le_self (a + 4294967296 * b) (c + 4294967296 * d)
+    unfold Core.divu
+    generalize h : Stmt.seq (Stmt.for _ _ _) _ = T
+    rw [show T = divLoop from h.symm]
+    vc [f1]
+    refine ⟨fun h0 => ?_, fun h0 => ?_⟩
+    · subst h0
+      have hc0 : 0 < c := by omega
+      have hr := Nat.mod_lt b hc0
+      have hb' := Nat.div_le_self b c
+      rw [Nat.mul_zero, Nat.add_zero] at hdiv ⊢
+      -- the high word of the quotient first
+      have hq : (a + 4294967296 * b) / c = (a + 4294967296 * (b % c)) / c + 4294967296 * (b / c) := by
+        conv => lhs; rw [← Nat.mod_add_div b c]
+        rw [Nat.mul_add, Nat.mul_left_comm, ← Nat.add_assoc, Nat.add_mul_div_left _ _ hc0]
+      have hl : (a + 4294967296 * (b % c)) / c < 4294967296 := Nat.div_lt_of_lt_mul (by omega)
+      refine ⟨fun h1 => ⟨by omega, ?_⟩, fun h1 => ⟨by omega, fun h2 => ⟨by omega, ?_⟩, fun h2 => ?_⟩⟩
+      · subst h1
+        have := Nat.div_le_self a c
+        exact pr_eq (by omega) (by simp)
+      · obtain ⟨g1, g2, g3⟩ := digits ha h2 hr
+        have hm := Nat.mod_lt (b % c * 65536 + a / 65536) hc0
+        have o1 : (b % c * 65536 % 4294967296 ||| a / 65536) = b % c * 65536 + a / 65536 := by
+          rw [Nat.mod_eq_of_lt (by omega)]; exact or_add (n := 16) (by omega)
+        have o2 : ∀ u v, u < 65536 → v < 65536 → (u * 65536 % 4294967296 ||| v) = u * 65536 + v := fun u v hu hv => by
+          rw [Nat.mod_eq_of_lt (by omega)]; exact or_add (n := 16) hv
+        rw [o1, o2 _ (a % 65536) (by omega) (by omega), o2 _ _ g2 g3, g1]
+        exact pr_eq hl hq
+      · exact divLoop_start hc (by decide) (by omega) ha (by omega) (fun _ => hr)
+          (by rw [Nat.mul_zero, Nat.add_zero]; exact pr_eq hl hq)
+    · have hl : (a + 4294967296 * b) / (c + 4294967296 * d) < 4294967296 := Nat.div_lt_of_lt_mul (by omega)
+      exact divLoop_start hc hd (by omega) ha hb (fun h => absurd h h0) (pr_eq hl (by simp))⟩
 
 theorem F_mul : F "__safecc_ll_mul" = some (binS S (fun _ _ => True) fun x y =>
     pr (x * y % 18446744073709551616)) := rfl
