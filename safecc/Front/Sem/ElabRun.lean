@@ -164,7 +164,7 @@ theorem qrun_ret (m : Mem) (e : Ast.Expr) : qrun dm { σ with ret := r } m e = q
     (motive_3 := fun m as i => qrunGen dm { σ with ret := r } m as i = qrunGen dm σ m as i)
     (motive_4 := fun items => qrunTab dm { σ with ret := r } items = qrunTab dm σ items)
     (motive_5 := fun m e => qbase dm { σ with ret := r } m e = qbase dm σ m e)
-    (motive_6 := fun m as ts => qrunArgs dm { σ with ret := r } m as ts = qrunArgs dm σ m as ts) <;>
+    (motive_6 := fun m o as ts => qrunArgs dm { σ with ret := r } m o as ts = qrunArgs dm σ m o as ts) <;>
     first
     -- not by `rfl`, which would have to unfold `qrun` in both environments: an
     -- independent checker (scripts/check-independent.sh) runs over its limits

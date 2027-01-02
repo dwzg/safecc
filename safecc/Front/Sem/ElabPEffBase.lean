@@ -7979,6 +7979,110 @@ theorem convertArg_eq {o : Bool} {p : CType} {v : EV} {a : Ast.Expr} {w : String
   cases h
   exact ⟨rfl, h1⟩
 
+theorem oldFits_sign {p vt : CType} (h : oldFits p vt = true) : oldSign p vt = false := by
+  unfold oldSign
+  split
+  · rename_i a b
+    have : oldKind a = oldKind b := by simpa [oldFits] using h
+    simp [this]
+  · rfl
+
+/-- Where the types do not differ in their sign alone, an argument is converted as by assignment. -/
+theorem argVal_conv {o : Bool} {t vt : CType} (h : (!o || oldFits t vt) = true) :
+    (fun (_ : Mem) w => argVal dm o t vt w) = fun _ w => .ok (argConv dm t w) := by
+  funext _ w
+  cases o with
+  | false => simp [argVal]
+  | true => simp [argVal, oldFits_sign (by simpa using h)]
+
+/-- What the elaborator does with an argument whose type differs from the one of its parameter only in the sign
+(`oldSign`, §6.5.2.2p6): it shifts the value in the signed type `s` by 0. -/
+theorem oldArg_sign {p vt : CType} {v : EV} (h : oldSign p vt = true) (ht : v.t = vt) :
+    ∃ a b s, p = .int a ∧ vt = .int b ∧ s.isChar = false ∧ (a.isChar = true → b.isChar = false) ∧
+      (s = .int ∨ s = .long ∨ s = .llong) ∧
+      (oldKind a = s ∧ oldKind b = s.toUnsigned ∨ oldKind a = s.toUnsigned ∧ oldKind b = s) ∧
+      oldArg p v = some (p, toKind a { e := .binop .shl s (toKind s v) (.intConst s 0), t := .int s }) := by
+  subst ht
+  rcases hp : p with _ | a | _ | _ | _ | _ | _ <;> rcases hv : v.t with _ | b | _ | _ | _ | _ | _ <;>
+    rw [hp, hv] at h <;> try (cases h; done)
+  cases a <;> cases b <;> first
+    | (cases h; done)
+    | exact ⟨_, _, .int, rfl, rfl, rfl, by decide, by decide, by decide, by unfold oldArg; rw [hv]; rfl⟩
+    | exact ⟨_, _, .long, rfl, rfl, rfl, by decide, by decide, by decide, by unfold oldArg; rw [hv]; rfl⟩
+    | exact ⟨_, _, .llong, rfl, rfl, rfl, by decide, by decide, by decide, by unfold oldArg; rw [hv]; rfl⟩
+
+/-- A value that a signed type and the corresponding unsigned one have is not negative. -/
+theorem inRange_sign {s : IntKind} (hs : s = .int ∨ s = .long ∨ s = .llong) {x : Int}
+    (h : dm.inRange s.toUnsigned x) : 0 ≤ x := by
+  have := h.1
+  rcases hs with rfl | rfl | rfl <;> simpa [DataModel.minValue, DataModel.isSigned, IntKind.toUnsigned] using this
+
+/-- A shift by 0 (§6.5.7p4). -/
+theorem arith_shl0 (hs : Sane dm) {s : IntKind} {x : Int} (hx : dm.inRange s x) (h0 : 0 ≤ x) :
+    dm.arith .shl s x 0 = .ok x := by
+  have hw : ¬ dm.width s = 0 := by have := hs.width s; omega
+  simp [DataModel.arith, hw, hx, h0, dm.convert_of_inRange s x (hs.width s) hx]
+
+/-- An argument of a call without a prototype whose type differs from the one of its parameter only in the sign
+(§6.5.2.2p6): where both types have its value, the core has it too. -/
+theorem QRes.argSign (hs : PSane dm) (hc : ctx.dm = dm) {a : Ast.Expr} {c : Cl} {t : CType}
+    {s s1 s2 s3 : Elab.St} {v0 v : EV} {e : CType × Expr} {w : String} (ha : PAgrees dm σ s ctx env)
+    (hp : qty dm σ a = some c) (hg : oldSign t c.vt = true)
+    (h : QResB dm σ ctx env a s v0 s1 c) (hr : Elab.rval v0 s1 = .ok (v, s2))
+    (h3 : convertArg true t v a w s2 = .ok (e, s3)) :
+    PKeeps s s3 ∧ e.1 = t ∧
+      QR dm ctx env e.2 t (qmap (ptrConvRun dm (σ.fpAt dm a) t (qty dm σ a) fun m => qval dm σ m a)
+        fun _ x => argVal dm true t (((qty dm σ a).map Cl.vt).getD .void) x) := by
+  obtain ⟨k2, -, -, t2, ev2⟩ := h.rval hs hc ha hp hr
+  obtain ⟨ka, kb, sk, rfl, hvt, hsc, hab, hsk, hk, hold⟩ := oldArg_sign hg t2
+  unfold convertArg at h3
+  simp only [↓reduceIte, hold, pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h3
+  obtain ⟨rfl, rfl⟩ := h3
+  have hmap : (qty dm σ a).map Cl.vt = some (.int kb) := by rw [hp, ← hvt]; rfl
+  rw [hvt] at t2 ev2
+  refine ⟨k2, rfl, ?_⟩
+  rw [ptrConvRun_int _ hmap, hmap]
+  have h1 := QR.binop (op := .shl) hs.sane hc (QR.toKind (k := sk) hs.sane hc t2 ev2 hsc)
+    (QR.const hc (k := sk) (x := 0) (inRange_zero hs.sane sk)) (by intro h; cases h) hsc hsc
+  refine (QR.toKindC (k := ka) hs.sane hc (v := { e := _, t := .int sk }) rfl h1).mono fun m hm y m' fp hy => ?_
+  obtain ⟨u, hu, hy⟩ := qmap_ok hy
+  -- the value is a number
+  obtain ⟨x, hn, rfl, hx⟩ : ∃ x, qnum (fun m => qval dm σ m a) m = .ok (.int x, m', fp) ∧ u = .int x ∧
+      dm.inRange kb x := by
+    unfold qnumFor at hu
+    split at hu
+    · rename_i hch
+      have hf := (ev2 m hm _ _ _ hu).1
+      obtain ⟨x, rfl, hx⟩ := hf.int (hab hch)
+      exact ⟨x, qnum_of hu rfl, rfl, hx⟩
+    · obtain ⟨z, hz, hn⟩ := qnum_ok hu
+      obtain ⟨x, rfl, -, hx, -⟩ := (ev2 m hm _ _ _ hz).1.num hn
+      exact ⟨x, hu, rfl, hx⟩
+  have hb : dm.inRange (oldKind ka) x ∧ dm.inRange (oldKind kb) x := by
+    unfold argVal at hy
+    simp only [Option.getD_some, hvt ▸ hg, SV.toInt, oldBoth, Bool.true_and] at hy
+    split at hy
+    · cases hy
+    · rename_i hn
+      have hn : decide (dm.inRange (oldKind ka) x) = true ∧ decide (dm.inRange (oldKind kb) x) = true := by
+        rw [Bool.not_eq_true, Bool.not_eq_false'] at hn
+        exact Bool.and_eq_true_iff.1 hn
+      exact ⟨of_decide_eq_true hn.1, of_decide_eq_true hn.2⟩
+  have hy' : argConv dm (.int ka) (.int x) = y := by
+    unfold argVal at hy
+    split at hy
+    · cases hy
+    · cases hy; rfl
+  have hsx : dm.inRange sk x ∧ 0 ≤ x := by
+    rcases hk with ⟨h1, h2⟩ | ⟨h1, h2⟩ <;> rw [h1, h2] at hb
+    · exact ⟨hb.1, inRange_sign hsk hb.2⟩
+    · exact ⟨hb.2, inRange_sign hsk hb.1⟩
+  have hq : qmap (qnum fun m => qval dm σ m a) (fun _ w => .ok (.int (dm.convert sk w.toInt))) m =
+      .ok (.int x, m', fp) := qmap_of hn (by simp [SV.toInt, inRange_convert hs hsx.1])
+  have hsh := qbin_of (r2 := fun m => .ok (.int 0, m, {})) (g := fun _ v1 v2 => (dm.arith .shl sk v1.toInt v2.toInt).map .int)
+    (w := .int x) hq rfl (by simp [SV.toInt, arith_shl0 hs.sane hsx.1 hsx.2, Except.map]) (by simp [BFoot.clash, meets])
+  exact ⟨_, qmap_of (qnumFor_int ⟨x, rfl⟩ hsh) (by rw [← hy']; rfl)⟩
+
 /-- The arguments of a call of the fragment as the elaborator gives
 them (`ArgsOf`) evaluate in the core as `qrunArgs` says (`QArgs`), where
 the elaborator is correct below the fuel `N`. -/
@@ -7987,7 +8091,7 @@ theorem argsOf_qargsB (hs : PSane dm) (hc : ctx.dm = dm) {N : Nat} {o : Bool}
     ∀ (as : List Ast.Expr) (ts : List CType) (i : Nat) (s0 s1 : Elab.St) (es : List (CType × Expr)),
       PAgrees dm σ s0 ctx env → qtyArgs dm σ o as ts = true → (∀ t ∈ ts, objTy σ.tags t = true) →
       ArgsOf N o as ts i s0 es s1 →
-      PKeeps s0 s1 ∧ es.map (·.1) = ts ∧ QArgs dm ctx env (es.map (·.2)) ts (fun m => qrunArgs dm σ m as ts)
+      PKeeps s0 s1 ∧ es.map (·.1) = ts ∧ QArgs dm ctx env (es.map (·.2)) ts (fun m => qrunArgs dm σ m o as ts)
   | [], [], _, _, _, _, _, _, _, hA => by
     obtain ⟨rfl, rfl⟩ := hA
     exact ⟨PKeeps.refl _, rfl, QArgs.nil⟩
@@ -8000,10 +8104,20 @@ theorem argsOf_qargsB (hs : PSane dm) (hc : ctx.dm = dm) {N : Nat} {o : Bool}
     rw [hqa] at hq1 ho
     have hR := ih a n' hn' ha0 hqa h1
     obtain ⟨-, -, -, t1, -⟩ := hR.rval hs hc ha0 hqa h2
+    by_cases ho1 : (!o || oldFits t (((some ca).map Cl.vt).getD .void)) = true
+    rotate_left
+    · rw [Bool.or_eq_true, or_iff_right ho1] at ho
+      obtain rfl : o = true := by cases o <;> simp_all
+      obtain ⟨k1, he1, ev⟩ := QRes.argSign hs hc ha0 hqa ho hR h2 h3
+      obtain ⟨k2, hes, evs⟩ := argsOf_qargsB hs hc ih as ts (i + 1) s4 s1 es' (ha0.keep k1) hq2
+        (fun t' h' => hts t' (List.mem_cons_of_mem _ h')) hA
+      exact ⟨k1.trans k2, by simp [he1, hes], QArgs.cons ev evs⟩
+    replace ho := ho1
     obtain ⟨he1, h3⟩ := convertArg_eq ho hq1 (fun h => voidNull_ty hqa (by simpa using h)) t1 h3
     have hnv := fun h : (voidNull dm σ a == some true) = true =>
       nv_voidNull hs.sane ha0.ice h1 h2 (hR.rval_nv hs hc ha0 hqa h2) (by simpa using h)
     obtain ⟨k1, ev⟩ := QRes.arg hs hc ha0 hqa hq1 hnv (hts t List.mem_cons_self) hR h2 h3
+    rw [← argVal_conv ho, ← hqa] at ev
     obtain ⟨k2, hes, evs⟩ := argsOf_qargsB hs hc ih as ts (i + 1) s4 s1 es' (ha0.keep k1) hq2
       (fun t' h' => hts t' (List.mem_cons_of_mem _ h')) hA
     exact ⟨k1.trans k2, by simp [he1, hes], QArgs.cons ev evs⟩
@@ -8065,7 +8179,7 @@ theorem elabTrailing_qargs (hs : PSane dm) (hc : ctx.dm = dm) {N : Nat} (ih : El
       PAgrees dm σ s0 ctx env → qtyArgs dm σ false as (qtyProm dm σ as) = true →
       (∀ t ∈ qtyProm dm σ as, objTy σ.tags t = true) → elabTrailing n as s0 = .ok (es, s1) →
       PKeeps s0 s1 ∧ es.map (·.1) = qtyProm dm σ as ∧
-        QArgs dm ctx env (es.map (·.2)) (qtyProm dm σ as) (fun m => qrunArgs dm σ m as (qtyProm dm σ as))
+        QArgs dm ctx env (es.map (·.2)) (qtyProm dm σ as) (fun m => qrunArgs dm σ m false as (qtyProm dm σ as))
   | _, 0, _, _, _, _, _, _, _, h => by rw [elabTrailing] at h; exact absurd h err_ok
   | [], n + 1, _, _, _, _, _, _, _, h => by
     rw [elabTrailing] at h <;> try (intro h; cases h)
@@ -8109,6 +8223,7 @@ theorem elabTrailing_qargs (hs : PSane dm) (hc : ctx.dm = dm) {N : Nat} (ih : El
     have hnv := fun h : (voidNull dm σ a == some true) = true =>
       nv_voidNull hs.sane ha0.ice h1 h2 (hR.rval_nv hs hc ha0 hqa h2) (by simpa using h)
     obtain ⟨k1, ev⟩ := QRes.arg hs hc ha0 hqa hq1 hnv (hts _ List.mem_cons_self) hR h2 h3
+    rw [← argVal_conv (o := false) (vt := ((qty dm σ a).map Cl.vt).getD .void) rfl] at ev
     obtain ⟨k2, hes, evs⟩ := elabTrailing_qargs hs hc ih as n s6 s7 es' (by omega) (ha0.keep k1) hq2
       (fun t' h' => hts t' (List.mem_cons_of_mem _ h')) h4
     exact ⟨k1.trans k2, by simp [hes], QArgs.cons ev evs⟩
@@ -8214,13 +8329,13 @@ theorem elab_callP (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat}
     (he : elabExpr (n + 2) (.call f args) s = .ok (v, s')) :
     ∃ fe ces t, PKeeps s s' ∧ v = { e := .call (coreFunType r ps false) fe ces, t := r } ∧
       QR dm ctx env fe (.pointer pq t) (fun m => qval dm σ m f) ∧
-      QArgs dm ctx env ces ps (fun m => qrunArgs dm σ m args ps) := by
+      QArgs dm ctx env ces ps (fun m => qrunArgs dm σ m (Ast.oldFn f).1 args ps) := by
   have ho := oldFn_qty hq
   have he' := he
   rw [elabExpr] at he'
   el_simp at he'
-  rw [ho] at he' hqa
-  dsimp only at he' hqa
+  rw [ho] at he' hqa ⊢
+  dsimp only at he' hqa ⊢
   rcases h0 : elabExpr (n + 1) f s with _ | ⟨v0, s1⟩ <;> rw [h0] at he'
   · cases he'
   dsimp only at he'

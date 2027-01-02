@@ -592,23 +592,41 @@ arguments after those for the parameters the function declares
 (`safecc.C.argsTy`). No identifier of the source is that name (§6.4.2.1p1). -/
 def argsName : String := ".args"
 
+/-- The integer type `k` after the integer promotions (§6.3.1.1p2) where `int` has all values of the
+types of lower rank, as in every data model here. -/
+def oldKind : IntKind → IntKind
+  | .bool | .char | .schar | .uchar | .short | .ushort => .int
+  | k => k
+
 /-- Whether an argument of the type `vt` is right for a parameter of the type `p` of a
 function that is called without a prototype (§6.5.2.2p6): the types are the same after
 the default argument promotions, or both are pointers to a character type or `void`,
 qualified or not. (The third case of the clause, an integer whose value both the
-signed and the unsigned type have, is not here, as it depends on the value.) -/
+signed and the unsigned type have, depends on the value: `oldSign`, `oldBoth`.) -/
 def oldFits (p vt : CType) : Bool :=
   let bytes : CType → Bool
     | .void | .int .char | .int .schar | .int .uchar => true
     | _ => false
-  let kind : IntKind → IntKind
-    | .bool | .char | .schar | .uchar | .short | .ushort => .int
-    | k => k
   match p, vt with
-  | .int a, .int b => kind a == kind b
+  | .int a, .int b => oldKind a == oldKind b
   | .float a, .float b => (if a == .float then .double else a) == (if b == .float then .double else b)
   | .pointer q a, .pointer r b => (q == r && a == b) || (bytes a && bytes b)
   | p, vt => p == vt
+
+/-- Whether, after the default argument promotions, one of the types `p` of a parameter and `vt` of its
+argument is a signed integer type and the other the corresponding unsigned one: a call without a
+prototype is then defined for a value that both have (`oldBoth`, §6.5.2.2p6). -/
+def oldSign (p vt : CType) : Bool :=
+  match p, vt with
+  | .int a, .int b => oldKind a != oldKind b && (oldKind a).toUnsigned == (oldKind b).toUnsigned
+  | _, _ => false
+
+/-- Whether the integer types `p` and `vt`, after the integer promotions, both have the value `x`
+(§6.5.2.2p6). -/
+def oldBoth (dm : DataModel) (p vt : CType) (x : Int) : Bool :=
+  match p, vt with
+  | .int a, .int b => decide (dm.inRange (oldKind a) x) && decide (dm.inRange (oldKind b) x)
+  | _, _ => true
 
 /-- Whether an object of the type `t` fits in one element of the array that
 holds the arguments of a call after the named ones (`Ast.argsDecl`): eight

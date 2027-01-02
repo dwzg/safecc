@@ -6517,6 +6517,27 @@ def vaUb : List (String × Option Int) := [
   | (some (.error true), w) => w == p.2
   | _ => false
 
+/-- Calls of functions without a prototype whose arguments have the signed or the unsigned type that corresponds
+to the one of the parameter: the value, where both types have it, or `none`, where the call is undefined (§6.5.2.2p6). -/
+def oldSigns : List (String × Option Int) := [
+  ("int f(u) unsigned u; { return u == 7; } int main(void) { return f(7); }", some 1),
+  ("int f(u) unsigned u; { return u == 2147483647; } int main(void) { return f(2147483647); }", some 1),
+  ("int f(u) unsigned u; { return 1; } int main(void) { int i; i = -1; return f(i); }", none),
+  ("int f(n) int n; { return n; } int main(void) { return f(5u); }", some 5),
+  ("int f(n) int n; { return 1; } int main(void) { return f(2147483648u); }", none),
+  ("int f(n) long n; { return n == 2147483648; } int main(void) { return f(2147483648ul); }", some 1),
+  ("int f(n) unsigned long long n; { return 1; } int main(void) { long long i; i = -5; return f(i); }", none),
+  -- types of lower rank than `int`: the promoted types count, and the value is then converted (§6.9.1p10)
+  ("int f(c) unsigned char c; { return c; } int main(void) { return f(300u); }", some 44),
+  ("int f(u) unsigned u; { return u; } int main(void) { signed char c; c = 9; return f(c); }", some 9),
+  ("int f(u) unsigned u; { return 1; } int main(void) { signed char c; c = -9; return f(c); }", none)]
+#guard oldSigns.all fun p => match vaBoth p.1, p.2 with
+  | (some (.ok v), some w), some x => v == x && w == x
+  | (some (.error true), none), none => true
+  | _, _ => false
+-- with a prototype such an argument is converted (§6.5.2.2p7)
+#guard inRun "int f(unsigned u) { return u == 4294967295u; } int main(void) { return f(-1); }" 1
+
 -- a call through a pointer to a function with an ellipsis, and a declarator of one
 #guard inRun "int f(int n, ...) { return n; } int main(void) { return (&f)(4, 1); }" 4
 #guard inRun "int f(int n, ...) { return n; } int main(void) { int (*p)(int, ...) = f; return p(4, 1); }" 4

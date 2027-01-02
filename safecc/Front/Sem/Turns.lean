@@ -66,7 +66,7 @@ inductive StmtTurns : PEnv → Mem → Ast.Stmt → Nat → Mem → Prop
   | ifElseF {σ m c t e m1 n m'} : pcval dm σ m c = .ok (0, m1) → StmtTurns (tagsS dm σ t) m1 e n m' →
       StmtTurns σ m (.ifElse c t e) n m'
   | labeled {σ m l b n m'} : StmtTurns σ m b n m' → StmtTurns σ m (.labeled l b) n m'
-  | call {σ m f args g r ps vs m1 fp n m'} : fnId σ f = some (g, r, ps) → qrunArgs dm σ m args ps = .ok (vs, m1, fp) →
+  | call {σ m f args g r ps vs m1 fp n m'} : fnId σ f = some (g, r, ps) → qrunArgs dm σ m (Ast.oldFn f).1 args ps = .ok (vs, m1, fp) →
       K g r ps vs m1 n m' → StmtTurns σ m (.expr (some (.call f args))) n m'
 
 /-- The block items, executed from the memory `m`, come to a loop and make `n` turns of it; then the memory is `m'` (§6.8.2, §6.8p3). The items

@@ -1639,6 +1639,12 @@ def argConv (t : CType) (v : SV) : SV :=
   | .pointer .. => .ptr v.toPtr
   | _ => v
 
+/-- The value `w` of an argument of the type `vt`, converted to the type `t` of its parameter (`argConv`).
+With `o` the function is called without a prototype: where one type is signed and the other the corresponding
+unsigned one (`Elab.oldSign`), a value that one of them does not have makes the call undefined (§6.5.2.2p6). -/
+def argVal (o : Bool) (t vt : CType) (w : SV) : Except UB SV :=
+  if o && Elab.oldSign t vt && !Elab.oldBoth dm t vt w.toInt then .error .callMismatch else .ok (argConv dm t w)
+
 /-- An argument by `r1`, then the others by `R`: they are unsequenced
 (§6.5.2.2p10), so their accesses must not clash (§6.5p2). -/
 def qargsCons (r1 : Mem → Except Err (SV × Mem × BFoot))

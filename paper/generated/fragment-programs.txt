@@ -78,6 +78,7 @@ tests/Run/no_prototype_nested.c
 tests/Run/no_prototype_pointer.c
 tests/Run/no_prototype_value.c
 tests/Run/offsetof.c
+tests/Run/old_style_sign.c
 tests/Run/ordinary/base64.c
 tests/Run/ordinary/bits.c
 tests/Run/ordinary/bst.c
@@ -458,6 +459,8 @@ tests/Run/ub/no_prototype_value.c
 tests/Run/ub/noreturn.c
 tests/Run/ub/null.c
 tests/Run/ub/old_style_none.c
+tests/Run/ub/old_style_sign.c
+tests/Run/ub/old_style_sign2.c
 tests/Run/ub/overflow.c
 tests/Run/ub/pack_compare.c
 tests/Run/ub/pack_neighbour.c

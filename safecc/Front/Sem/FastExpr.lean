@@ -1229,10 +1229,10 @@ def qrun (m : FMem) : Ast.Expr → Except Err (SV × FMem × BFoot)
   | .comma (.cast tn (.call f args)) b => do
     let (_, m1, fa) ← if voidName tn then
         callRun σ callF f (callTy (qty dm σ f) fun _ => qtyProm dm σ args) (fun m => qrun m f >>= qconv dm σ fstF (qty dm σ f))
-          (fun ps m => qrunArgs m args ps) true m
+          (fun ps m => qrunArgs m (Ast.oldFn f).1 args ps) true m
       else castRun dm (σ.fpAt dm (.call f args)) (fstF.fpAt dm (.call f args)) tn (offCast dm σ tn (.call f args)) (qty dm σ (.call f args)) (fun m =>
           callRun σ callF f (callTy (qty dm σ f) fun _ => qtyProm dm σ args) (fun m => qrun m f >>= qconv dm σ fstF (qty dm σ f))
-            (fun ps m => qrunArgs m args ps) false m >>=
+            (fun ps m => qrunArgs m (Ast.oldFn f).1 args ps) false m >>=
             qconv dm σ fstF (qty dm σ (.call f args))) m >>=
         qconv dm σ fstF (qty dm σ (.cast tn (.call f args)))
     qseq fa (fun m => qrun m b >>= qconv dm σ fstF (qty dm σ b)) m1
@@ -1243,7 +1243,7 @@ def qrun (m : FMem) : Ast.Expr → Except Err (SV × FMem × BFoot)
     qseq fa (fun m => qrun m b >>= qconv dm σ fstF (qty dm σ b)) m1
   | .comma (.call f args) b => do
     let (_, m1, fa) ← callRun σ callF f (callTy (qty dm σ f) fun _ => qtyProm dm σ args) (fun m => qrun m f >>= qconv dm σ fstF (qty dm σ f))
-            (fun ps m => qrunArgs m args ps) true m
+            (fun ps m => qrunArgs m (Ast.oldFn f).1 args ps) true m
     qseq fa (fun m => qrun m b >>= qconv dm σ fstF (qty dm σ b)) m1
   | .comma a b => do
     let (_, m1, fa) ← qrun m a >>= qconv dm σ fstF (qty dm σ a)
@@ -1464,7 +1464,7 @@ def qrun (m : FMem) : Ast.Expr → Except Err (SV × FMem × BFoot)
         | _, _ => qbfPost dm b ps (if dec then .sub else .add) (fun m => qbase m l) (fun m => qrun m l) m
       | _, _ => pure (.int 0, m, {})
   | .call f args => callRun σ callF f (callTy (qty dm σ f) fun _ => qtyProm dm σ args) (fun m => qrun m f >>= qconv dm σ fstF (qty dm σ f))
-            (fun ps m => qrunArgs m args ps) false m
+            (fun ps m => qrunArgs m (Ast.oldFn f).1 args ps) false m
   | .sizeofE e =>
     pure (.int (((qty dm σ e).map fun c => szNum dm σ.tags false c.ty).getD 0), m, {})
   | .sizeofT tn =>
@@ -1510,11 +1510,11 @@ def qrunGen (m : FMem) : List Ast.GenericAssoc → Nat → Except Err (SV × FMe
   | _ :: rest, i + 1 => qrunGen m rest i
 
 /-- `Sem.qrunArgs`, on an `FMem`. -/
-def qrunArgs (m : FMem) : List Ast.Expr → List CType → Except Err (List SV × FMem × BFoot)
+def qrunArgs (m : FMem) (o : Bool) : List Ast.Expr → List CType → Except Err (List SV × FMem × BFoot)
   | a :: as, t :: ts =>
     qargsCons (qmap (ptrConvRun dm (σ.fpAt dm a) (fstF.fpAt dm a) t (qty dm σ a) fun m => qrun m a >>= qconv dm σ fstF (qty dm σ a))
-      fun _ w => .ok (argConv dm t w))
-      (fun m => qrunArgs m as ts) m
+      fun _ w => argVal dm o t (((qty dm σ a).map Cl.vt).getD .void) w)
+      (fun m => qrunArgs m o as ts) m
   | _, _ => pure ([], m, {})
 
 /-- `Sem.qrunTrail`, on an `FMem`. -/
@@ -1536,7 +1536,7 @@ def qvalN (m : FMem) (e : Ast.Expr) : Except Err (SV × FMem × BFoot) := qnum (
 /-- `Sem.qdisc`, on an `FMem`. -/
 def qdisc (m : FMem) : Ast.Expr → Except Err (SV × FMem × BFoot)
   | .call f args => callRun σ callF f (callTy (qty dm σ f) fun _ => qtyProm dm σ args) (fun m => qrun dm σ fstF callF m f >>= qconv dm σ fstF (qty dm σ f))
-        (fun ps m => qrunArgs dm σ fstF callF m args ps) true m
+        (fun ps m => qrunArgs dm σ fstF callF m (Ast.oldFn f).1 args ps) true m
   | e => qval dm σ fstF callF m e
 
 /-- `Sem.pcval`, on an `FMem`. -/

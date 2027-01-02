@@ -1110,7 +1110,7 @@ theorem qrun_cast (m : FMem) (tn : Ast.TypeName) (x : Ast.Expr) :
 theorem qrun_callId (m : FMem) (f : Ast.Expr) (args : List Ast.Expr) :
     qrun dm σ fs c m (.call f args) =
       callRun σ c f (callTy (qty dm σ f) fun _ => qtyProm dm σ args) (fun m => qrun dm σ fs c m f >>= qconv dm σ fs (qty dm σ f))
-        (fun ps m => qrunArgs dm σ fs c m args ps) false m := by
+        (fun ps m => qrunArgs dm σ fs c m (Ast.oldFn f).1 args ps) false m := by
   rw [qrun]
 
 /-- `Sem.qrun_comma`. -/
@@ -1440,7 +1440,7 @@ theorem qrun_eq (hc : CallsEq c σ.call) : ∀ (e : Ast.Expr) (m : FMem),
     | some d => cases d <;> first | rfl | exact bindM (qrunTrail_eq hc _ as 0 m) fun _ => rfl
   | .call f args, m => by
     simp only [qrun, Sem.qrun]
-    exact callRun_eq hc _ _ _ (V! f) (fun ps => qrunArgs_eq hc args ps) m
+    exact callRun_eq hc _ _ _ (V! f) (fun ps => qrunArgs_eq hc _ args ps) m
   | .comma a b, m => by
     rw [qrun_comma, Sem.qrun_comma]
     have := sizeOf_voidArg a
@@ -1582,11 +1582,11 @@ theorem qrunTab_eq (hc : CallsEq c σ.call) (e : Ast.Expr) : ∀ (items : List A
     exact qrunTab_eq hc e items (qrunTab_eq hc e rest h)
 termination_by items => (sizeOf items, 0)
 
-theorem qrunArgs_eq (hc : CallsEq c σ.call) : ∀ (as : List Ast.Expr) (ps : List CType),
-    Sim (fun m => qrunArgs dm σ fs c m as ps) (fun m => Sem.qrunArgs dm σ m as ps)
+theorem qrunArgs_eq (hc : CallsEq c σ.call) (o : Bool) : ∀ (as : List Ast.Expr) (ps : List CType),
+    Sim (fun m => qrunArgs dm σ fs c m o as ps) (fun m => Sem.qrunArgs dm σ m o as ps)
   | a :: as, t :: ts => by
     simp only [qrunArgs, Sem.qrunArgs]
-    exact qargsCons_eq (qmap_eq (ptrConvRun_eq _ _ (V! a)) fun _ _ => rfl) (qrunArgs_eq hc as ts)
+    exact qargsCons_eq (qmap_eq (ptrConvRun_eq _ _ (V! a)) fun _ _ => rfl) (qrunArgs_eq hc o as ts)
   | [], _ => by intro m; cases ‹List CType› <;> simp only [qrunArgs, Sem.qrunArgs] <;> rfl
   | _ :: _, [] => by intro m; simp only [qrunArgs, Sem.qrunArgs]; rfl
 termination_by as => (sizeOf as, 0)
@@ -1611,7 +1611,7 @@ termination_by as => (sizeOf as, 0)
 theorem qdisc_eq (hc : CallsEq c σ.call) (e : Ast.Expr) : Sim (fun m => qdisc dm σ fs c m e) (fun m => Sem.qdisc dm σ m e) := by
   by_cases h : ∃ f args, e = .call f args
   · obtain ⟨f, args, rfl⟩ := h
-    exact callRun_eq hc _ _ _ (V! f) (fun ps => qrunArgs_eq hc args ps)
+    exact callRun_eq hc _ _ _ (V! f) (fun ps => qrunArgs_eq hc _ args ps)
   · have hn : ∀ f args, e ≠ .call f args := fun f args he => h ⟨f, args, he⟩
     intro m
     dsimp only

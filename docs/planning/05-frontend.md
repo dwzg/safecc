@@ -479,7 +479,9 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
      - `oldUnit`: a definition with an identifier list gets a prototype, and
        its calls a mark (`Ast.oldCallee`), if the unit has no other use of the
        function (§6.9.1p6). With the mark the types of the arguments have to
-       be right before a conversion (`Elab.oldFits`, §6.5.2.2p6). A function
+       be right before a conversion (`Elab.oldFits`, §6.5.2.2p6), or be the
+       signed and the unsigned type of one rank (`Elab.oldSign`), where a value that one of
+       them does not have makes the call undefined. A function
        that another unit can call has to have parameters whose types are
        their own promotions; in a program of one unit there is none.
      - `storeUnit`: `register` of a scalar object whose address no `&` can

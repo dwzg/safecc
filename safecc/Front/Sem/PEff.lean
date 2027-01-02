@@ -1284,13 +1284,15 @@ assigned to an object of the type of its parameter (§6.5.2.2p2, p7,
 type. The arguments for no parameter, as one argument (`Ast.Expr.trailing`),
 are for the parameter of the type `argsTy`, and no other argument is. With `o`
 the function is called without a prototype (`Ast.oldFn`), and the promoted types have
-to agree (`Elab.oldFits`): another call is undefined (§6.5.2.2p6). -/
+to agree (`Elab.oldFits`), or be the signed and the unsigned type of one rank (`Elab.oldSign`), where
+the value decides (`argVal`): another call is undefined (§6.5.2.2p6). -/
 def qtyArgs (o : Bool) : List Ast.Expr → List CType → Bool
   | [], [] => true
   | a :: as, t :: ts =>
     argOk (qty a) (nullConst dm σ a) (voidNull dm σ a == some true) t &&
       (isTrailing a == (t == argsTy)) &&
-      (!o || Elab.oldFits t (((qty a).map Cl.vt).getD .void)) && qtyArgs o as ts
+      (!o || Elab.oldFits t (((qty a).map Cl.vt).getD .void) || Elab.oldSign t (((qty a).map Cl.vt).getD .void)) &&
+      qtyArgs o as ts
   | _, _ => false
 
 /-- The types of the arguments `as` of a call after the default argument promotions
@@ -1542,10 +1544,10 @@ def qrun (m : Mem) : Ast.Expr → Except Err (SV × Mem × BFoot)
     -- the left operand is `qdisc m (voidArg a)` (`qrun_comma`)
     let (_, m1, fa) ← if voidName tn then
         callRun σ f (callTy (qty dm σ f) fun _ => qtyProm dm σ args) (fun m => qrun m f >>= qconv dm σ (qty dm σ f))
-          (fun ps m => qrunArgs m args ps) true m
+          (fun ps m => qrunArgs m (Ast.oldFn f).1 args ps) true m
       else castRun dm (σ.fpAt dm (.call f args)) tn (offCast dm σ tn (.call f args)) (qty dm σ (.call f args)) (fun m =>
           callRun σ f (callTy (qty dm σ f) fun _ => qtyProm dm σ args) (fun m => qrun m f >>= qconv dm σ (qty dm σ f))
-            (fun ps m => qrunArgs m args ps) false m >>=
+            (fun ps m => qrunArgs m (Ast.oldFn f).1 args ps) false m >>=
             qconv dm σ (qty dm σ (.call f args))) m >>=
         qconv dm σ (qty dm σ (.cast tn (.call f args)))
     qseq fa (fun m => qrun m b >>= qconv dm σ (qty dm σ b)) m1
@@ -1556,7 +1558,7 @@ def qrun (m : Mem) : Ast.Expr → Except Err (SV × Mem × BFoot)
     qseq fa (fun m => qrun m b >>= qconv dm σ (qty dm σ b)) m1
   | .comma (.call f args) b => do
     let (_, m1, fa) ← callRun σ f (callTy (qty dm σ f) fun _ => qtyProm dm σ args) (fun m => qrun m f >>= qconv dm σ (qty dm σ f))
-            (fun ps m => qrunArgs m args ps) true m
+            (fun ps m => qrunArgs m (Ast.oldFn f).1 args ps) true m
     qseq fa (fun m => qrun m b >>= qconv dm σ (qty dm σ b)) m1
   | .comma a b => do
     let (_, m1, fa) ← qrun m a >>= qconv dm σ (qty dm σ a)
@@ -1790,7 +1792,7 @@ def qrun (m : Mem) : Ast.Expr → Except Err (SV × Mem × BFoot)
         | _, _ => qbfPost dm b ps (if dec then .sub else .add) (fun m => qbase m l) (fun m => qrun m l) m
       | _, _ => pure (.int 0, m, {})
   | .call f args => callRun σ f (callTy (qty dm σ f) fun _ => qtyProm dm σ args) (fun m => qrun m f >>= qconv dm σ (qty dm σ f))
-            (fun ps m => qrunArgs m args ps) false m
+            (fun ps m => qrunArgs m (Ast.oldFn f).1 args ps) false m
   -- the operand of `sizeof` is not evaluated (§6.5.3.4p2)
   | .sizeofE e =>
     pure (.int (((qty dm σ e).map fun c => szNum dm σ.tags false c.ty).getD 0), m, {})
@@ -1848,13 +1850,13 @@ def qrunGen (m : Mem) : List Ast.GenericAssoc → Nat → Except Err (SV × Mem 
 /-- The values of the arguments `args` of a call, for parameters of the
 types `ps`: evaluated from left to right, unsequenced (§6.5p2,
 §6.5.2.2p10), each converted as by assignment to the type of its
-parameter (§6.5.2.2p7, §6.5.16.1p2); the memory after them, and their
-accesses. -/
-def qrunArgs (m : Mem) : List Ast.Expr → List CType → Except Err (List SV × Mem × BFoot)
+parameter (§6.5.2.2p7, §6.5.16.1p2), or with `o` passed without a prototype (`argVal`, §6.5.2.2p6);
+the memory after them, and their accesses. -/
+def qrunArgs (m : Mem) (o : Bool) : List Ast.Expr → List CType → Except Err (List SV × Mem × BFoot)
   | a :: as, t :: ts =>
     qargsCons (qmap (ptrConvRun dm (σ.fpAt dm a) t (qty dm σ a) fun m => qrun m a >>= qconv dm σ (qty dm σ a))
-      fun _ w => .ok (argConv dm t w))
-      (fun m => qrunArgs m as ts) m
+      fun _ w => argVal dm o t (((qty dm σ a).map Cl.vt).getD .void) w)
+      (fun m => qrunArgs m o as ts) m
   | _, _ => pure ([], m, {})
 
 /-- The arguments `as` of a call that are for no parameter of the function
@@ -1922,7 +1924,7 @@ def discOk (e : Ast.Expr) : Bool := (qty dm σ e).isSome || vcallOk dm σ e
 expression is evaluated as `qval` says. -/
 def qdisc (m : Mem) : Ast.Expr → Except Err (SV × Mem × BFoot)
   | .call f args => callRun σ f (callTy (qty dm σ f) fun _ => qtyProm dm σ args) (fun m => qrun dm σ m f >>= qconv dm σ (qty dm σ f))
-        (fun ps m => qrunArgs dm σ m args ps) true m
+        (fun ps m => qrunArgs dm σ m (Ast.oldFn f).1 args ps) true m
   | e => qval dm σ m e
 
 /-- Only a call is a call of a function that returns `void`. -/
@@ -1960,7 +1962,7 @@ theorem qrun_cast (m : Mem) (tn : Ast.TypeName) (x : Ast.Expr) :
 theorem qrun_callId (m : Mem) (f : Ast.Expr) (args : List Ast.Expr) :
     qrun dm σ m (.call f args) =
       callRun σ f (callTy (qty dm σ f) fun _ => qtyProm dm σ args) (fun m => qrun dm σ m f >>= qconv dm σ (qty dm σ f))
-        (fun ps m => qrunArgs dm σ m args ps) false m := by
+        (fun ps m => qrunArgs dm σ m (Ast.oldFn f).1 args ps) false m := by
   rw [qrun]
 
 theorem vcallOk_callId (f : Ast.Expr) (args : List Ast.Expr) :

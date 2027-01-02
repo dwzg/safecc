@@ -911,8 +911,15 @@ mutant spec-old-argument
 kind spec
 what a function defined with an identifier list may be called with any argument that an assignment converts (§6.5.2.2p6)
 edit safecc/Front/Sem/PEff.lean
--      (!o || Elab.oldFits t (((qty a).map Cl.vt).getD .void)) && qtyArgs o as ts
-+      (!o || Elab.oldFits t t) && qtyArgs o as ts
+-      (!o || Elab.oldFits t (((qty a).map Cl.vt).getD .void) || Elab.oldSign t (((qty a).map Cl.vt).getD .void)) &&
++      (!o || Elab.oldFits t t) &&
+
+mutant spec-old-sign
+kind spec
+what a function without a prototype gets a negative `int` converted to `unsigned int`, which is undefined (§6.5.2.2p6)
+edit safecc/Front/Sem/PBase.lean
+-  if o && Elab.oldSign t vt && !Elab.oldBoth dm t vt w.toInt then .error .callMismatch else .ok (argConv dm t w)
++  .ok (argConv dm t w)
 
 mutant spec-offset-past
 kind spec

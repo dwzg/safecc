@@ -61,7 +61,7 @@ def evalStmtTurns (KE : String → CType → List CType → List SV → Mem → 
     | .expr (some (.call f args)) =>
       match fnId σ f with
       | some (g, r, ps) =>
-        match qrunArgs dm σ m args ps with
+        match qrunArgs dm σ m (Ast.oldFn f).1 args ps with
         | .ok (vs, m1, _) => KE g r ps vs m1 n
         | .error _ => none
       | none => none
