@@ -259,6 +259,26 @@ for g in ("invalid", "optional", "library", "choice"):
     m("ctsWhy" + g.capitalize(), str(sum(w[0] == g for w in why.values())))
 m("ctsGcc", str(sum(w[1] for w in why.values())))
 m("ctsGoodOutside", str(sum(r[0] in good and r[5] != "inside" for r in cts)))
+for name, pre in (("gcctorture-first", "gtFirst"), ("gcctorture", "gt")):
+    gt = [l.rstrip("\n").split("\t") for l in open(f"paper/data/{name}.tsv", encoding="utf-8")]
+    m(pre + "Commit", next(r[0] for r in gt if r[0].startswith("#@")).split()[1])
+    gt = [r for r in gt if not r[0].startswith("#")]
+    runs = [r for r in gt if r[1] == "c17" and r[2] == r[3] == "ok"]
+    good = [r for r in runs if r[4] == r[5] == "ok"]
+    m(pre + "All", fmt(len(gt)))
+    m(pre + "Runs", fmt(len(runs)))
+    m(pre + "Good", fmt(len(good)))
+    m(pre + "Inside", fmt(sum(r[6] == "inside" for r in good)))
+    m(pre + "Outside", fmt(sum(r[6] != "inside" for r in good)))
+    for k in ("c17", "extension", "invalid"):
+        m(pre + {"c17": "Std"}.get(k, k.capitalize()), fmt(sum(r[1] == k for r in gt)))
+known = {r[0]: r[2] for r in (l.rstrip("\n").split("\t")
+         for l in open("tests/GccTorture/KNOWN.tsv", encoding="utf-8") if not l.startswith("#"))}
+if {r[0] for r in runs} - {r[0] for r in good} != set(known):
+    sys.exit("paper-numbers: paper/data/gcctorture.tsv and tests/GccTorture/KNOWN.tsv differ")
+m("gtWhyAll", str(len(known)))
+for g in ("invalid", "optional", "choice"):
+    m("gtWhy" + g.capitalize(), str(sum(w == g for w in known.values())))
 bcommit, bdate, bmach, bwall, bcpu = [l.rstrip("\n").split("\t") for l in
     open("paper/data/build.tsv", encoding="utf-8") if not l.startswith("#")][-1]
 m("buildCommit", bcommit)

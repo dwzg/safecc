@@ -91,6 +91,7 @@ He also points out that determinising a program and then checking for sequence-p
 His thesis~\citep{krebbers2015thesis} extends this into CH2O.
 CH2O is a Coq specification of the sequential fragment of C11, with operational, executable and axiomatic semantics proved to correspond.
 \citet{ellison2012popl} give an executable semantics of C in K that passes 99.2\% of 776 GCC torture tests.
+We ran a later version of these tests (\cref{sec:othertests}), but chose the programs in another way, so the two results cannot be compared.
 They ``map unsequenced behavior into nondeterministic behavior'' and detect unsequenced writes with a set of locations written since the last sequence point, a strategy they say is similar to Norrish's.
 \citet{hathhorn2015pldi} extend it to a ``negative'' semantics that also rejects undefined programs.
 Its tool explores one evaluation strategy by default and can search the others.

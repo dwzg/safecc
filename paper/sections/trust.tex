@@ -142,7 +142,7 @@ script & Meta code, unverified. Each has planted faults that it must
   headers of Csmith, and casts for its implicit conversions between pointers to different types, which C17 does not
   allow (§6.5.16.1p1). A program returns eight bits of its checksum, which would miss one wrong checksum in 256. The compiler was that of commit
   \texttt{6412291e}. Unlike the other tests here, this one is run by hand, not by the gate.
-\item \emph{Tests written by others.} \lean{scripts/difftest-c-testsuite.py} runs the \ctsAll{} programs of
+\item \emph{Tests written by others.}\label{sec:othertests} \lean{scripts/difftest-c-testsuite.py} runs the \ctsAll{} programs of
   c-testsuite~\citep{ctestsuite}, which its authors collected to test C compilers. The suite is not in our repository. \ctsLibrary{} of the programs
   print, or call other functions of the library: they get small functions of ours, which compare the output with
   the expected one. On commit \texttt{\ctsCommit}, \ctsGood{} give the expected result on both targets, and \ctsInside{} are in the proved
@@ -151,6 +151,20 @@ script & Meta code, unverified. Each has planted faults that it must
   what C17 leaves to the implementation: a pragma of GCC, a macro, and the integer type of an enumeration. The first
   run found no wrong code, but that safecc did not define macros such as \lean{__LP64__}, for which portable programs ask.
   This one is run by hand too.
+
+  The torture tests of GCC~14.2~\citep{gcctorture} are the larger set: \gtAll{} programs that its developers wrote, many after a bug
+  (\lean{scripts/difftest-gcc-torture.py}, also run by hand; the programs are not in our repository). Most are older than C99 in
+  style, so the script first adds missing declarations, writes \lean{int main}, and replaces built-in functions of GCC
+  by small ones of ours. By the diagnostics of GCC itself, \gtStd{} of the programs are then C17, \gtExtension{} use an
+  extension and \gtInvalid{} are invalid. Our selection thus rests on a compiler, not on the standard, and a program with
+  undefined behaviour can be among the \gtStd{}. GCC without optimization gives the expected result for \gtRuns{} of them on
+  both targets, and safecc for \gtGood{} of these. Of the other \gtWhyAll{}, \gtWhyOptional{} need variable length arrays or complex types,
+  which C17 makes optional, \gtWhyInvalid{} are undefined, and \gtWhyChoice{} want what C17 leaves to the
+  implementation, such as arithmetic in exactly 40 bits for a bit-field of that width. We found no wrong code. In the first measurement
+  (commit \texttt{\gtFirstCommit}), before we changed anything for these tests, \gtFirstInside{} of the \gtFirstGood{} were in the proved fragment. They showed four gaps, among
+  them \lean{const static}, with the storage class behind another specifier. With these closed it is \gtInside{}
+  (commit \texttt{\gtCommit}), which is no longer a blind measurement. Most of the \gtOutside{} outside call functions with a variable
+  number of arguments in ways that the proofs do not cover, or functions defined in the old style with arguments of another type.
 \item \emph{Differential tests of layout} (\lean{scripts/difftest-static.sh}):
   sizes, alignments and offsets against clang for both targets.
 \item \emph{Bare-metal runs}: the programs of \lean{tests/Device} write
@@ -161,7 +175,7 @@ script & Meta code, unverified. Each has planted faults that it must
 \item \emph{Unit tests}: \guardsTests{} \texttt{\#guard} checks and the
   kernel-checked runs in \lean{safecc_tests} (\klinesTests{} lines).
 \end{itemize}
-Except for the comparison with the generators of others, all of these are in \lean{scripts/ci.sh}, the gate that the project's
+Except for the comparisons with the generators and tests of others, all of these are in \lean{scripts/ci.sh}, the gate that the project's
 rules require before every push, and in CI on every push.
 
 \subsection{Checks of the checks}
@@ -322,7 +336,10 @@ declaration that names it), two in the newest rewrites (the size of an array tak
 completes it, which accepts an invalid program, and a typedef name in a type name that keeps its meaning at file
 scope though the function declares it again), two in the rewrite of functions that get a prototype later (a call
 before the prototype that converts its arguments as if the prototype were visible, §6.5.2.2p6, and a function that has
-the prototype too early where it is used as a value, §6.2.7p4), the parameters of a function packed in one unit of a program with several,
+the prototype too early where it is used as a value, §6.2.7p4), four in the steps that the torture tests of GCC led to
+(a storage class that is ignored behind another specifier, §6.7.1, an old-style definition accepted after a prototype with
+which it is not compatible, §6.7.6.3p15, a member that takes a variable number of arguments because a member of another
+structure with its name does, §6.2.3p1, and a compound literal that names the variable it initializes and gets the one outside, §6.2.1p7), the parameters of a function packed in one unit of a program with several,
 which then does not link, a rewrite that forgets the object for the value of an
 assignment to a bit-field, two wrong choices of the object that keeps an address
 during an assignment, after which a valid program has no value, two bit-fields in one byte taken for one object, which
