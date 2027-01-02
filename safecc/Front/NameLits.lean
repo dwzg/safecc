@@ -1084,7 +1084,7 @@ arguments, no `_Thread_local`, no declaration with
 linkage in a block, no function that is declared and nowhere defined or used, no pointer at file scope to a structure that is completed later, no array at file scope
 that is first declared without a size and an initializer, no function that is declared with a prototype and then defined with an identifier list, no function that is first declared without a prototype and then with one that has parameters, no type name with a function or array declarator in an expression, no `register` or `auto` in a function, no type that a
 function defines in a typedef, no function that is declared with `extern`, none
-that is defined with more than eight parameters, no prototype with a parameter
+that is defined with more than eight parameters or more than seven before an ellipsis, no prototype with a parameter
 that takes more than pointer declarators or one array declarator, and no
 compound literal at file scope. -/
 def plainUnit (tu : TransUnit) : Bool :=

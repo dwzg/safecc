@@ -6518,11 +6518,22 @@ def vaUb : List (String × Option Int) := [
 -- a call through a pointer to a function with an ellipsis, and a declarator of one
 #guard inRun "int f(int n, ...) { return n; } int main(void) { return (&f)(4, 1); }" 4
 #guard inRun "int f(int n, ...) { return n; } int main(void) { int (*p)(int, ...) = f; return p(4, 1); }" 4
--- outside: arguments that take more than eight bytes, more than seven parameters
+-- more than seven parameters before the ellipsis: the last ones in a structure (`Ast.packUnit`)
+#guard inRun "#include <stdarg.h>\nint f(int a, int b, int c, int d, int e, int g, int h, int i, ...) { va_list ap; va_start(ap, i); return va_arg(ap, int) + i; } int main(void) { return f(1, 2, 3, 4, 5, 6, 7, 8, 9); }" 17
+#guard inRun "int f(int a, int b, int c, int d, int e, int g, int h, int i, ...) { return h * i; } int main(void) { return f(1, 2, 3, 4, 5, 6, 7, 8); }" 56
+#guard inRun "int f(int, int, int, int, int, int, int, int, int, ...); int main(void) { return f(1, 2, 3, 4, 5, 6, 7, 8, 9, 1, 2, 3); } int f(int a, int b, int c, int d, int e, int g, int h, int i, int j, ...) { return 10 * h + j - i; }" 71
+-- outside: a store in an argument for the structure, whose initializers are sequenced (§6.7.9p23), and a function of which
+-- the address is taken; rejected: too few arguments (§6.5.2.2p2), a declaration without the ellipsis (§6.7.6.3p15)
+#guard let src := "int f(int a, int b, int c, int d, int e, int g, int h, int i, ...) { return h * i; } int main(void) { int k = 7; return f(1, 2, 3, 4, 5, 6, k++, 8, 1); }"
+  lunitOf src == none && coreRunF src == some 56
+#guard let src := "int f(int a, int b, int c, int d, int e, int g, int h, int i, ...) { return h * i; } int main(void) { int (*p)(int, int, int, int, int, int, int, int, ...) = f; return p(1, 2, 3, 4, 5, 6, 7, 8, 1); }"
+  lunitOf src == none && coreRunF src == some 56
+#guard bothReject "int f(int a, int b, int c, int d, int e, int g, int h, int i, ...) { return h; } int main(void) { return f(1, 2, 3, 4, 5, 6, 7); }"
+#guard bothReject "int f(int a, int b, int c, int d, int e, int g, int h, int i); int f(int a, int b, int c, int d, int e, int g, int h, int i, ...) { return h; } int main(void) { return f(1, 2, 3, 4, 5, 6, 7, 8); }"
+-- outside: arguments that take more than eight bytes
 def vaOut : List (String × Int) := [
   ("struct s { int a[3]; }; int f(int n, ...) { va_list ap; va_start(ap, n); return va_arg(ap, struct s).a[2]; } int main(void) { struct s x = {{1, 2, 3}}; return f(0, x); }", 3),
-  ("int f(int n, ...) { return n; } int main(void) { return f(4, 1.0L); }", 4),
-  ("int f(int a, int b, int c, int d, int e, int g, int h, int i, ...) { va_list ap; va_start(ap, i); return va_arg(ap, int) + i; } int main(void) { return f(1, 2, 3, 4, 5, 6, 7, 8, 9); }", 17)]
+  ("int f(int n, ...) { return n; } int main(void) { return f(4, 1.0L); }", 4)]
 #guard vaOut.all fun p => lunitOf ("#include <stdarg.h>\n" ++ p.1) == none &&
   coreRunF ("#include <stdarg.h>\n" ++ p.1) == some p.2
 -- a function that is declared again where it is called (`Ast.hoistUnit`)

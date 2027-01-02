@@ -132,7 +132,10 @@ the call keeps its arguments, and has no meaning in the semantics.
   needs more than one slot (`long double`, a structure of more than eight
   bytes), the elaborator allocates another object of the right size
   (`placeArgs`), as it does for the calls `nameUnit` leaves alone.
-* A function with more than eight core parameters keeps the older scheme
+* `Ast.packUnit` leaves at most seven named parameters, the last of them a structure
+  with the others, where it can (since 2027-01-02). The structure stands before the
+  arguments for the ellipsis, which stay as they are.
+* Another function with more than eight core parameters keeps the older scheme
   (`blockPtr`): the parameters after the seventh are in the block too.
 
 Before this change the arguments after the named ones were evaluated before
@@ -183,7 +186,9 @@ they had; the units they speak of are more.
 * Calls through what another call returns, or `?:` gives, a pointer to a function
   with an ellipsis, and through members whose name does not say the type (above).
 * Functions that return a pointer to a function and have an ellipsis.
-* More than seven named parameters before the ellipsis.
+* More than seven named parameters before the ellipsis, where `Ast.packUnit` leaves them: in
+  a function that another unit can call or whose name is used for a pointer, where an
+  argument for one of the last parameters has a store in it, or where the addresses of too many are taken.
 * Calls in the initializer of an object with static storage duration, which
   no constant expression has, and in a declaration `nameD` leaves alone
   (several of them: a type defined in the initializer).

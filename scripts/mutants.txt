@@ -1019,6 +1019,14 @@ edit safecc/Front/Rewrite.lean
 -      if known.scalar true ss d && !as.any (namesTree (d.name?.getD "") treeFuel) then some i else none)
 +      if known.scalar true ss d then some i else none)
 
+mutant spec-pack-ellipsis
+kind spec
+what the first argument for the ellipsis of a function with too many parameters is lost (§6.5.2.2p7)
+follow the elaborator and the semantics both take the calls of packUnit
+edit safecc/Front/Rewrite.lean
+-        ((pickIdx is false as).map fun a => .mk [] (.expr a)) false :: as.drop k)
++        ((pickIdx is false as).map fun a => .mk [] (.expr a)) false :: as.drop (k + 1))
+
 mutant spec-pack-units
 kind spec
 what a function that another unit calls passes its last parameters in a structure (§6.2.7p2)

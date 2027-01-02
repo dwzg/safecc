@@ -32,7 +32,7 @@ has none of the constructs is its own rewriting (`hoistUnit_same`,
 * `oldUnit`: functions that are defined with an identifier list (§6.9.1p6).
 * `storeUnit`: storage-class specifiers that say nothing (§6.7.1), and types
   that a typedef (§6.7.8) or the declaration of a qualified object (§6.7.3) in a block defines.
-* `packUnit`: the parameters of a function after the seventh (§6.9.1p9).
+* `packUnit`: the parameters of a function after the seventh, or the sixth before an ellipsis (§6.9.1p9).
 * `protoUnit`: the types of the parameters of a prototype (§6.7.8p3).
 -/
 
@@ -1744,10 +1744,10 @@ def paramText : Param → String
       | d => d)
 
 /-- The parameters of the function `f` in an external declaration that declares
-it with a prototype. -/
-def ExtDecl.paramsOf (f : String) : ExtDecl → Option (List Param)
-  | .fn _ _ (.mk _ (.func (.ident g) ps false)) [] _
-  | .decl _ (.decl _ [⟨.mk _ (.func (.ident g) ps false), none⟩]) => if g == f then some ps else none
+it with a prototype, and whether an ellipsis follows them (§6.7.6.3p9). -/
+def ExtDecl.paramsOf (f : String) : ExtDecl → Option (List Param × Bool)
+  | .fn _ _ (.mk _ (.func (.ident g) ps v)) [] _
+  | .decl _ (.decl _ [⟨.mk _ (.func (.ident g) ps v), none⟩]) => if g == f then some (ps, v) else none
   | _ => none
 
 /-- Whether an expression has an assignment, an increment or a decrement in it
@@ -1772,22 +1772,26 @@ def packName (x : String) : String := x ++ ":par"
 def pickIdx {α : Type} (is : List Nat) (r : Bool) (l : List α) : List α :=
   l.zipIdx.filterMap fun (a, i) => if is.contains i != r then some a else none
 
-/-- The call `e` of `f`, of `k` parameters, with the arguments for those with
-the numbers `is` in the structure; other expressions as they are. -/
-def packCall (f : String) (k : Nat) (is : List Nat) : Expr → Expr
+/-- Whether a call with `n` arguments has one for each of the `k` parameters,
+and more only for an ellipsis, `v` (§6.5.2.2p2, p6). -/
+def argsFit (k : Nat) (v : Bool) (n : Nat) : Bool := n == k || v && k < n
+
+/-- The call `e` of `f`, of `k` parameters and with an ellipsis if `v`, with the arguments for those with
+the numbers `is` in the structure, which stands before the arguments for the ellipsis; other expressions as they are. -/
+def packCall (f : String) (k : Nat) (v : Bool) (is : List Nat) : Expr → Expr
   | .call (.ident g) as =>
-    if g == f && as.length == k then
-      .call (.ident f) (pickIdx is true as ++ [.compound (.mk [.suRef false (packTag f)] default)
-        ((pickIdx is false as).map fun a => .mk [] (.expr a)) false])
+    if g == f && argsFit k v as.length then
+      .call (.ident f) (pickIdx is true (as.take k) ++ .compound (.mk [.suRef false (packTag f)] default)
+        ((pickIdx is false as).map fun a => .mk [] (.expr a)) false :: as.drop k)
     else .call (.ident g) as
   | e => e
 
-/-- The external declaration `e` with the parameters of `f`, which has `k`, with
+/-- The external declaration `e` with the parameters of `f`, which has `k`, and an ellipsis if `v`, with
 the numbers `is` in the structure. -/
-def packExt (f : String) (k : Nat) (is : List Nat) (e : ExtDecl) : ExtDecl :=
+def packExt (f : String) (k : Nat) (v : Bool) (is : List Nat) (e : ExtDecl) : ExtDecl :=
   let pack (ps : List Param) : List Param :=
     pickIdx is true ps ++ [.mk [.suRef false (packTag f)] (.mk [] (.ident Elab.packVar))]
-  match e.mapE (packCall f k is) with
+  match e.mapE (packCall f k v is) with
   | .fn l ss (.mk q (.func (.ident g) ps v)) kr body =>
     if g == f then
       let xs := (pickIdx is false ps).filterMap fun
@@ -1801,12 +1805,16 @@ def packExt (f : String) (k : Nat) (is : List Nat) (e : ExtDecl) : ExtDecl :=
     .decl l (.decl ss [⟨.mk q (.func (.ident g) (if g == f then pack ps else ps) v), none⟩])
   | e => e
 
+/-- The number of parameters that a function may have in the core language, which passes eight
+arguments: with an ellipsis, `v`, one of them is the pointer to the arguments for it (`Elab.argsTy`). -/
+def parMax (v : Bool) : Nat := if v then 7 else 8
+
 /-- Whether the parameters of the function `f` of the unit `tu` may be put in a
-structure: those of its definition, and the numbers of the ones that are. `solo`
+structure: those of its definition, whether an ellipsis follows them, and the numbers of the ones that are. `solo`
 says that the unit is the whole program. The parameters of `main` stay as they
 are (§5.1.2.2.1p1). -/
-def packable (solo : Bool) (tu : TransUnit) (f : String) : Option (List Param × List Nat) := do
-  let ps ← tu.findSome? fun
+def packable (solo : Bool) (tu : TransUnit) (f : String) : Option (List Param × Bool × List Nat) := do
+  let (ps, v) ← tu.findSome? fun
     | .fn l ss d kr body =>
       -- no other unit calls it: it has internal linkage by its definition, or
       -- there is none
@@ -1821,11 +1829,11 @@ def packable (solo : Bool) (tu : TransUnit) (f : String) : Option (List Param ×
     | .fn _ _ d _ body => if d.name? == some f then
         (d.paramTrees ++ BlockItem.trees body).flatMap (addrTrees treeFuel) else []
     | .decl .. => []
-  -- the last `k - 7` parameters of scalar type whose address is not taken
+  -- the last parameters of scalar type, one more than there are too many, whose address is not taken
   let scal := (ps.zipIdx.filterMap fun
     | (.mk ss d, i) =>
       if known.scalar true ss d && !as.any (namesTree (d.name?.getD "") treeFuel) then some i else none)
-  let is := scal.drop (scal.length - (k - 7))
+  let is := scal.drop (scal.length - (k + 1 - parMax v))
   let simple := (pickIdx is false ps).all fun
     | .mk ss d =>
       let t := (Param.mk ss d).tree
@@ -1840,15 +1848,15 @@ def packable (solo : Bool) (tu : TransUnit) (f : String) : Option (List Param ×
   let text (qs : List Param) : List String := (pickIdx is false qs).map paramText
   let calls := tu.map (·.mapE fun
     | .call (.ident g) as =>
-      if g == f && as.length == k && !(pickIdx is false as).any storeTree then .call (.paren (.const (.int 0 .int))) as
+      if g == f && argsFit k v as.length && !(pickIdx is false as).any storeTree then .call (.paren (.const (.int 0 .int))) as
       else .call (.ident g) as
     | e => e)
-  if k > 8 && is.length == k - 7 && names.all (·.isSome) && names.Nodup && simple &&
+  if k > parMax v && is.length == k + 1 - parMax v && names.all (·.isSome) && names.Nodup && simple &&
       -- `__counted_by` names a parameter of the function (`Elab.stripCount`)
       !tu.any (fun e => e.name? == some f && kwTree "__counted_by" treeFuel e.tree) &&
       -- each declaration has a prototype with parameters of the same types
       tu.all (fun e => if e.name? == some f then
-        (e.paramsOf f).any fun qs => qs.length == k && text qs == text ps && qs.all fun
+        (e.paramsOf f).any fun (qs, w) => w == v && qs.length == k && text qs == text ps && qs.all fun
           | .mk ss d => d.bare.wf (known.base ss) false false else true) &&
       -- the identifiers mean the same in each function
       tu.all (fun
@@ -1859,7 +1867,7 @@ def packable (solo : Bool) (tu : TransUnit) (f : String) : Option (List Param ×
         | .decl .. => true) &&
       -- the function is only called
       calls.all (fun e => !(usesOf f e))
-  then some (ps, is) else none
+  then some (ps, v, is) else none
 where
   /-- Whether an expression of the external declaration is the identifier. -/
   usesOf (f : String) (e : ExtDecl) : Bool :=
@@ -1876,24 +1884,24 @@ def packFuns (solo : Bool) : List String → TransUnit → TransUnit
   | f :: fs, tu =>
     match packable solo tu f with
     | none => packFuns solo fs tu
-    | some (ps, is) =>
+    | some (ps, v, is) =>
       let ms := (pickIdx is false ps).map fun
         | .mk ss d => StructDecl.field ss [.mk (d.bare.toMember (packName (d.name?.getD ""))) none]
       let i := (tu.findIdx? fun e => e.name? == some f).getD 0
       let l := match tu[i]? with
         | some (.fn l ..) | some (.decl l _) => l
         | none => 0
-      let tu' := tu.map (packExt f ps.length is)
+      let tu' := tu.map (packExt f ps.length v is)
       packFuns solo fs (tu'.take i ++ .decl l (.decl [.su false (some (packTag f)) ms] []) :: tu'.drop i)
 
-/-- The functions that the unit defines with more than eight parameters. -/
+/-- The functions that the unit defines with more than eight parameters, or seven before an ellipsis (`parMax`). -/
 def manyParams (tu : TransUnit) : List String := tu.filterMap fun
   | .fn l ss d kr body =>
     let e := ExtDecl.fn l ss d kr body
-    if (e.name?.bind e.paramsOf).any (·.length > 8) then e.name? else none
+    if (e.name?.bind e.paramsOf).any (fun (ps, v) => ps.length > parMax v) then e.name? else none
   | .decl .. => none
 
-/-- The translation unit with the parameters after the seventh of its functions
+/-- The translation unit with the parameters after the seventh of its functions, or the sixth before an ellipsis,
 in structures (`packFuns`), if it has one declarator in each declaration
 (`extSingle`). -/
 def packUnit (solo : Bool) (tu : TransUnit) : TransUnit :=
@@ -1901,7 +1909,7 @@ def packUnit (solo : Bool) (tu : TransUnit) : TransUnit :=
   | [] => tu
   | fs => if tu.all extSingle && fitsUnit tu then packFuns solo fs tu else tu
 
-/-- A unit without a function with more than eight parameters is its own
+/-- A unit without a function with too many parameters (`manyParams`) is its own
 `packUnit`. -/
 theorem packUnit_same {solo : Bool} {tu : TransUnit} (h : manyParams tu = []) : packUnit solo tu = tu := by
   rw [packUnit, h]

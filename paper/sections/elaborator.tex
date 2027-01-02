@@ -148,7 +148,7 @@ semantics already know (\lean{safecc/Front/Rewrite.lean} and
   \lean{extern} where they say nothing (§6.7.1), and gives a structure that a
   typedef or the declaration of a qualified object in a block defines a declaration of its own, and the other
   declarators its tag;
-\item \lean{packUnit} puts parameters of a function with more than eight into
+\item \lean{packUnit} puts parameters of a function with more than eight, or seven before an ellipsis, into
   one structure, as the core language passes at most eight, if no other unit can
   call the function: it is \lean{static}, or the program has one unit;
 \item \lean{protoUnit} names the type of a parameter such as

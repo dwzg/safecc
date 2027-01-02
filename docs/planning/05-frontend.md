@@ -491,7 +491,7 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
        that is `static`, or in a program of one unit, and that is only called, but for those that an operand of `&` names, are
        the members of a structure, the last
        parameter, and the arguments a compound literal (§6.9.1p9,
-       §6.5.2.2p7), so that eight are left. A function that another unit can call, or whose name is
+       §6.5.2.2p7), so that eight are left, or seven before an ellipsis. A function that another unit can call, or whose name is
        used for a pointer, keeps the block of arguments described below.
      - `protoUnit`: a type of a parameter in a prototype that takes more than
        pointer declarators or an array gets a typedef name (§6.7.8p3), as
