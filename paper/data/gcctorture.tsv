@@ -1,7 +1,7 @@
 # scripts/difftest-gcc-torture.py: the torture tests of GCC 14.2.0, recorded from its output,
 # since they are not in this repository. Rerun before publication. Read by
 # scripts/paper-numbers.sh.
-#@ 6d8cba25 2027-01-02
+#@ 63266a84 2027-01-02
 # file	kind	gcc rv64	gcc rv32	rv64	rv32	fragment	message
 20000112-1.c	c17	ok	ok	ok	ok	inside	
 20000113-1.c	c17	ok	ok	ok	ok	inside	
@@ -104,7 +104,7 @@
 20010221-1.c	c17	ok	ok	ok	ok	inside	
 20010222-1.c	c17	ok	ok	ok	ok	inside	
 20010224-1.c	c17	ok	ok	ok	ok	inside	
-20010325-1.c	c17	ok	ok	ok	ok	lunit:expr:string-literal:32:condition: "…"	
+20010325-1.c	c17	ok	ok	ok	ok	inside	
 20010329-1.c	c17	ok	ok	ok	ok	inside	
 20010403-1.c	c17	ok	ok	ok	ok	inside	
 20010409-1.c	c17	ok	ok	ok	ok	inside	
@@ -488,7 +488,7 @@
 920428-2.c	extension	-	-	-	-	-	__label__
 920429-1.c	invalid	-	-	-	-	-	pointer targets in initialization of 't *' {aka 'unsigned char *'} from 'char *' differ in signedness [-Wpointer-sign]
 920501-1.c	invalid	-	-	-	-	-	return type defaults to 'int' [-Wimplicit-int]
-920501-2.c	c17	ok	ok	ok	ok	lunit:expr:unary-.old:134:statement: .oldfacts [<type>*]	
+920501-2.c	c17	ok	ok	ok	ok	inside	
 920501-3.c	invalid	-	-	-	-	-	taking the address of a label is non-standard [-Wpedantic]
 920501-4.c	invalid	-	-	-	-	-	taking the address of a label is non-standard [-Wpedantic]
 920501-5.c	invalid	-	-	-	-	-	taking the address of a label is non-standard [-Wpedantic]
@@ -500,7 +500,7 @@
 920520-1.c	invalid	-	-	-	-	-	return type defaults to 'int' [-Wimplicit-int]
 920603-1.c	invalid	-	-	-	-	-	return type defaults to 'int' [-Wimplicit-int]
 920604-1.c	c17	ok	ok	ok	ok	inside	
-920612-1.c	c17	ok	ok	ok	ok	lunit:expr:unary-.old:27:condition: .oldf [<type>*]	
+920612-1.c	c17	ok	ok	ok	ok	inside	
 920612-2.c	invalid	-	-	-	-	-	ISO C forbids nested functions [-Wpedantic]
 920618-1.c	c17	ok	ok	ok	ok	inside	
 920625-1.c	c17	ok	ok	ok	ok	inside	
@@ -615,7 +615,7 @@
 940122-1.c	invalid	-	-	-	-	-	return type defaults to 'int' [-Wimplicit-int]
 941014-1.c	c17	ok	ok	ok	ok	inside	
 941014-2.c	c17	ok	ok	ok	ok	inside	
-941015-1.c	c17	ok	ok	ok	ok	lunit:expr:unary-.old:54:statement: .oldfoo1 [<type>*]	
+941015-1.c	c17	ok	ok	ok	ok	inside	
 941021-1.c	c17	ok	ok	ok	ok	lunit:expr:unary-.old:40:statement: .oldf [<type>*]	
 941025-1.c	c17	ok	ok	ok	ok	inside	
 941031-1.c	c17	ok	ok	ok	ok	inside	
@@ -689,7 +689,7 @@
 970214-1.c	c17	ok	ok	ok	ok	inside	
 970214-2.c	c17	ok	ok	ok	ok	inside	
 970217-1.c	c17	ok	ok	rejected	rejected	elab:elab:0:line 23: the size of an array (variable length arrays are not supported) is not an integer constant expression (C17 6.6p6) | lunit0: fundef:return-or-param-type	safecc:  line 23: the size of an array (variable length arrays are not supported) is not an integer constant expression (C17 6.6p6)
-970923-1.c	c17	ok	ok	ok	ok	lunit:expr:unary-.old:47:condition: .oldtu [<type>*]	
+970923-1.c	c17	ok	ok	ok	ok	inside	
 980205.c	c17	ok	ok	ok	ok	inside	
 980223.c	c17	ok	ok	ok	ok	inside	
 980424-1.c	c17	ok	ok	ok	ok	inside	
@@ -700,7 +700,7 @@
 980506-3.c	invalid	-	-	-	-	-	pointer targets in passing argument 1 of 'strlen' differ in signedness [-Wpointer-sign]
 980526-1.c	extension	-	-	-	-	-	__label__
 980526-2.c	c17	ok	ok	ok	ok	inside	
-980526-3.c	c17	ok	ok	ok	ok	lunit:expr:unary-.old:39:condition: .oldcompare [<type>*]	
+980526-3.c	c17	ok	ok	ok	ok	inside	
 980602-1.c	c17	ok	ok	ok	ok	inside	
 980602-2.c	c17	ok	ok	ok	ok	inside	
 980604-1.c	c17	ok	ok	ok	ok	inside	
@@ -1654,7 +1654,7 @@ vrp-7.c	c17	ok	ok	ok	ok	inside
 wchar_t-1.c	extension	-	-	-	-	-	__WCHAR_TYPE__
 widechar-1.c	c17	ok	ok	ok	ok	inside	
 widechar-2.c	c17	ok	ok	ok	ok	inside	
-widechar-3.c	c17	ok	ok	ok	ok	lunit:expr:string-literal:31:return: "…"	
+widechar-3.c	c17	ok	ok	ok	ok	inside	
 zero-struct-1.c	invalid	-	-	-	-	-	struct has no members [-Wpedantic]
 zero-struct-2.c	invalid	-	-	-	-	-	struct has no members [-Wpedantic]
 zerolen-1.c	invalid	-	-	-	-	-	ISO C forbids zero-size array 'name' [-Wpedantic]

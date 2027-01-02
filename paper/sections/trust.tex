@@ -344,7 +344,8 @@ the prototype too early where it is used as a value, §6.2.7p4), four in the ste
 which it is not compatible, §6.7.6.3p15, a member that takes a variable number of arguments because a member of another
 structure with its name does, §6.2.3p1, and a compound literal that names the variable it initializes and gets the one outside, §6.2.1p7), three in the
 arguments for an ellipsis (the first one lost when the parameters are packed in a structure, a \lean{long double} that is not
-aligned, §6.2.8p1, and an argument of more than eight bytes that shares memory with the next, §6.5.2.2p7), the parameters of a function packed in one unit of a program with several,
+aligned, §6.2.8p1, and an argument of more than eight bytes that shares memory with the next, §6.5.2.2p7), one array for string literals
+with the same characters and different prefixes, with the element type of only one of them (§6.4.5p6), the parameters of a function packed in one unit of a program with several,
 which then does not link, a rewrite that forgets the object for the value of an
 assignment to a bit-field, two wrong choices of the object that keeps an address
 during an assignment, after which a valid program has no value, two bit-fields in one byte taken for one object, which
