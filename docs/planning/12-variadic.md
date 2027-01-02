@@ -2,7 +2,7 @@
 
 Status (2026-12-23): calls and definitions of such functions, `va_start`,
 `va_arg`, `va_copy`, `va_end` and `va_list` as a type like any other are in
-the fragment, for arguments that fit in eight bytes. The last section says
+the fragment; since 2027-01-02 also for arguments of more than eight bytes. The last section says
 what is left out.
 
 The compiler could do this before; the surface semantics
@@ -75,7 +75,7 @@ another type is found by the bytes only.
    `Ast.Expr.trailing x as`, for that parameter (`qtyArgs`). `as` are the
    expressions of the source and `x` is an object of the calling function
    that keeps their values: an array of `unsigned long long` with an element
-   for each. `qrunTrail` evaluates them from left to right, after the named
+   for each, or where one may be wider an array of `long double` that has room for all (below). `qrunTrail` evaluates them from left to right, after the named
    ones, converts each to its promoted type (`argPromote`), and stores it as
    an object of that type in its element (`slotRun`). The evaluations are
    unsequenced, so their accesses must not clash with each other
@@ -97,8 +97,8 @@ another type is found by the bytes only.
    through a pointer, with no rule of its own.
 
 That an argument is found again where it was stored rests on points 2 and 5:
-argument `i` is stored in element `i`, and each `va_arg` moves the list by
-one element, as each argument of the fragment takes one. A signed and an
+each argument is stored in the element after those of the one before it, or in the next even one if
+its type is aligned to 16 bytes (`Elab.slotPos`, `Elab.slotEnd`), and `va_arg` moves the list in the same way. A signed and an
 unsigned type of the same rank have the same size and the same
 representation of the values in both (§6.2.5p9), and so have all pointers to
 objects here, which gives the exceptions of §7.16.1.1p2.
@@ -121,6 +121,19 @@ knows a member by its name only. Where two structures have members of one name t
 point to functions, with an ellipsis and without or with other numbers of parameters,
 the call keeps its arguments, and has no meaning in the semantics.
 
+### How large it is
+
+An argument may be wider than eight bytes: a `long double`, a structure or a union. The rewriting
+does not know types, but it knows the declarations in scope (`Rets`), and from
+their specifiers and the number of derivations which expressions may have such a type
+(`Rets.wide`). For these the size of the array is a constant expression with `sizeof`
+of a type name, or of an lvalue that has the type of the argument and no side
+effects (`Rets.wideSize`): for `*p++` it is `sizeof(*p)`. The array has `long double` as its
+element type, which is aligned to 16 bytes, as `_Alignas` in a block is outside the fragment. What is
+computed here is not trusted to be enough: the semantics and the elaborator both check that the arguments, by their types, fit
+(`Elab.slotsFit`). Where they do not, the semantics gives the program no meaning and the
+elaborator takes an object of its own.
+
 ## What the elaborator does
 
 * The core language has no variable number of arguments, and the back end
@@ -128,9 +141,8 @@ the call keeps its arguments, and has no meaning in the semantics.
   named parameters is a core function with one more, of the type `argsTy`.
   Its last argument is the address of an array of 8-byte slots.
 * `Ast.Expr.trailing` becomes assignments to the slots, one after the other,
-  joined by commas, and then the address (`argStores`). Where an argument
-  needs more than one slot (`long double`, a structure of more than eight
-  bytes), the elaborator allocates another object of the right size
+  joined by commas, and then the address (`argStores`). Where the arguments
+  do not fit in the array, the elaborator allocates another object of the right size
   (`placeArgs`), as it does for the calls `nameUnit` leaves alone.
 * `Ast.packUnit` leaves at most seven named parameters, the last of them a structure
   with the others, where it can (since 2027-01-02). The structure stands before the
@@ -180,9 +192,8 @@ they had; the units they speak of are more.
 
 ## What is left out
 
-* Arguments of more than eight bytes or aligned to more: `long double`, and
-  larger structures and unions. The object would need a size that the
-  rewriting, which has no types, does not know.
+* An argument of more than eight bytes whose size the rewriting cannot write down: `g()->m`, where `g` returns a
+  pointer, or a structure without a tag and a typedef name that a call returns.
 * Calls through what another call returns, or `?:` gives, a pointer to a function
   with an ellipsis, and through members whose name does not say the type (above).
 * Functions that return a pointer to a function and have an ellipsis.

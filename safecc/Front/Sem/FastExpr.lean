@@ -1521,9 +1521,9 @@ def qrunArgs (m : FMem) : List Ast.Expr → List CType → Except Err (List SV �
 def qrunTrail (m : FMem) (p : Pointer) (i : Nat) : List Ast.Expr → Except Err (FMem × BFoot)
   | [] => pure (m, {})
   | a :: as =>
-    qtrailCons (fun m => lstoreF dm σ m (trailTy dm (qty dm σ a)) (slotRun dm σ (trailTy dm (qty dm σ a)) p i)
+    qtrailCons (fun m => lstoreF dm σ m (trailTy dm (qty dm σ a)) (slotRun dm σ (trailTy dm (qty dm σ a)) p (Elab.slotPos dm σ.tags (trailTy dm (qty dm σ a)) i))
         (ptrConvRun dm (σ.fpAt dm a) (fstF.fpAt dm a) (trailTy dm (qty dm σ a)) (qty dm σ a) fun m => qrun m a >>= qconv dm σ fstF (qty dm σ a)))
-      (fun m => qrunTrail m p (i + 1) as) m
+      (fun m => qrunTrail m p (Elab.slotEnd dm σ.tags (trailTy dm (qty dm σ a)) i) as) m
 end
 
 /-- `Sem.qval`, on an `FMem`. -/

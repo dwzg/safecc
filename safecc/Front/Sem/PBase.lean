@@ -768,15 +768,12 @@ def trailTy (dm : DataModel) (c : Option Cl) : CType := argPromote dm ((c.map Cl
 
 /-- Whether an argument of the classification `c`, for no parameter of a
 function that takes a variable number of arguments (§6.5.2.2p7), is of the
-fragment: its value, promoted (`argPromote`), has an object type, and an
-object of the type fits in the element of the implementation's array that
-holds it, of eight bytes, aligned so (`qrunTrail`). That leaves out `long
-double`, and structures and unions that are larger. -/
+fragment: its value, promoted (`argPromote`), has an object type (`qrunTrail`). -/
 def trailOk (dm : DataModel) (σ : PEnv) (c : Option Cl) : Bool :=
   match c with
   | some cl =>
     let t := trailTy dm c
-    valTy cl.vt && objTy σ.tags t && Elab.oneSlot dm σ.tags t
+    valTy cl.vt && objTy σ.tags t
   | none => false
 
 theorem trailOk_congr {dm : DataModel} {σ σ' : PEnv} (ht : σ'.tags = σ.tags) :

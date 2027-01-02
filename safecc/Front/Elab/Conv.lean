@@ -1142,14 +1142,14 @@ def callForm (as : List Ast.Expr) (ps : List CType) (variadic : Bool) :
     else (flatArgs as, ps.dropLast, true)
   else (flatArgs as, ps, variadic)
 
-/-- The assignments that store the arguments `as`, each of its type and in
-one slot, in the array of slots `c` from slot `i` on. -/
-def argStores (dm : DataModel) (c : Ident) : List (CType × Expr) → Nat → List Expr
+/-- The assignments that store the arguments `as`, each of its type, in the array of slots `c`,
+of which the first `i` are taken (`slotPos`, `slotEnd`). -/
+def argStores (dm : DataModel) (E : TypeEnv) (c : Ident) : List (CType × Expr) → Nat → List Expr
   | [], _ => []
   | (t, e) :: as, i =>
     .assign t (.deref (.cast slotPtr (.pointer {} t)
-      (.ptrAdd (.int .ullong) (.decay (.var c)) (.intConst (ptrdiffKind dm) i)))) e ::
-      argStores dm c as (i + 1)
+      (.ptrAdd (.int .ullong) (.decay (.var c)) (.intConst (ptrdiffKind dm) (slotPos dm E t i))))) e ::
+      argStores dm E c as (slotEnd dm E t i)
 
 /-- The address of a new block of the caller that holds the arguments `as`,
 of the type `bt`: an expression that stores them there, one after the

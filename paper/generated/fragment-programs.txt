@@ -68,6 +68,7 @@ tests/Run/kept_calls.c
 tests/Run/kept_volatile.c
 tests/Run/late_prototype.c
 tests/Run/later_struct.c
+tests/Run/long_double.c
 tests/Run/main_args.c
 tests/Run/misc.c
 tests/Run/mixed.c
@@ -475,10 +476,13 @@ tests/Run/ub/va_arg_type.c
 tests/Run/unassigned_paths.c
 tests/Run/untagged_declarators.c
 tests/Run/va_skipped.c
+tests/Run/varargs.c
 tests/Run/varargs32.c
 tests/Run/variadic_lists.c
+tests/Run/variadic_params.c
 tests/Run/variadic_pointer.c
 tests/Run/variadic_small.c
+tests/Run/variadic_wide.c
 tests/Run/void_expr.c
 tests/Run/volatile_bitfield_order.c
 tests/Run/volatile_bitfield_unit.c

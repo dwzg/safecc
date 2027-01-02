@@ -239,7 +239,7 @@ def exprCat (dm : DataModel) (σ : PEnv) : Ast.Expr → String × String
     | some a => ("expr:variadic-argument", es a ++ (match qty dm σ a with
         | some c => " : " ++ ctyStr c.vt
         | none => ""))
-    | none => ("expr:variadic-arguments", "")
+    | none => ("expr:variadic-arguments", ", ".intercalate (as.map es))
   | .paren _ => ("expr:paren", "")
 
 /-- The innermost subexpression `qty` rejects whose operands it accepts,

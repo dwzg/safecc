@@ -876,14 +876,14 @@ def elabExpr : Nat → Ast.Expr → E EV
       -- the arguments of a call after the named ones (`Ast.nameUnit`): the
       -- address of the object `x`, an array of slots that a declaration of
       -- the innermost enclosing block declares, with each stored in one of
-      -- them; or of another object, where one needs more than a slot
+      -- them, or more where it needs more; or of another object, where that one has no room for them
       if as.isEmpty then return { e := .nullPtr argsTy, t := argsTy }
       let es ← elabTrailing n as
       match ← lookupId x with
-      | some (.var c { ty := .array (.int .ullong) k, .. } false) =>
+      | some (.var c { ty := T, .. } false) =>
         let s ← get
-        if es.all (fun a => oneSlot s.dm s.tenv a.1) && es.length ≤ k then
-          return { e := (argStores dm c es 0).foldr (fun st acc => Expr.comma st acc)
+        if slotsFit s.dm s.tenv (es.map (·.1)) T then
+          return { e := (argStores dm s.tenv c es 0).foldr (fun st acc => Expr.comma st acc)
                      (.cast slotPtr argsTy (.decay (.var c))), t := argsTy }
         else return { e := ← placeArgs argsTy es, t := argsTy }
       | _ => err "elaboration: the object for the arguments of a call is not declared"

@@ -849,7 +849,7 @@ parameters of the function (`Ast.Expr.trailing`, §6.5.2.2p7) are one
 argument, for the parameter that the implementation gives a function that
 takes them (`argsTy`): there are none, or each may be passed so
 (`qtyTrail`) and the object that keeps them, which `Ast.nameUnit` declares,
-has an element for each, and no more than `ptrdiff_t` counts. A generic
+has room for all (`Elab.slotsFit`), and they take no more elements than `ptrdiff_t` counts. A generic
 selection (§6.5.1.1) has the type of the expression of the association that it
 takes, `qtyGen` being the classifications of all of them, each of which is of the
 fragment (`genOk`, `genIx`, `genVal`); it is an lvalue if that expression is
@@ -1187,8 +1187,9 @@ def qty : Ast.Expr → Option Cl
   | .trailing x as =>
     if as.isEmpty then some (.rv argsTy)
     else match σ.ids x with
-      | some (.obj (.array (.int .ullong) n) _ _) =>
-        if decide (as.length ≤ n ∧ (n : Int) ≤ dm.maxValue (pdKind dm)) && qtyTrail as then
+      | some (.obj T _ _) =>
+        if Elab.slotsFit dm σ.tags (qtyProm as) T &&
+            decide ((Elab.slotsEnd dm σ.tags (qtyProm as) 0 : Int) ≤ dm.maxValue (pdKind dm)) && qtyTrail as then
           some (.rv argsTy)
         else none
       | _ => none
@@ -1857,8 +1858,8 @@ def qrunArgs (m : Mem) : List Ast.Expr → List CType → Except Err (List SV ×
   | _, _ => pure ([], m, {})
 
 /-- The arguments `as` of a call that are for no parameter of the function
-(§6.5.2.2p7), stored in the array at `p` from element `i` on: the memory
-after them, and their accesses. They are evaluated from left to right,
+(§6.5.2.2p7), stored in the array at `p`, of which the first `i` elements of eight bytes are taken: the memory
+after them, and their accesses. Each is in the element that `Elab.slotPos` says, and takes as many as it needs (`Elab.slotEnd`). They are evaluated from left to right,
 unsequenced (`qtrailCons`, §6.5.2.2p10); the value of each is converted to
 its promoted type (`argPromote`, §6.5.2.2p6) and stored as an object of that
 type (`slotRun`, §6.5.16.1p2). The store is the implementation's: it is no
@@ -1866,9 +1867,9 @@ side effect that is pending (`lstoreF`). -/
 def qrunTrail (m : Mem) (p : Pointer) (i : Nat) : List Ast.Expr → Except Err (Mem × BFoot)
   | [] => pure (m, {})
   | a :: as =>
-    qtrailCons (fun m => lstoreF dm σ m (trailTy dm (qty dm σ a)) (slotRun dm σ (trailTy dm (qty dm σ a)) p i)
+    qtrailCons (fun m => lstoreF dm σ m (trailTy dm (qty dm σ a)) (slotRun dm σ (trailTy dm (qty dm σ a)) p (Elab.slotPos dm σ.tags (trailTy dm (qty dm σ a)) i))
         (ptrConvRun dm (σ.fpAt dm a) (trailTy dm (qty dm σ a)) (qty dm σ a) fun m => qrun m a >>= qconv dm σ (qty dm σ a)))
-      (fun m => qrunTrail m p (i + 1) as) m
+      (fun m => qrunTrail m p (Elab.slotEnd dm σ.tags (trailTy dm (qty dm σ a)) i) as) m
 end
 
 /-- The value of an expression of the fragment, the memory after its

@@ -1597,7 +1597,7 @@ theorem qrunTrail_eq (hc : CallsEq c σ.call) (p : Pointer) : ∀ (as : List Ast
   | a :: as, i, m => by
     simp only [qrunTrail, Sem.qrunTrail]
     exact qtrailCons_eq (fun m => lstoreF_eq m _ (slotRun_eq _ _ _) (ptrConvRun_eq _ _ (V! a)))
-      (qrunTrail_eq hc p as (i + 1)) m
+      (qrunTrail_eq hc p as _) m
 termination_by as => (sizeOf as, 0)
 
 theorem qrunGen_eq (hc : CallsEq c σ.call) : ∀ (as : List Ast.GenericAssoc) (i : Nat) (m : FMem),

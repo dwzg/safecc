@@ -102,10 +102,11 @@ those for its parameters (§6.5.2.2p7) so that the function can reach them
 by `<stdarg.h>` (§7.16). Where they are in the meantime the standard leaves
 to the implementation (§7.16p3). safecc keeps them in an object of the
 calling function: an array of `unsigned long long`, one element for each
-argument (`argsDecl`), which gets a name and is declared in the same way as
+argument (`argsDecl`), or where one may need more than eight bytes an array of `long double` that is large
+enough, which gets a name and is declared in the same way as
 the object of a compound literal, in the innermost enclosing block. In the
 call, the arguments are put together as one (`Expr.trailing`), which stores
-them there, each in an element as an object of its own type, and is the
+them there, each in an element, or as many as it needs, as an object of its own type, and is the
 address of the object. The object is the implementation's: no expression of
 the source names it, and only `<stdarg.h>` gives a pointer into it.
 
@@ -141,10 +142,18 @@ def callDecl (l : Nat) (x : String) (s : Spec) (e : Expr) : BlockItem :=
   .decl l (.decl [s] [⟨.mk [] (.ident x), some (.expr e)⟩])
 
 /-- The declaration of the object `x` for `k` arguments of a call (§7.16p3),
-from line `l`: `unsigned long long x[k];`. -/
-def argsDecl (l : Nat) (x : String) (k : Nat) : BlockItem :=
-  .decl l (.decl [.prim "unsigned", .prim "long", .prim "long"]
-    [⟨.mk [] (.array (.ident x) [] (some (.const (.int k .int)))), none⟩])
+from line `l`: `unsigned long long x[k];`. If some of them may need more than eight bytes (`Rets.wideSize`), and
+`ws` are their sizes, it is an array of `long double`, which has 16 bytes and is aligned to as many: `long double x[(i + (w + 15) / 8 + … ) / 2];`,
+with `i` one more than the number of the others, so that the array has for each `w` the elements of eight bytes that it takes and one more, to align it. -/
+def argsDecl (l : Nat) (x : String) (k : Nat) (ws : List Expr) : BlockItem :=
+  let c (n : Nat) : Expr := .const (.int n .int)
+  if ws.isEmpty then
+    .decl l (.decl [.prim "unsigned", .prim "long", .prim "long"]
+      [⟨.mk [] (.array (.ident x) [] (some (c k))), none⟩])
+  else
+    let n := ws.foldl (fun e w => .binary .add e (.binary .div (.paren (.binary .add w (c 15))) (c 8))) (c (k - ws.length + 1))
+    .decl l (.decl [.prim "long", .prim "double"]
+      [⟨.mk [] (.array (.ident x) [] (some (.binary .div (.paren n) (c 2)))), none⟩])
 
 /-- How many literals are named, and the declarations of the objects of
 those of the block item so far, in the order of the source, that of a
@@ -215,8 +224,8 @@ def keptDims (f : String) (c : Option Nat) : Option Nat :=
 after the arguments for the parameters put together as one
 (`Expr.trailing`), if `f` designates or points to a function that `rets` has with an ellipsis (`Rets.more`)
 and there are enough of them (§6.5.2.2p2): in an object that is declared for
-them (`argsDecl`), if there are any. -/
-def nameTrailing (l : Nat) (f : Expr) (as : List Expr) : NameM (List Expr) :=
+them (`argsDecl`), if there are any. Their sizes are taken from `as0`, the arguments as they are in the source. -/
+def nameTrailing (l : Nat) (f : Expr) (as0 as : List Expr) : NameM (List Expr) :=
   match rets.more f with
   | some k =>
     if as.length < k then return as
@@ -224,7 +233,7 @@ def nameTrailing (l : Nat) (f : Expr) (as : List Expr) : NameM (List Expr) :=
     else do
       let (n, ds) ← get
       let x := Elab.litName n
-      set (n + 1, ds ++ [argsDecl l x (as.length - k)])
+      set (n + 1, ds ++ [argsDecl l x (as.length - k) ((as0.drop k).filterMap rets.wideSize)])
       return as.take k ++ [.trailing x (as.drop k)]
   | none => return as
 
@@ -268,8 +277,8 @@ def nameE (l : Nat) (c : Option Nat) : Expr → NameM Expr
   | .cond c a b => return .cond (← nameE l (some 0) c) (← nameE l (some 0) a) (← nameE l (some 0) b)
   | .call f as => do
     let f ← nameE l (some 0) f
-    let as ← nameL l as
-    return .call f (← nameTrailing rets l f as)
+    let as' ← nameL l as
+    return .call f (← nameTrailing rets l f as as')
   | .trailing x as => return .trailing x (← nameL l as)
   | .generic c as => return .generic (← nameE l (some 0) c) (← nameAssocs l as)
 

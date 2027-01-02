@@ -47,7 +47,7 @@ Variable arguments & Functions declared with \lean{, ...}, pointers to such func
   \lean{va_list} as a parameter, a member, copied or reached through a
   pointer. An argument past the last, or of a type whose bytes were not all
   passed, is undefined; what is not found is in \cref{sec:looser}. Outside:
-  arguments of more than eight bytes, and more than seven named parameters where \lean{packUnit} (\cref{sec:elaborator}) does not apply.\\
+  an argument of more than eight bytes whose size takes more to say than an lvalue or a type name, and more than seven named parameters where \lean{packUnit} (\cref{sec:elaborator}) does not apply.\\
 Pointers to functions & A function's name and \lean{&} of it as values,
   also in constant initializers, and converted to another function type there, as in a table of
   interrupt vectors; \lean{*} of a pointer to a function;

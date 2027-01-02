@@ -1019,6 +1019,22 @@ edit safecc/Front/Rewrite.lean
 -      if known.scalar true ss d && !as.any (namesTree (d.name?.getD "") treeFuel) then some i else none)
 +      if known.scalar true ss d then some i else none)
 
+mutant spec-slot-align
+kind spec
+what a `long double` after an odd number of elements for the ellipsis is not aligned (§6.2.8p1, §7.16p3)
+follow the elaborator and the semantics share `slotPos`
+edit safecc/Front/Elab/Basic.lean
+-  | some (_, a) => if a > 8 then (i + 1) / 2 * 2 else i
++  | some (_, a) => if a > 16 then (i + 1) / 2 * 2 else i
+
+mutant spec-slot-size
+kind spec
+what an argument of more than eight bytes for the ellipsis shares memory with the next one (§6.5.2.2p7)
+follow the elaborator and the semantics share `slotEnd`
+edit safecc/Front/Elab/Basic.lean
+-    | some (n, _) => max 1 ((n + 7) / 8)
++    | some (n, _) => max 1 ((n + 7) / 8 - 1)
+
 mutant spec-pack-ellipsis
 kind spec
 what the first argument for the ellipsis of a function with too many parameters is lost (§6.5.2.2p7)
@@ -1696,8 +1712,8 @@ kind spec
 what of two members with one name, one decides whether calls through both take a variable number of arguments (§6.2.3p1)
 follow the semantics and the elaborator read the same unit: a program that is right is rejected
 edit safecc/Front/Callees.lean
--        | f :: fs => if fs.all (·.more == f.more) then f.more else none }
-+        | f :: fs => if fs.all (·.more == f.more) then f.more else ((f :: fs).findSome? (·.more)) }
+-        | f :: fs => if fs.all (·.more == f.more) then f.more else none,
++        | f :: fs => if fs.all (·.more == f.more) then f.more else ((f :: fs).findSome? (·.more)),
 
 mutant spec-literal-own-name
 kind spec

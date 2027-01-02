@@ -69,7 +69,19 @@ structure Shape where
   /-- The number of parameters of the function, if its parameter type list ends in `, ...`
   (§6.7.6.3p9). -/
   more : Option Nat := none
+  /-- After how many derivations the type may be one of more than eight bytes that is no array: a structure or union
+  type, or `long double`. For a member, those of all members with its name. -/
+  wides : List Nat := []
   deriving DecidableEq
+
+/-- Whether the specifiers give a structure or union type, or `long double` (§6.7.2p2), but for typedef names. -/
+def wideSpecs (specs : List Spec) : Bool :=
+  let has (k : String) : Bool := specs.any fun
+    | .prim x => x == k
+    | _ => false
+  has "long" && has "double" || specs.any fun
+    | .su .. | .suRef .. => true
+    | _ => false
 
 mutual
 /-- The function derivation of a declarator next to the declared identifier (§6.7.6p4 to p6): the number of its
@@ -117,7 +129,8 @@ def Rets.shape (r : Rets) (specs : List Spec) (d : Declarator) : Shape :=
       | _ => none,
     more := match d.fnPars with
       | some (k, v) => if v then some k else none
-      | none => base.more }
+      | none => base.more,
+    wides := base.wides.map (· + ds.length) ++ if wideSpecs specs then [ds.length] else [] }
 
 mutual
 /-- The members that a structure or union specifier declares, those of the types
@@ -151,7 +164,8 @@ def merge (ss : List Shape) : Option Shape :=
         | f :: fs => if fs.all (·.ret == f.ret) then f.ret else none,
       more := match fs with
         | [] => none
-        | f :: fs => if fs.all (·.more == f.more) then f.more else none }
+        | f :: fs => if fs.all (·.more == f.more) then f.more else none,
+      wides := (ss.flatMap (·.wides)).eraseDups }
 
 /-- Whether the specifiers have a storage class `typedef`. -/
 def isTypedef (specs : List Spec) : Bool := specs.any fun
@@ -272,5 +286,56 @@ def Rets.more (r : Rets) : Expr → Option Nat
   | .member _ _ m => (r.mem m).bind (·.more)
   | .cast (.mk ss d) _ => (r.shape ss d).more
   | _ => none
+
+/-- Whether the value of an expression, after `n` derivations of its type, may have a type of more than eight bytes
+that is no array (`Shape.wides`): what it points to for `n = 1`. Where this is not known here, it is not said. -/
+def Rets.wide (r : Rets) : Nat → Expr → Bool
+  | n, .ident x => (r.obj x).any (·.wides.contains n)
+  | n, .const (.float s) => n == 0 && (s.endsWith "l" || s.endsWith "L")
+  | n, .paren e | n, .postfix _ e | n, .prefix _ e | n, .comma _ e | n, .assign _ e _
+  | n, .unary "+" e | n, .unary "-" e => r.wide n e
+  | n, .unary "*" e | n, .index e _ => r.wide (n + 1) e
+  | n, .unary "&" e => n != 0 && r.wide (n - 1) e
+  | n, .member _ _ m => (r.mem m).any (·.wides.contains n)
+  | n, .cast (.mk ss d) _ | n, .compound (.mk ss d) _ _ => (r.shape ss d).wides.contains n
+  | n, .binary op a b => [.mul, .div, .add, .sub].contains op && (r.wide n a || r.wide n b)
+  | n, .cond _ a b => r.wide n a || r.wide n b
+  -- of a function, or of a pointer to one (§6.5.2.2p1)
+  | n, .call f _ => r.wide (n + 1) f || r.wide (n + 2) f
+  | _, _ => false
+
+/-- What `*e` designates (§6.5.3.2p3, p4). -/
+def derefOf : Expr → Expr
+  | .unary "&" e => e
+  | e => .unary "*" e
+
+/-- An expression of the type of `e`, or of its type after `n` derivations where `e` is an operand, that is simpler: an lvalue without
+side effects and without subscripts that say nothing of the type, if `e` has an operand that gives one. -/
+def Rets.sameType (r : Rets) : Nat → Expr → Expr
+  | n, .paren e | n, .postfix _ e | n, .prefix _ e | n, .comma _ e | n, .assign _ e _ => r.sameType n e
+  | n, .cond _ a b => if r.wide n a then r.sameType n a else r.sameType n b
+  | n, .unary "*" e | n, .index e _ => derefOf (r.sameType (n + 1) e)
+  | n, .unary "&" e => .unary "&" (r.sameType (n - 1) e)
+  | _, .member e true m => match derefOf (r.sameType 1 e) with
+    | .unary "*" e => .member e true m
+    | e => .member e false m
+  | _, .member e false m => .member (r.sameType 0 e) false m
+  | 0, .binary op a b => .binary op a b
+  | n + 1, .binary _ a b => if r.wide (n + 1) b then r.sameType (n + 1) b else r.sameType (n + 1) a
+  | _, e => e
+
+/-- The size in bytes of the value of the expression `e` (§6.5.3.4), if it may be more than eight (`Rets.wide`): of a
+type name, or of an lvalue that names an object and its members and elements (`Rets.sameType`), as a constant expression may have it
+(§6.6p6). The values of other operators that are so wide are of type `long double`. -/
+def Rets.wideSize (r : Rets) (e : Expr) : Option Expr :=
+  let ld : Expr := .sizeofT (.mk [.prim "long", .prim "double"] (.mk [] .none))
+  if !r.wide 0 e then none else some (match r.sameType 0 e with
+    | .const _ | .binary .. | .unary "+" _ | .unary "-" _ => ld
+    | .cast t _ | .compound t _ _ => .sizeofT t
+    | .unary "*" (.cast (.mk ss (.mk [_] .none)) _) => .sizeofT (.mk ss (.mk [] .none))
+    | .call f _ => match r.callee f with
+      | some t => .sizeofT (.mk [t.spec] (.mk [] .none))
+      | none => ld
+    | e => .sizeofE (.paren e))
 
 end safecc.Front.Ast

@@ -85,7 +85,7 @@ tests/Run/kept_volatile.c	inside	inside	0
 tests/Run/late_prototype.c	inside	inside	0	
 tests/Run/later_struct_used.c	lunit	decl:object-type	4	early : struct late*
 tests/Run/later_struct.c	inside	inside	0	
-tests/Run/long_double.c	lunit	expr:variadic-argument	60	condition: 1, <lit>, <lit>, 4, <lit>, <lit> [<lit> : long double]
+tests/Run/long_double.c	inside	inside	0	
 tests/Run/main_args.c	inside	inside	0	
 tests/Run/many_args.c	lunit	fun:more-than-8-params	7	
 tests/Run/misc.c	inside	inside	0	
@@ -853,11 +853,13 @@ tests/Run/untagged_declarators.c	inside	inside	0
 tests/Run/va_skipped.c	inside	inside	0	
 tests/Run/value_member_order.c	lunit	expr:member-base-type	12	statement: (*… = …(…)).i [struct s]
 tests/Run/value_member.c	lunit	expr:member-base-type	24	statement: (…->i = ….i).h [struct in]
-tests/Run/varargs.c	lunit	expr:variadic-argument	23	initializer: x, x, x [x : struct big]
+tests/Run/varargs.c	inside	inside	0	
 tests/Run/varargs32.c	inside	inside	0	
 tests/Run/variadic_lists.c	inside	inside	0	
+tests/Run/variadic_params.c	inside	inside	0	
 tests/Run/variadic_pointer.c	inside	inside	0	
 tests/Run/variadic_small.c	inside	inside	0	
+tests/Run/variadic_wide.c	inside	inside	0	
 tests/Run/void_expr.c	inside	inside	0	
 tests/Run/volatile_bitfield_neighbour.c	lunit	expr:assign-rvalue	21	statement: pr()->v += <lit> [safecc.C.IntKind.int += double]
 tests/Run/volatile_bitfield_order.c	inside	inside	0	

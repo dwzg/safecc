@@ -7604,7 +7604,7 @@ kind: def
 universes: []
 axioms: Classical.choice, Quot.sound, propext
 type-digest: 85afc0e0d23b03ed76eba135ec2bafbcdb56af093b032b7d59e7675252fb707f
-body-digest: b447541088cc864378e5d1591d284cfec98ef485be79eb735f1ad45d6ec98012
+body-digest: 6590aef2e4914eb06cfb04dc262bfa3986670b705ec619c3a0e21093204d7247
 body-aux: safecc.Front.Ast.nameE._f, safecc.Front.Ast.nameE.match_1
 type:
     safecc.Front.Ast.Rets → Nat → Option Nat → safecc.Front.Ast.Expr → safecc.Front.Ast.NameM safecc.Front.Ast.Expr

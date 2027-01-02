@@ -618,6 +618,35 @@ def oneSlot (dm : DataModel) (E : TypeEnv) (t : CType) : Bool :=
   | some (n, a) => decide (n ≤ 8 ∧ a ≤ 8)
   | none => false
 
+/-- The element of the array that holds the arguments of a call after the named ones (§7.16p3)
+in which an argument of the type `t` begins, if the ones before it take the first `i`: the next, or
+the next even one for a type aligned to more than eight bytes (`long double`, and what has a member of it;
+§6.2.8p1). -/
+def slotPos (dm : DataModel) (E : TypeEnv) (t : CType) (i : Nat) : Nat :=
+  match sizeAlign dm E t with
+  | some (_, a) => if a > 8 then (i + 1) / 2 * 2 else i
+  | none => i
+
+/-- The number of elements that are taken after an argument of the type `t`, if `i` are before it. -/
+def slotEnd (dm : DataModel) (E : TypeEnv) (t : CType) (i : Nat) : Nat :=
+  slotPos dm E t i + match sizeAlign dm E t with
+    | some (n, _) => max 1 ((n + 7) / 8)
+    | none => 1
+
+/-- The number of elements that are taken after arguments of the types `ts`, if `i` are before them. -/
+def slotsEnd (dm : DataModel) (E : TypeEnv) : List CType → Nat → Nat
+  | [], i => i
+  | t :: ts, i => slotsEnd dm E ts (slotEnd dm E t i)
+
+/-- Whether the arguments of the types `ts` fit in an object of the type `T` that `Ast.nameUnit` declares for
+them: an array of `unsigned long long`, for arguments that take one element each (`oneSlot`), or one of
+`long double`, each of which is as large as two elements and aligned to 16 bytes. -/
+def slotsFit (dm : DataModel) (E : TypeEnv) (ts : List CType) : CType → Bool
+  | .array (.int .ullong) n => ts.all (oneSlot dm E) && decide (ts.length ≤ n)
+  | .array (.float .longDouble) n =>
+    ts.all (fun t => (sizeAlign dm E t).any fun (_, a) => decide (a ≤ 16)) && decide (slotsEnd dm E ts 0 ≤ 2 * n)
+  | _ => false
+
 /-- The parameter of a function that is a structure of its parameters after the
 seventh (`Ast.packUnit`): no identifier of the source has this name
 (§6.4.2.1). -/

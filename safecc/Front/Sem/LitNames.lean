@@ -224,12 +224,14 @@ theorem keepCall_named (l : Nat) : ∀ e, Named [] noW (keepCall rets l e)
     · simp only [callRet]; exact Named.pure' rfl
     all_goals intros; contradiction
 
-theorem blits_argsDecl (l n k : Nat) :
-    blits [argsDecl l (Elab.litName n) k] = [Elab.litName n] := by
-  simp [argsDecl, blits, dlits, Declarator.name?, DirectDecl.name?, isLitName_litName]
+theorem blits_argsDecl (l n k : Nat) (ws : List Expr) :
+    blits [argsDecl l (Elab.litName n) k ws] = [Elab.litName n] := by
+  unfold argsDecl
+  dsimp only
+  split <;> simp [blits, dlits, Declarator.name?, DirectDecl.name?, isLitName_litName]
 
-theorem nameTrailing_named (l : Nat) (f : Expr) (as : List Expr) :
-    Named [] noW (nameTrailing rets l f as) := by
+theorem nameTrailing_named (l : Nat) (f : Expr) (as0 as : List Expr) :
+    Named [] noW (nameTrailing rets l f as0 as) := by
   unfold nameTrailing
   split
   · split
@@ -237,7 +239,7 @@ theorem nameTrailing_named (l : Nat) (f : Expr) (as : List Expr) :
     · split
       · exact Named.pure' rfl
       · intro s
-        refine ⟨1, [argsDecl l (Elab.litName s.1) _], rfl, ?_⟩
+        refine ⟨1, [argsDecl l (Elab.litName s.1) _ _], rfl, ?_⟩
         rw [blits_argsDecl]
         simp [noW, lnames]
   · exact Named.pure' rfl
@@ -263,7 +265,7 @@ theorem nameE_named (l : Nat) : ∀ e c, Named [] noW (nameE rets l c e)
   | .call f as, _ => by
     rw [nameE]
     exact (nameE_named l f _).bind fun _ => (nameL_named l as).bind fun _ =>
-      Named.map _ (nameTrailing_named rets l _ _)
+      Named.map _ (nameTrailing_named rets l _ _ _)
   | .trailing x as, _ => by rw [nameE]; exact Named.map _ (nameL_named l as)
   | .generic c as, _ => by rw [nameE]; exact Named.map2 _ (nameE_named l c _) (nameAssocs_named l as)
 
