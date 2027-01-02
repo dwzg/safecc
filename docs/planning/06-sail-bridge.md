@@ -1,4 +1,6 @@
-# The Sail bridge: experiment and plan
+# The Sail bridge
+
+Status: done for both targets.
 
 **RV32 (2026-12-24).** The same proofs hold for RV32: `bridge/rv32` builds
 the sources of `bridge/SailBridge` against the model for RV32. This note

@@ -1,26 +1,49 @@
 # The safe profile
 
-Status: stages 1 to 9 done (2026-12-13): programs of integer objects,
-automatic and of static storage duration, `const` or not, with `switch`,
-arrays and structures of integers, nested in each other, of either
-storage duration, with checked indices, parameters that point to
-such objects, and structures as values. With the last, 64-bit integers
-are in the profile on RV32. Stage 10 is a bound on the memory a program
-takes: with it the theorem has no hypothesis on the execution left.
-Stage 11 is counted pointers: a parameter declared with
-`__counted_by(n)` points to the first of `n` elements, and its
-subscripts are checked against `n`. Later stages have a section each;
-stage 31 is floating types. Stage 32 connects the checked program with the C
-source, stage 33 takes the last differences between the two programs out, and
-stage 34 is arrays passed from an element on. Stage 35 is pointers that move
-through an array, stage 36 is `long double`, and stage 37 closes gaps of stage 35.
-Stage 38 is pointers that are stored in objects, of which the first part is done, and stage 39 finds the constant numbers of elements that
-calls pass, and sets objects to zero that the check cannot show to be assigned.
-The check, its
-theorem against the checked semantics of C, the corollary for the
-compiler with run-time checks, the bound on memory and its theorem, and
-the driver (`safecc --safe`, `safecc --bounded`, `safecc --profile`,
-`safecc --run --safe`).
+Status: in use. All stages below are done and proved, but for what each section names as
+left out. The short list of what the profile accepts is in
+[the status page](../status.md#the-safe-profile); what comes next is in
+[the open-work list](08-open-work.md).
+
+This note covers the check, its theorem against the checked semantics of C, what follows
+for the compiler with run-time checks, the bound on memory, and the driver
+(`safecc --safe`, `--bounded`, `--profile`, `--run --safe`). [What it is](#what-it-is) is
+the part to read first. After that there is a section for each stage, in the order in which
+they were needed:
+
+| Stage | Subject |
+|---|---|
+| 1 to 9 | [Programs of integer objects, arrays, structures, pointer parameters and structure values](#stages-1-to-9-programs-of-integer-objects-arrays-structures-pointer-parameters-and-structure-values) |
+| 4 | [Checked indices](#checked-indices-stage-4) |
+| 10 | [A bound on memory](#a-bound-on-memory-stage-10) |
+| 11 | [Counted pointers](#counted-pointers-stage-11) |
+| 13 | [Device registers](#device-registers-stage-13) |
+| 14 | [Loops that fill arrays](#loops-that-fill-arrays-stage-14) |
+| 15 | [goto](#goto-stage-15) |
+| 16 | [Unions](#unions-stage-16) |
+| 17 | [Null pointers](#null-pointers-stage-17) |
+| 18 | [Equality of pointers](#equality-of-pointers-stage-18) |
+| 19 | [Pointers of a function](#pointers-of-a-function-stage-19) |
+| 20 | [Out-parameters](#out-parameters-stage-20) |
+| 21 | [Out-parameters passed on](#out-parameters-passed-on-stage-21) |
+| 22 | [Counted pointers moved by a constant](#counted-pointers-moved-by-a-constant-stage-22) |
+| 23 | [Pointers to objects of static storage duration](#pointers-to-objects-of-static-storage-duration-stage-23) |
+| 24 | [Pointers compared with addresses](#pointers-compared-with-addresses-stage-24) |
+| 25 | [Pointers returned](#pointers-returned-stage-25) |
+| 26 | [No unsequenced side effects](#no-unsequenced-side-effects-stage-26) |
+| 27 | [Returned pointers passed and compared](#returned-pointers-passed-and-compared-stage-27) |
+| 28 | [Function pointer parameters](#function-pointer-parameters-stage-28) |
+| 29 | [Pointers to objects of the function](#pointers-to-objects-of-the-function-stage-29) |
+| 30 | [Pointers of static storage duration](#pointers-of-static-storage-duration-stage-30) |
+| 31 | [Floating types](#floating-types-stage-31) |
+| 32 | [From the source to the checked program](#from-the-source-to-the-checked-program-stage-32) |
+| 33 | [Bit-fields through pointers and subscripts](#bit-fields-through-pointers-and-subscripts-stage-33) |
+| 34 | [Arrays from an element on, and one past the end](#arrays-from-an-element-on-and-one-past-the-end-stage-34) |
+| 35 | [Pointers that move](#pointers-that-move-stage-35) |
+| 36 | [`long double`](#long-double-stage-36) |
+| 37 | [The gaps of stage 35](#the-gaps-of-stage-35-stage-37) |
+| 38 | [Pointers in objects](#pointers-in-objects-stage-38) |
+| 39 | [Counts for pointer parameters](#counts-for-pointer-parameters-stage-39) |
 
 ## What it is
 

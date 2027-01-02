@@ -1,6 +1,7 @@
-# safecc: foundational decisions (draft for discussion)
+# Foundations: which standard, which language, what to trust
 
-Status: planning. Research snapshot as of 2026-12-10. The sources for each claim
+Status: written on 2026-12-10, before any code, and kept as it was. What was decided
+is in [02-decisions.md](02-decisions.md). Research snapshot of that day. The sources for each claim
 are listed at the end. Anything marked *(unverified)* could not be checked
 against a primary source.
 

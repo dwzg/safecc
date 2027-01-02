@@ -1,24 +1,39 @@
-# safecc safety manual (outline, in progress)
+# safecc safety manual (in progress)
 
-This manual will support users who qualify safecc as a T3 off-line support
-tool under IEC 61508-3 §7.4.4 (see `docs/planning/02-decisions.md` §4).
-Until the compiler exists, most sections are placeholders. The trusted-base
-section is maintained from day one because it constrains every design
-decision.
+This manual is to support users who qualify safecc as a T3 off-line support
+tool under IEC 61508-3 §7.4.4 (see [the decisions](../planning/02-decisions.md),
+section 4). safecc is **not qualified**, and nobody has assessed it.
+
+| Section | State |
+|---|---|
+| [1. Scope](#1-scope-and-intended-use) | short |
+| [2. The correctness claim](#2-the-correctness-claim) | short |
+| [3. Trusted computing base](#3-trusted-computing-base) | maintained |
+| [4. Implementation-defined behaviour](#4-implementation-defined-behaviour-c17-annex-j3) | volatile accesses and handlers written; the table of Annex J.3 open |
+| [5. Limitations](#5-unsupported-features-and-limitations) | short |
+| [6. Qualification kit](#6-tool-qualification-kit) | open |
+| [7. Known defects](#7-known-defects-and-how-to-report-them) | short |
 
 ## 1. Scope and intended use
-*To be written.* It will cover:
-- the supported language: C17, freestanding, with the optional features
-  declared absent;
-- the targets: RV64 (LP64), then RV32 (ILP32);
-- the intended applications.
+- **Language:** C17, freestanding, without the optional features (section 5).
+- **Targets:** RV64 (LP64) and RV32 (ILP32), as a Linux process or on bare metal.
+- **Intended applications:** none yet. safecc is a research prototype.
 
 ## 2. The correctness claim
-*To be written once the end-to-end theorem exists.* It will contain:
-- the exact Lean statement;
-- a plain-language reading;
-- its preconditions (the safe profile, or UB-freedom for code outside the
-  profile).
+The main theorem is `runFile_exit_spec` in
+[`safecc/EndToEndFile.lean`](../../safecc/EndToEndFile.lean). In plain words: if the
+run of the source file's program in the surface semantics returns a value from
+`main`, then every process that a loader makes of the executable never fails and
+exits with that value, and its accesses to devices are those of the source.
+
+It holds under these conditions:
+- the program is in the proved fragment;
+- it has no undefined behaviour, which the run of the surface semantics shows;
+- what section 3 lists can be trusted.
+
+For programs of the safe profile, the executable of `--safe` needs no hypothesis
+about undefined behaviour, and that of `--bounded` none about memory either.
+[The status page](../status.md) names these theorems and the others.
 
 ## 3. Trusted computing base
 
@@ -95,14 +110,19 @@ The compiler's own objects need no care: they are automatic, so a handler that a
 (C17 5.2.3; docs/planning/16-implementation-objects.md).
 
 ## 5. Unsupported features and limitations
-*To be written.* It will list:
-- the absence macros (`__STDC_NO_VLA__`, `__STDC_NO_ATOMICS__`,
-  `__STDC_NO_THREADS__`, `__STDC_NO_COMPLEX__`);
-- recursion policy, the stack-size proof, and so on.
+- **Absent by choice** (C17 6.10.8.3): variable length arrays, `_Atomic`, threads and
+  complex types. The macros `__STDC_NO_VLA__`, `__STDC_NO_ATOMICS__`,
+  `__STDC_NO_THREADS__` and `__STDC_NO_COMPLEX__` are defined.
+- **No C library**, apart from the headers that a freestanding implementation has.
+- **Recursion** is compiled, but only `--bounded`, which rejects it, gives a bound on
+  the memory of a program.
+- **Outside the theorems:** see the [open-work list](../planning/08-open-work.md).
 
 ## 6. Tool qualification kit
 *To be written.* It will contain the test suite and expected results, the
 re-check procedure for the proofs, and the configuration identification.
 
 ## 7. Known defects and how to report them
-*To be written.*
+The [known deviations](../planning/08-open-work.md#known-deviations-of-the-compiler)
+are in the open-work list. Please report others as an issue on GitHub, with the source
+file, the command and the target.

@@ -1,6 +1,7 @@
-# Front end: design (phase 3)
+# The front end: from a source file to the core language
 
-Status: draft (2026-12-12). This note fixes the stages of the front end,
+Status: done; what the theorems leave out is in [08-open-work.md](08-open-work.md)
+(begun 2026-12-12). This note fixes the stages of the front end,
 from a source file to the core language (`safecc.C.Syntax`) that the
 semantics and the compiler take, and what is proved about each.
 Clean-room rule: the front end is designed from the C17 standard and the

@@ -1,4 +1,7 @@
-# safecc: decisions, round 1 (2026-12-10)
+# Decisions (2026-12-10)
+
+Status: in force. The phase plan in section 5 is that of the first day; what is left now
+is in [08-open-work.md](08-open-work.md).
 
 This note follows up on [01-foundations.md](01-foundations.md) and records the
 answers to its open questions Q1–Q5.

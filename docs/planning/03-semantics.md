@@ -1,6 +1,6 @@
-# Semantic foundation: design (phase 1)
+# The core language and its semantics
 
-Status: first increment done (2026-12-10). All modules in the table below exist. This note records the design decisions behind the
+Status: done, and grown since (begun 2026-12-10). This note records the design decisions behind the
 `safecc.C.*` modules. Clause numbers refer to C17 (ISO/IEC 9899:2018), as
 read via draft N2310. Memory-model references are to the provenance model
 of ISO/IEC TS 6010:2025, as described in the public WG14 working drafts

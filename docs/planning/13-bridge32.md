@@ -1,4 +1,4 @@
-# The Sail bridge on RV32: study and plan
+# The Sail bridge on RV32
 
 Status: done (2026-12-24). The study was written before any proof about
 RV32; "Progress" says what became of it, and is the part to read first.

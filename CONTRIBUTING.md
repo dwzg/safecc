@@ -1,7 +1,7 @@
 # Contributing to safecc
 
 safecc is a formally verified C17 compiler for RISC-V, written and proved in
-Lean 4. The design rationale is in [docs/planning](docs/planning). These
+Lean 4. [docs/README.md](docs/README.md) is the index of its documents. These
 rules exist so that the final correctness theorem means what it says.
 
 ## 1. Licence and sign-off (DCO)
@@ -67,8 +67,8 @@ source in `Lint/Trust.lean`). A declaration in `safecc` must **not**:
 
 Further rules, enforced by review:
 
-- **No `Float` in the verified library.** Floating-point semantics will come
-  from our own IEEE 754 model.
+- **No `Float` in the verified library.** Floating-point semantics
+  comes from our own IEEE 754 model (`safecc.C.Ieee`).
 - **No `IO` in the verified library.** I/O belongs to the driver
   (`Main.lean`), which is trusted and must stay thin.
 - **Termination** comes from structural or well-founded recursion, or from an
@@ -169,13 +169,19 @@ script, and builds the bridge in a job of its own for each width.
 | Path | Contents |
 |---|---|
 | `safecc/` | Verified library (definitions and proofs). Subject to `lake lint`. |
-| `safecc/C/` | C language: implementation-defined parameters, later syntax and semantics. |
+| `safecc/C/` | The core language: types, memory model, interpreter, abstract machine, IEEE 754 model. |
+| `safecc/Front/` | The front end, the semantics of C source (`Sem/`), and the lowerings (`Fp/`, `Wide/`). |
+| `safecc/Compiler/` | The passes from the core language to ELF, and their proofs. |
+| `safecc/Rv/` | The model of RISC-V, its encoder and the ELF format. |
+| `safecc/Safe/` | The safe profile and the bound on memory. |
 | `Main.lean` | Command-line driver (trusted, unverified, thin). |
 | `safecc_tests/` | Unit tests (`lake test`). |
 | `Lint/Trust.lean` | Trust linter (`lake lint`). |
 | `tests/LintFixtures.lean` | Deliberate violations the linter must catch. |
 | `bridge/` | The Sail bridge: proofs against the generated Sail RISC-V model (a separate Lake package; `bridge/rv32/` builds the same proofs for RV32). |
 | `scripts/` | CI helper scripts. |
-| `docs/planning/` | Design decisions. |
+| `tests/` | C programs and the checks that run them. |
+| `docs/planning/` | Design notes, and the list of open work. |
+| `paper/` | The paper, built by `scripts/paper.sh`. |
 | `docs/safety-manual/` | IEC 61508-oriented safety manual (in progress). |
 | `docs/provenance.md` | Clean-room provenance log. |

@@ -1,6 +1,6 @@
-# Compiler: design (phase 2)
+# The compiler: from the core language to an executable
 
-Status: draft (2026-12-10). This note fixes the shape of the correctness
+Status: done, all passes are proved (begun 2026-12-10). This note fixes the shape of the correctness
 theorem, the proof method shared by all passes, and the pass pipeline.
 Clean-room rule: the pipeline below is designed from the requirements of
 this project and from published papers (see `docs/provenance.md`), not from
@@ -81,7 +81,7 @@ allocation that is never read or written), so every object keeps its
 address and allocation ID. Pass 6 (CallConv) keeps the abstract memory
 too.
 
-## Pipeline (planned)
+## Pipeline
 
 | # | Pass | Memory layout |
 |---|---|---|
@@ -670,7 +670,7 @@ different machine:
 - **Functions (planned).** A function's allocation is one byte; its
   address is where a jump to its code lies.
 
-## Pass 9: Frames (done)
+## Pass 9: Frames
 
 Stack slots, the save slots of callee-saved registers and return
 addresses go into frames on a second stack, separate from the objects'

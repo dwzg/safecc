@@ -1,5 +1,8 @@
 # Paper: first outline
 
+**Superseded:** the paper is in [`paper/`](../../paper/README.md). This outline is kept as
+a record.
+
 Status: outline, 2026-12-21. Every claim below names the theorem, script
 or commit that backs it. Claims marked **(pending)** must not go into the
 text until the named work has landed.
