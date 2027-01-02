@@ -1344,7 +1344,8 @@ their own (`safecc/Rv/Timed.lean`) was designed for this project.
   integer types by the limits of the type (`lim_iff`, `fp_checked`,
   `fp_checked128`; C17 §6.3.1.4p1). The two references were cited
   from general knowledge of their argument; they were not fetched for
-  this work.
+  this work. The short ways for normal numbers (`safecc/Front/Fp/Fast.lean`, 2027-01-02) follow
+  from `round_jam` and the encoding of §F.2; no other library's code was looked at.
 - **Added:** 2026-12-22.
 
 ## The program with checks compared with the program without (`safecc/Front/Guard/`)

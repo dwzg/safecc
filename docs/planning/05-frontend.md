@@ -1407,7 +1407,11 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
      unpack, operate on 64-bit significands (the product of two
      binary64 significands from 32-bit halves; division with 11 binary
      digits of the quotient a step, each by a division of 64-bit
-     integers), round. Those for `long double` do the same on
+     integers), round. The sum, the difference and the product of two
+     `double`s that are normal numbers, with such a result, take a shorter
+     way: the digits are put in place and rounded by looking at the last
+     four (`add64`, `mul64`; `safecc.Front.Fp.Fast`, `round_pack`), which
+     takes a third of the instructions. Those for `long double` do the same on
      significands of two words: addition with a carry, the 226-bit
      product of two 113-bit significands from four products of words,
      division one bit at a time.

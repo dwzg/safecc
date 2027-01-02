@@ -1,5 +1,5 @@
 -- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
-import safecc.Front.Fp.Wrap
+import safecc.Front.Fp.Fast
 import safecc.Front.Fp.Link
 
 /-!
@@ -161,6 +161,12 @@ theorem Has.add_calls (h : Core.add ∈ N) : CallsP ctx "__safecc_fp_add" addS :
     (Fns.of_sep (by simp [List.lookup])) rfl rfl).calls
     (Fns.of_ok (by simpa using h1) (by simpa using h2)) C.dm (C.linked _ h)
 
+theorem Has.add64_calls (h : Core.add64 ∈ N) :
+    CallsP ctx "__safecc_fp_add64" (wrapS "add64" .ullong [.ullong, .ullong]) := by
+  have h1 := C.add_calls (C.closed _ h _ (by mem) (by decide))
+  exact (add64_ok (F := .of [("__safecc_fp_add", addS)] []) (Fns.of_sep (by simp)) rfl).calls
+    (Fns.of_ok (by simpa using h1) (by simp)) C.dm (C.linked _ h)
+
 theorem Has.mul_calls (h : Core.mul ∈ N) : CallsP ctx "__safecc_fp_mul" mulS := by
   have h1 := C.round_calls (C.closed _ h _ (by mem) (by decide))
   have h2 := C.unpack_calls (C.closed _ h _ (by mem) (by decide))
@@ -216,7 +222,7 @@ theorem sigs_calls (hd : DmOk ctx.dm) {used : List String}
   · exact H Core.mul32 (by mem) hu (fun hn => one (g := "__safecc_fp_mul") (C.mul_calls (cal Core.mul32 Core.mul hn (by mem) (by decide)) ) fun hF h => mul32_ok hF h) rfl (by decide) (by decide)
   · exact H Core.div32 (by mem) hu (fun hn => one (g := "__safecc_fp_div") (C.div_calls (cal Core.div32 Core.div hn (by mem) (by decide)) ) fun hF h => div32_ok hF h) rfl (by decide) (by decide)
   · exact H Core.add64 (by mem) hu (fun hn => one (g := "__safecc_fp_add") (C.add_calls (cal Core.add64 Core.add hn (by mem) (by decide)) ) fun hF h => add64_ok hF h) rfl (by decide) (by decide)
-  · exact H Core.sub64 (by mem) hu (fun hn => one (g := "__safecc_fp_add") (C.add_calls (cal Core.sub64 Core.add hn (by mem) (by decide)) ) fun hF h => sub64_ok hF h) rfl (by decide) (by decide)
+  · exact H Core.sub64 (by mem) hu (fun hn => one (g := "__safecc_fp_add64") (C.add64_calls (cal Core.sub64 Core.add64 hn (by mem) (by decide)) ) fun hF h => sub64_ok hF h) rfl (by decide) (by decide)
   · exact H Core.mul64 (by mem) hu (fun hn => one (g := "__safecc_fp_mul") (C.mul_calls (cal Core.mul64 Core.mul hn (by mem) (by decide)) ) fun hF h => mul64_ok hF h) rfl (by decide) (by decide)
   · exact H Core.div64 (by mem) hu (fun hn => one (g := "__safecc_fp_div") (C.div_calls (cal Core.div64 Core.div hn (by mem) (by decide)) ) fun hF h => div64_ok hF h) rfl (by decide) (by decide)
   · exact H Core.eq32 (by mem) hu (fun hn => one (g := "__safecc_fp_cmp") (C.cmp_calls (cal Core.eq32 Core.cmp hn (by mem) (by decide)) ) fun hF h => eq32_ok hF h) rfl (by decide) (by decide)

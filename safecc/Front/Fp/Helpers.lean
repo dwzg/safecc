@@ -664,10 +664,100 @@ def add64 : FunDef where
   name := "__safecc_fp_add64"
   ret := (.int .ullong)
   params := [("a", (.int .ullong)), ("b", (.int .ullong))]
-  body := .block [] <|
-    .return (some (.call (.function (.int .ullong) [(.int .ullong), (.int .ullong), (.int .int),
-        (.int .int)] false) (.funcAddr "__safecc_fp_add") [(.load (.int .ullong) (.var "a")),
-        (.load (.int .ullong) (.var "b")), (.intConst .int 52), (.intConst .int 11)]))
+  body := .block [("s", (.int .uint)), ("t", (.int .uint)), ("e", (.int .uint)), ("k", (.int
+      .uint)), ("m", (.int .ullong)), ("n", (.int .ullong)), ("d", (.int .int))] <|
+    .seq (.uninit "s" (.int .uint)) <|
+    .seq (.uninit "t" (.int .uint)) <|
+    .seq (.uninit "e" (.int .uint)) <|
+    .seq (.uninit "k" (.int .uint)) <|
+    .seq (.uninit "m" (.int .ullong)) <|
+    .seq (.uninit "n" (.int .ullong)) <|
+    .seq (.uninit "d" (.int .int)) <|
+    .seq (.ite (.cmp .lt .ullong (.binop .band .ullong (.load (.int .ullong) (.var "a")) (.intConst
+        .ullong 9223372036854775807)) (.binop .band .ullong (.load (.int .ullong) (.var "b"))
+        (.intConst .ullong 9223372036854775807)))
+       (.seq (.expr (.assign (.int .ullong) (.var "m") (.load (.int .ullong) (.var "a")))) <|
+        .seq (.expr (.assign (.int .ullong) (.var "a") (.load (.int .ullong) (.var "b")))) <|
+        .expr (.assign (.int .ullong) (.var "b") (.load (.int .ullong) (.var "m"))))
+       (.skip)) <|
+    .seq (.expr (.assign (.int .uint) (.var "s") (.cast (.int .ullong) (.int .uint) (.binop .shr
+        .ullong (.load (.int .ullong) (.var "a")) (.intConst .int 63))))) <|
+    .seq (.expr (.assign (.int .uint) (.var "t") (.cast (.int .ullong) (.int .uint) (.binop .shr
+        .ullong (.load (.int .ullong) (.var "b")) (.intConst .int 63))))) <|
+    .seq (.expr (.assign (.int .uint) (.var "e") (.binop .band .uint (.cast (.int .ullong) (.int
+        .uint) (.binop .shr .ullong (.load (.int .ullong) (.var "a")) (.intConst .int 52)))
+        (.intConst .uint 2047)))) <|
+    .seq (.expr (.assign (.int .uint) (.var "k") (.binop .band .uint (.cast (.int .ullong) (.int
+        .uint) (.binop .shr .ullong (.load (.int .ullong) (.var "b")) (.intConst .int 52)))
+        (.intConst .uint 2047)))) <|
+    .seq (.ite (.logOr (.cmp .eq .uint (.load (.int .uint) (.var "k")) (.cast (.int .int) (.int
+        .uint) (.intConst .int 0))) (.cmp .gt .uint (.load (.int .uint) (.var "e")) (.intConst
+        .uint 2045)))
+       (.return (some (.call (.function (.int .ullong) [(.int .ullong), (.int .ullong), (.int
+           .int), (.int .int)] false) (.funcAddr "__safecc_fp_add") [(.load (.int .ullong) (.var
+           "a")), (.load (.int .ullong) (.var "b")), (.intConst .int 52), (.intConst .int 11)])))
+       (.skip)) <|
+    .seq (.expr (.assign (.int .ullong) (.var "m") (.binop .shl .ullong (.binop .bor .ullong
+        (.binop .band .ullong (.load (.int .ullong) (.var "a")) (.intConst .ullong
+        4503599627370495)) (.intConst .ullong 4503599627370496)) (.intConst .int 3)))) <|
+    .seq (.expr (.assign (.int .ullong) (.var "n") (.binop .shl .ullong (.binop .bor .ullong
+        (.binop .band .ullong (.load (.int .ullong) (.var "b")) (.intConst .ullong
+        4503599627370495)) (.intConst .ullong 4503599627370496)) (.intConst .int 3)))) <|
+    .seq (.expr (.assign (.int .int) (.var "d") (.cast (.int .uint) (.int .int) (.binop .sub .uint
+        (.load (.int .uint) (.var "e")) (.load (.int .uint) (.var "k")))))) <|
+    .seq (.ite (.cmp .gt .int (.load (.int .int) (.var "d")) (.intConst .int 56))
+       (.expr (.assign (.int .ullong) (.var "n") (.cast (.int .int) (.int .ullong) (.intConst .int
+           1))))
+       (.ite (.cmp .ne .int (.load (.int .int) (.var "d")) (.intConst .int 0))
+          (.expr (.assign (.int .ullong) (.var "n") (.binop .bor .ullong (.binop .shr .ullong
+              (.load (.int .ullong) (.var "n")) (.load (.int .int) (.var "d"))) (.cast (.int .int)
+              (.int .ullong) (.cmp .ne .ullong (.binop .band .ullong (.load (.int .ullong) (.var
+              "n")) (.binop .sub .ullong (.binop .shl .ullong (.intConst .ullong 1) (.load (.int
+              .int) (.var "d"))) (.cast (.int .int) (.int .ullong) (.intConst .int 1)))) (.cast
+              (.int .int) (.int .ullong) (.intConst .int 0)))))))
+          (.skip))) <|
+    .seq (.ite (.cmp .eq .uint (.load (.int .uint) (.var "s")) (.load (.int .uint) (.var "t")))
+       (.seq (.expr (.assignOp .ullong .add .ullong false (.var "m") (.load (.int .ullong) (.var
+           "n")))) <|
+        .ite (.binop .shr .ullong (.load (.int .ullong) (.var "m")) (.intConst .int 56))
+          (.seq (.expr (.assign (.int .ullong) (.var "m") (.binop .bor .ullong (.binop .shr .ullong
+              (.load (.int .ullong) (.var "m")) (.intConst .int 1)) (.binop .band .ullong (.load
+              (.int .ullong) (.var "m")) (.cast (.int .int) (.int .ullong) (.intConst .int 1))))))
+              <|
+           .expr (.assignOp .uint .add .uint true (.var "e") (.cast (.int .int) (.int .uint)
+               (.intConst .int 1))))
+          (.skip))
+       (.seq (.expr (.assignOp .ullong .sub .ullong false (.var "m") (.load (.int .ullong) (.var
+           "n")))) <|
+        .ite (.cmp .eq .ullong (.binop .shr .ullong (.load (.int .ullong) (.var "m")) (.intConst
+            .int 55)) (.cast (.int .int) (.int .ullong) (.intConst .int 0)))
+          (.seq (.ite (.logOr (.cmp .eq .ullong (.binop .shr .ullong (.load (.int .ullong) (.var
+              "m")) (.intConst .int 54)) (.cast (.int .int) (.int .ullong) (.intConst .int 0)))
+              (.cmp .eq .uint (.load (.int .uint) (.var "e")) (.cast (.int .int) (.int .uint)
+              (.intConst .int 1))))
+              (.return (some (.call (.function (.int .ullong) [(.int .ullong), (.int .ullong),
+                  (.int .int), (.int .int)] false) (.funcAddr "__safecc_fp_add") [(.load (.int
+                  .ullong) (.var "a")), (.load (.int .ullong) (.var "b")), (.intConst .int 52),
+                  (.intConst .int 11)])))
+              (.skip)) <|
+           .seq (.expr (.assignOp .ullong .shl .ullong false (.var "m") (.intConst .int 1))) <|
+           .expr (.assignOp .uint .sub .uint true (.var "e") (.cast (.int .int) (.int .uint)
+               (.intConst .int 1))))
+          (.skip))) <|
+    .seq (.expr (.assign (.int .uint) (.var "k") (.binop .band .uint (.cast (.int .ullong) (.int
+        .uint) (.load (.int .ullong) (.var "m"))) (.intConst .uint 15)))) <|
+    .seq (.expr (.assignOp .ullong .shr .ullong false (.var "m") (.intConst .int 3))) <|
+    .seq (.ite (.logOr (.cmp .gt .uint (.load (.int .uint) (.var "k")) (.intConst .uint 11)) (.cmp
+        .gt .uint (.binop .band .uint (.load (.int .uint) (.var "k")) (.intConst .uint 7))
+        (.intConst .uint 4)))
+       (.expr (.assignOp .ullong .add .ullong true (.var "m") (.cast (.int .int) (.int .ullong)
+           (.intConst .int 1))))
+       (.skip)) <|
+    .seq (.expr (.assignOp .ullong .add .ullong false (.var "m") (.binop .shl .ullong (.cast (.int
+        .uint) (.int .ullong) (.binop .add .uint (.binop .mul .uint (.load (.int .uint) (.var "s"))
+        (.intConst .uint 2048)) (.binop .sub .uint (.load (.int .uint) (.var "e")) (.intConst .uint
+        1)))) (.intConst .int 52)))) <|
+    .return (some (.load (.int .ullong) (.var "m")))
 
 /-- `__safecc_fp_sub64`. -/
 def sub64 : FunDef where
@@ -675,20 +765,111 @@ def sub64 : FunDef where
   ret := (.int .ullong)
   params := [("a", (.int .ullong)), ("b", (.int .ullong))]
   body := .block [] <|
-    .return (some (.call (.function (.int .ullong) [(.int .ullong), (.int .ullong), (.int .int),
-        (.int .int)] false) (.funcAddr "__safecc_fp_add") [(.load (.int .ullong) (.var "a")),
-        (.binop .bxor .ullong (.load (.int .ullong) (.var "b")) (.binop .shl .ullong (.intConst
-        .ullong 1) (.intConst .int 63))), (.intConst .int 52), (.intConst .int 11)]))
+    .return (some (.call (.function (.int .ullong) [(.int .ullong), (.int .ullong)] false)
+        (.funcAddr "__safecc_fp_add64") [(.load (.int .ullong) (.var "a")), (.binop .bxor .ullong
+        (.load (.int .ullong) (.var "b")) (.binop .shl .ullong (.intConst .ullong 1) (.intConst
+        .int 63)))]))
 
 /-- `__safecc_fp_mul64`. -/
 def mul64 : FunDef where
   name := "__safecc_fp_mul64"
   ret := (.int .ullong)
   params := [("a", (.int .ullong)), ("b", (.int .ullong))]
-  body := .block [] <|
-    .return (some (.call (.function (.int .ullong) [(.int .ullong), (.int .ullong), (.int .int),
-        (.int .int)] false) (.funcAddr "__safecc_fp_mul") [(.load (.int .ullong) (.var "a")),
-        (.load (.int .ullong) (.var "b")), (.intConst .int 52), (.intConst .int 11)]))
+  body := .block [("s", (.int .uint)), ("e", (.int .uint)), ("k", (.int .uint)), ("x", (.int
+      .uint)), ("y", (.int .uint)), ("v", (.int .uint)), ("w", (.int .uint)), ("m", (.int
+      .ullong)), ("p", (.int .ullong)), ("q", (.int .ullong)), ("r", (.int .ullong))] <|
+    .seq (.uninit "s" (.int .uint)) <|
+    .seq (.uninit "e" (.int .uint)) <|
+    .seq (.uninit "k" (.int .uint)) <|
+    .seq (.uninit "x" (.int .uint)) <|
+    .seq (.uninit "y" (.int .uint)) <|
+    .seq (.uninit "v" (.int .uint)) <|
+    .seq (.uninit "w" (.int .uint)) <|
+    .seq (.uninit "m" (.int .ullong)) <|
+    .seq (.uninit "p" (.int .ullong)) <|
+    .seq (.uninit "q" (.int .ullong)) <|
+    .seq (.uninit "r" (.int .ullong)) <|
+    .seq (.expr (.assign (.int .uint) (.var "e") (.binop .band .uint (.cast (.int .ullong) (.int
+        .uint) (.binop .shr .ullong (.load (.int .ullong) (.var "a")) (.intConst .int 52)))
+        (.intConst .uint 2047)))) <|
+    .seq (.expr (.assign (.int .uint) (.var "k") (.binop .band .uint (.cast (.int .ullong) (.int
+        .uint) (.binop .shr .ullong (.load (.int .ullong) (.var "b")) (.intConst .int 52)))
+        (.intConst .uint 2047)))) <|
+    .seq (.ite (.logOr (.logOr (.logOr (.logOr (.logOr (.cmp .eq .uint (.load (.int .uint) (.var
+        "e")) (.cast (.int .int) (.int .uint) (.intConst .int 0))) (.cmp .eq .uint (.load (.int
+        .uint) (.var "k")) (.cast (.int .int) (.int .uint) (.intConst .int 0)))) (.cmp .eq .uint
+        (.load (.int .uint) (.var "e")) (.intConst .uint 2047))) (.cmp .eq .uint (.load (.int
+        .uint) (.var "k")) (.intConst .uint 2047))) (.cmp .lt .uint (.binop .add .uint (.load (.int
+        .uint) (.var "e")) (.load (.int .uint) (.var "k"))) (.intConst .uint 1024))) (.cmp .gt
+        .uint (.binop .add .uint (.load (.int .uint) (.var "e")) (.load (.int .uint) (.var "k")))
+        (.intConst .uint 3068)))
+       (.return (some (.call (.function (.int .ullong) [(.int .ullong), (.int .ullong), (.int
+           .int), (.int .int)] false) (.funcAddr "__safecc_fp_mul") [(.load (.int .ullong) (.var
+           "a")), (.load (.int .ullong) (.var "b")), (.intConst .int 52), (.intConst .int 11)])))
+       (.skip)) <|
+    .seq (.expr (.assign (.int .uint) (.var "s") (.binop .bxor .uint (.cast (.int .ullong) (.int
+        .uint) (.binop .shr .ullong (.load (.int .ullong) (.var "a")) (.intConst .int 63))) (.cast
+        (.int .ullong) (.int .uint) (.binop .shr .ullong (.load (.int .ullong) (.var "b"))
+        (.intConst .int 63)))))) <|
+    .seq (.expr (.assign (.int .uint) (.var "e") (.binop .sub .uint (.binop .add .uint (.load (.int
+        .uint) (.var "e")) (.load (.int .uint) (.var "k"))) (.intConst .uint 1023)))) <|
+    .seq (.expr (.assign (.int .uint) (.var "x") (.cast (.int .ullong) (.int .uint) (.load (.int
+        .ullong) (.var "a"))))) <|
+    .seq (.expr (.assign (.int .uint) (.var "y") (.binop .bor .uint (.binop .band .uint (.cast
+        (.int .ullong) (.int .uint) (.binop .shr .ullong (.load (.int .ullong) (.var "a"))
+        (.intConst .int 32))) (.intConst .uint 1048575)) (.intConst .uint 1048576)))) <|
+    .seq (.expr (.assign (.int .uint) (.var "v") (.cast (.int .ullong) (.int .uint) (.load (.int
+        .ullong) (.var "b"))))) <|
+    .seq (.expr (.assign (.int .uint) (.var "w") (.binop .bor .uint (.binop .band .uint (.cast
+        (.int .ullong) (.int .uint) (.binop .shr .ullong (.load (.int .ullong) (.var "b"))
+        (.intConst .int 32))) (.intConst .uint 1048575)) (.intConst .uint 1048576)))) <|
+    .seq (.expr (.assign (.int .ullong) (.var "p") (.binop .mul .ullong (.cast (.int .uint) (.int
+        .ullong) (.load (.int .uint) (.var "x"))) (.cast (.int .uint) (.int .ullong) (.load (.int
+        .uint) (.var "v")))))) <|
+    .seq (.expr (.assign (.int .ullong) (.var "q") (.binop .add .ullong (.binop .mul .ullong (.cast
+        (.int .uint) (.int .ullong) (.load (.int .uint) (.var "x"))) (.cast (.int .uint) (.int
+        .ullong) (.load (.int .uint) (.var "w")))) (.binop .shr .ullong (.load (.int .ullong) (.var
+        "p")) (.intConst .int 32))))) <|
+    .seq (.expr (.assign (.int .ullong) (.var "r") (.binop .add .ullong (.binop .mul .ullong (.cast
+        (.int .uint) (.int .ullong) (.load (.int .uint) (.var "y"))) (.cast (.int .uint) (.int
+        .ullong) (.load (.int .uint) (.var "v")))) (.cast (.int .uint) (.int .ullong) (.cast (.int
+        .ullong) (.int .uint) (.load (.int .ullong) (.var "q"))))))) <|
+    .seq (.expr (.assign (.int .ullong) (.var "m") (.binop .add .ullong (.binop .add .ullong
+        (.binop .mul .ullong (.cast (.int .uint) (.int .ullong) (.load (.int .uint) (.var "y")))
+        (.cast (.int .uint) (.int .ullong) (.load (.int .uint) (.var "w")))) (.binop .shr .ullong
+        (.load (.int .ullong) (.var "q")) (.intConst .int 32))) (.binop .shr .ullong (.load (.int
+        .ullong) (.var "r")) (.intConst .int 32))))) <|
+    .seq (.expr (.assign (.int .ullong) (.var "m") (.binop .bor .ullong (.binop .shl .ullong (.load
+        (.int .ullong) (.var "m")) (.intConst .int 15)) (.binop .band .ullong (.binop .shr .ullong
+        (.load (.int .ullong) (.var "r")) (.intConst .int 17)) (.intConst .ullong 32767))))) <|
+    .seq (.ite (.logOr (.cmp .ne .uint (.binop .band .uint (.cast (.int .ullong) (.int .uint)
+        (.load (.int .ullong) (.var "r"))) (.intConst .uint 131071)) (.cast (.int .int) (.int
+        .uint) (.intConst .int 0))) (.cmp .ne .uint (.cast (.int .ullong) (.int .uint) (.load (.int
+        .ullong) (.var "p"))) (.cast (.int .int) (.int .uint) (.intConst .int 0))))
+       (.expr (.assignOp .ullong .bor .ullong false (.var "m") (.cast (.int .int) (.int .ullong)
+           (.intConst .int 1))))
+       (.skip)) <|
+    .seq (.ite (.binop .shr .ullong (.load (.int .ullong) (.var "m")) (.intConst .int 56))
+       (.seq (.expr (.assign (.int .ullong) (.var "m") (.binop .bor .ullong (.binop .shr .ullong
+           (.load (.int .ullong) (.var "m")) (.intConst .int 1)) (.binop .band .ullong (.load (.int
+           .ullong) (.var "m")) (.cast (.int .int) (.int .ullong) (.intConst .int 1)))))) <|
+        .expr (.assignOp .uint .add .uint true (.var "e") (.cast (.int .int) (.int .uint)
+            (.intConst .int 1))))
+       (.skip)) <|
+    .seq (.expr (.assign (.int .uint) (.var "k") (.binop .band .uint (.cast (.int .ullong) (.int
+        .uint) (.load (.int .ullong) (.var "m"))) (.intConst .uint 15)))) <|
+    .seq (.expr (.assignOp .ullong .shr .ullong false (.var "m") (.intConst .int 3))) <|
+    .seq (.ite (.logOr (.cmp .gt .uint (.load (.int .uint) (.var "k")) (.intConst .uint 11)) (.cmp
+        .gt .uint (.binop .band .uint (.load (.int .uint) (.var "k")) (.intConst .uint 7))
+        (.intConst .uint 4)))
+       (.expr (.assignOp .ullong .add .ullong true (.var "m") (.cast (.int .int) (.int .ullong)
+           (.intConst .int 1))))
+       (.skip)) <|
+    .seq (.expr (.assignOp .ullong .add .ullong false (.var "m") (.binop .shl .ullong (.cast (.int
+        .uint) (.int .ullong) (.binop .add .uint (.binop .mul .uint (.load (.int .uint) (.var "s"))
+        (.intConst .uint 2048)) (.binop .sub .uint (.load (.int .uint) (.var "e")) (.intConst .uint
+        1)))) (.intConst .int 52)))) <|
+    .return (some (.load (.int .ullong) (.var "m")))
 
 /-- `__safecc_fp_div64`. -/
 def div64 : FunDef where

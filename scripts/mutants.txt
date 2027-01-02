@@ -434,6 +434,20 @@ edit safecc/Front/Wide/Core.lean
 -               "r1")) (.binop .add .uint (.load (.int .uint) (.var "y")) (.intConst .uint 1)))
 +               "r1")) (.binop .add .uint (.load (.int .uint) (.var "y")) (.intConst .uint 0)))
 
+mutant fp-add-top
+kind backend
+what the short way for a sum of doubles takes the greatest exponent too, where the sum may be infinite
+edit safecc/Front/Fp/Helpers.lean
+-        .uint 2045)))
++        .uint 2046)))
+
+mutant fp-mul-sticky
+kind backend
+what the short way for a product of doubles looks at 16 of the 17 digits in the sticky digit
+edit safecc/Front/Fp/Helpers.lean
+-        (.load (.int .ullong) (.var "r"))) (.intConst .uint 131071)) (.cast (.int .int) (.int
++        (.load (.int .ullong) (.var "r"))) (.intConst .uint 65535)) (.cast (.int .int) (.int
+
 mutant wide-rsub
 kind backend
 what x -= y with a 64-bit x on RV32 computes y - x
@@ -503,8 +517,20 @@ what floating addition drops the digits shifted out of the smaller operand
 edit safecc/Front/Fp/Helpers.lean
 -              (.load (.int .ullong) (.var "n")) (.load (.int .int) (.var "d"))) (.cast (.int .int)
 -              (.int .ullong) (.cmp .ne .ullong (.binop .band .ullong (.load (.int .ullong) (.var
+-              "n")) (.binop .sub .ullong (.binop .shl .ullong (.intConst .ullong 1) (.load (.int
+-              .int) (.var "d"))) (.cast (.int .int) (.int .ullong) (.intConst .int 1)))) (.cast
+-              (.int .int) (.int .ullong) (.intConst .int 0)))))))
+-          (.skip))) <|
+-    .seq (.ite (.cmp .eq .uint (.load (.int .uint) (.var "s")) (.load (.int .uint) (.var "t")))
+-       (.return (some (.call (.function (.int .ullong) [(.int .uint), (.int .ullong), (.int .int),
 +              (.load (.int .ullong) (.var "n")) (.load (.int .int) (.var "d"))) (.cast (.int .int)
 +              (.int .ullong) (.cmp .lt .ullong (.binop .band .ullong (.load (.int .ullong) (.var
++              "n")) (.binop .sub .ullong (.binop .shl .ullong (.intConst .ullong 1) (.load (.int
++              .int) (.var "d"))) (.cast (.int .int) (.int .ullong) (.intConst .int 1)))) (.cast
++              (.int .int) (.int .ullong) (.intConst .int 0)))))))
++          (.skip))) <|
++    .seq (.ite (.cmp .eq .uint (.load (.int .uint) (.var "s")) (.load (.int .uint) (.var "t")))
++       (.return (some (.call (.function (.int .ullong) [(.int .uint), (.int .ullong), (.int .int),
 
 mutant fp-compare-nan
 kind backend

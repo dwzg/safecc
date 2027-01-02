@@ -323,9 +323,58 @@ def helpers : List (String × String) := [
   ("sub32", "static unsigned __safecc_fp_sub32(unsigned a, unsigned b) { return (unsigned)__safecc_fp_add(a, b ^ 0x80000000u, 23, 8); }"),
   ("mul32", "static unsigned __safecc_fp_mul32(unsigned a, unsigned b) { return (unsigned)__safecc_fp_mul(a, b, 23, 8); }"),
   ("div32", "static unsigned __safecc_fp_div32(unsigned a, unsigned b) { return (unsigned)__safecc_fp_div(a, b, 23, 8); }"),
-  ("add64", "static U __safecc_fp_add64(U a, U b) { return __safecc_fp_add(a, b, 52, 11); }"),
-  ("sub64", "static U __safecc_fp_sub64(U a, U b) { return __safecc_fp_add(a, b ^ (1ULL << 63), 52, 11); }"),
-  ("mul64", "static U __safecc_fp_mul64(U a, U b) { return __safecc_fp_mul(a, b, 52, 11); }"),
+  -- most operands are normal numbers, whose sum or product needs no class, no search for the leading digit but
+  -- by one or two places, and no subnormal result; `add` and `mul` do the others
+  ("add64", "static U __safecc_fp_add64(U a, U b) {\n\
+       unsigned s, t, e, k; U m, n; int d;\n\
+       if ((a & 0x7fffffffffffffffULL) < (b & 0x7fffffffffffffffULL)) { m = a; a = b; b = m; }\n\
+       s = (unsigned)(a >> 63); t = (unsigned)(b >> 63);\n\
+       e = (unsigned)(a >> 52) & 0x7ffu; k = (unsigned)(b >> 52) & 0x7ffu;\n\
+       if (k == 0 || e > 2045u) return __safecc_fp_add(a, b, 52, 11);\n\
+       m = ((a & 0xfffffffffffffULL) | 0x10000000000000ULL) << 3;\n\
+       n = ((b & 0xfffffffffffffULL) | 0x10000000000000ULL) << 3;\n\
+       d = (int)(e - k);\n\
+       if (d > 56) n = 1;\n\
+       else if (d != 0) n = (n >> d) | ((n & ((1ULL << d) - 1)) != 0);\n\
+       if (s == t) {\n\
+         m += n;\n\
+         if (m >> 56) { m = (m >> 1) | (m & 1); e++; }\n\
+       }\n\
+       else {\n\
+         m -= n;\n\
+         if ((m >> 55) == 0) {\n\
+           if ((m >> 54) == 0 || e == 1) return __safecc_fp_add(a, b, 52, 11);\n\
+           m <<= 1; e--;\n\
+         }\n\
+       }\n\
+       k = (unsigned)m & 15u;\n\
+       m >>= 3;\n\
+       if (k > 11u || (k & 7u) > 4u) m++;\n\
+       m += (U)(s * 2048u + (e - 1u)) << 52;\n\
+       return m;\n\
+     }"),
+  ("sub64", "static U __safecc_fp_sub64(U a, U b) { return __safecc_fp_add64(a, b ^ (1ULL << 63)); }"),
+  ("mul64", "static U __safecc_fp_mul64(U a, U b) {\n\
+       unsigned s, e, k, x, y, v, w; U m, p, q, r;\n\
+       e = (unsigned)(a >> 52) & 0x7ffu; k = (unsigned)(b >> 52) & 0x7ffu;\n\
+       if (e == 0 || k == 0 || e == 2047u || k == 2047u || e + k < 1024u || e + k > 3068u) return __safecc_fp_mul(a, b, 52, 11);\n\
+       s = (unsigned)(a >> 63) ^ (unsigned)(b >> 63);\n\
+       e = e + k - 1023u;\n\
+       x = (unsigned)a; y = ((unsigned)(a >> 32) & 0xfffffu) | 0x100000u;\n\
+       v = (unsigned)b; w = ((unsigned)(b >> 32) & 0xfffffu) | 0x100000u;\n\
+       p = (U)x * v;\n\
+       q = (U)x * w + (p >> 32);\n\
+       r = (U)y * v + (unsigned)q;\n\
+       m = (U)y * w + (q >> 32) + (r >> 32);\n\
+       m = (m << 15) | ((r >> 17) & 0x7fffULL);\n\
+       if (((unsigned)r & 0x1ffffu) != 0 || (unsigned)p != 0) m |= 1;\n\
+       if (m >> 56) { m = (m >> 1) | (m & 1); e++; }\n\
+       k = (unsigned)m & 15u;\n\
+       m >>= 3;\n\
+       if (k > 11u || (k & 7u) > 4u) m++;\n\
+       m += (U)(s * 2048u + (e - 1u)) << 52;\n\
+       return m;\n\
+     }"),
   ("div64", "static U __safecc_fp_div64(U a, U b) { return __safecc_fp_div(a, b, 52, 11); }"),
   ("eq32", "static int __safecc_fp_eq32(unsigned a, unsigned b) { return __safecc_fp_cmp(a, b, 23, 8) == 0; }"),
   ("ne32", "static int __safecc_fp_ne32(unsigned a, unsigned b) { return __safecc_fp_cmp(a, b, 23, 8) != 0; }"),

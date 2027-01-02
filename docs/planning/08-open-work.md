@@ -536,11 +536,14 @@ are kept there since, and results are written straight to their variable (pass 4
 `safecc.Compiler.Coalesce`): the program executes 6 % and 8 % fewer instructions. The
 addresses of variables go into the loads and stores that use them (pass 9b,
 `safecc.Compiler.Fold`), another 9 % and 10 %. With the division
-by estimates the program above takes 30.5 s on RV32. (Times under QEMU depend on where the
+by estimates the program above takes 30.5 s on RV32, and with the short ways for sums and
+products of normal numbers (`safecc.Front.Fp.Fast`) 18 s and 1.9 s: an addition takes about
+180 instructions on RV64 in place of 640, and 760 on RV32 in place of 2,400. (Times under QEMU depend on where the
 code lies, by a factor of up to 1.7 for this program; instructions are the better measure
 of such changes.)
 
-To do: the call that makes the integer (`Wide.pairE`), which is a fifth of the
+To do: short ways for the division, for `float` and for comparisons; the product of two
+words on RV32, which goes through that of 64-bit integers; the call that makes the integer (`Wide.pairE`), which is a fifth of the
 instructions of an addition now, products of 32-bit halves (`Wide.wordsE` has no `*`), and
 the frames of the functions themselves.
 

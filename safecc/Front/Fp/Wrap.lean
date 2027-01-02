@@ -392,32 +392,6 @@ theorem div32_ok (h : F.p "__safecc_fp_div" = some divS) :
       vc [Core.div32, h, divS, binS, okF32, fmt32, w32, toV, Nat.mod_eq_of_lt hw]
       exact ⟨ha, hb⟩) trivial rfl
 
-theorem add64_ok (h : F.p "__safecc_fp_add" = some addS) :
-    POk F Core.add64 (wrapS "add64" .ullong [.ullong, .ullong]) :=
-  wrap2 (fun a b => Ieee.add binary64 a b) rfl (by decide) (.inr rfl) toV_ullong (fun _ _ => rfl)
-    fun a b ha hb => wp_body hF (by
-      have ha := lt64 ha; have hb := lt64 hb
-      vc [Core.add64, h, addS, binS, okF64, fmt64, w64, toV]
-      exact ⟨ha, hb⟩) trivial rfl
-
-theorem sub64_ok (h : F.p "__safecc_fp_add" = some addS) :
-    POk F Core.sub64 (wrapS "sub64" .ullong [.ullong, .ullong]) :=
-  wrap2 (fun a b => Ieee.sub binary64 a b) rfl (by decide) (.inr rfl) toV_ullong (fun _ _ => rfl)
-    fun a b ha hb => wp_body hF (by
-      have ha := lt64 ha; have hb := lt64 hb
-      have hn := neg_width fits64.shape (w64 ▸ hb)
-      rw [w64] at hn
-      vc [Core.sub64, h, addS, binS, okF64, fmt64, w64, toV, xor64 hb, sub_eq fits64.shape]
-      exact ⟨ha, hn⟩) trivial rfl
-
-theorem mul64_ok (h : F.p "__safecc_fp_mul" = some mulS) :
-    POk F Core.mul64 (wrapS "mul64" .ullong [.ullong, .ullong]) :=
-  wrap2 (fun a b => Ieee.mul binary64 a b) rfl (by decide) (.inr rfl) toV_ullong (fun _ _ => rfl)
-    fun a b ha hb => wp_body hF (by
-      have ha := lt64 ha; have hb := lt64 hb
-      vc [Core.mul64, h, mulS, binS, okF64, fmt64, w64, toV]
-      exact ⟨ha, hb⟩) trivial rfl
-
 theorem div64_ok (h : F.p "__safecc_fp_div" = some divS) :
     POk F Core.div64 (wrapS "div64" .ullong [.ullong, .ullong]) :=
   wrap2 (fun a b => Ieee.div binary64 a b) rfl (by decide) (.inr rfl) toV_ullong (fun _ _ => rfl)
